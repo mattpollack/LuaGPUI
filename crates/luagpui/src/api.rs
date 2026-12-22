@@ -18,6 +18,7 @@
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
+//! gpui.fs.*                             files and paths, see crate::fs
 //! ```
 //!
 //! Runtime path and user commands live in [`crate::plugin`] and
@@ -119,6 +120,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
 
     crate::component::install(lua, &gpui)?;
     crate::async_api::install(lua, &gpui)?;
+    crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
@@ -131,11 +133,16 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
 /// Prefixes an API error with the calling Lua code's `file:line:`, like
 /// `error(msg, 2)` does, so mistakes point at the user's script.
 pub(crate) fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
+    // Level 0 is this Rust function, level 1 is its Lua caller.
+    located_at(lua, 1, err)
+}
+
+/// [`located`] for the caller at `level` of the stack.
+pub(crate) fn located_at(lua: &Lua, level: usize, err: mlua::Error) -> mlua::Error {
     let mlua::Error::RuntimeError(msg) = &err else {
         return err;
     };
-    // Level 0 is this Rust function, level 1 is its Lua caller.
-    let location = lua.inspect_stack(1, |debug| {
+    let location = lua.inspect_stack(level, |debug| {
         let src = debug.source().short_src.map(|s| s.into_owned())?;
         let line = debug.current_line()?;
         Some(format!("{src}:{line}"))

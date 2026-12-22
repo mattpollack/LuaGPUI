@@ -18,10 +18,14 @@ gpui_platform.workspace = true
 mlua.workspace = true
 # Channel from process threads to the main thread (already a gpui dependency).
 futures = "0.3"
-# File watching for hot reload (`Host::watch`).
+# File watching for hot reload (`Host::watch`) and `gpui.fs.watch`.
 notify = "8.2"
 # Cursor movement by character and word in text inputs (already a gpui dependency).
 unicode-segmentation.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# errno numbers, for the error codes of `gpui.fs` (already a gpui dependency).
+libc = "0.2"
 
 [dev-dependencies]
 # Headless test platform (TestAppContext / simulated input) for view tests.

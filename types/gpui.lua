@@ -5,7 +5,7 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async and gpui.keymap are checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs and gpui.keymap are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -13,6 +13,7 @@
 ---@field ui gpui.ui
 ---@field uv gpui.uv
 ---@field async gpui.async
+---@field fs gpui.fs
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
@@ -3767,6 +3768,225 @@ function gpui.async.await(start) end
 ---True inside a `gpui.async.run` coroutine.
 ---@return boolean
 function gpui.async.running() end
+
+-- ===========================================================================
+-- gpui.fs
+-- ===========================================================================
+
+---Files and paths, like `vim.fs` and `vim.uv.fs_*`.
+---
+---`readdir`, `stat`, `read`, `write`, `mkdir` and `remove` work on a background
+---thread. With a callback (always the last argument; `opts` can be left out)
+---they return nothing and call `callback(err, result)` on the main thread.
+---Without one they work only inside `gpui.async.run`, where they yield and
+---return `result, err`. The `_sync` functions block and return `result, err`.
+---
+---A failure is an error table. Only wrong arguments raise an error.
+---@class gpui.fs
+gpui.fs = {}
+
+---What went wrong. `tostring(err)` gives `"ENOENT: No such file or directory: /path"`.
+---@class gpui.fs.Error
+---@field code string `"ENOENT"`, `"EACCES"`, `"EEXIST"`, `"ENOTDIR"`, ... or `"UNKNOWN"`.
+---@field message string
+---@field path string The path that was passed.
+
+---@alias gpui.fs.Type "file"|"directory"|"link"|"fifo"|"socket"|"char"|"block"|"unknown"
+
+---@class gpui.fs.Entry
+---@field name string
+---@field type gpui.fs.Type
+---@field size integer? Bytes. `nil` if the entry can't be examined.
+---@field mtime number? Seconds since 1970, with a fraction. `nil` like `size`.
+---@field is_symlink boolean
+
+---@class gpui.fs.Stat
+---@field type gpui.fs.Type
+---@field size integer Bytes.
+---@field mtime number Seconds since 1970, with a fraction.
+---@field mode integer The permission bits, such as 420 (octal 644).
+---@field is_symlink boolean
+---@field link_target string? What the link says, if `path` is one.
+
+---@class gpui.fs.ReaddirOpts
+---`false` leaves out names that start with a dot. Default `true`.
+---@field hidden boolean?
+---Describe links by what they point to (broken links stay `"link"`). Default `false`.
+---@field follow boolean?
+
+---@class gpui.fs.StatOpts
+---`false` describes a link itself. Default `true`.
+---@field follow boolean?
+
+---@class gpui.fs.ReadOpts
+---Read at most this much; `truncated` tells whether there is more.
+---@field max_bytes integer?
+
+---@class gpui.fs.MkdirOpts
+---Create missing parents too, and accept a directory that exists. Default `false`.
+---@field parents boolean?
+
+---@class gpui.fs.RemoveOpts
+---Remove a directory with everything in it. Default `false`.
+---@field recursive boolean?
+
+---Lists a directory, sorted by name (in byte order).
+---@overload fun(path: string, callback: fun(err: gpui.fs.Error?, result: gpui.fs.Entry[]?): boolean?)
+---@param path string
+---@param opts gpui.fs.ReaddirOpts?
+---@param callback (fun(err: gpui.fs.Error?, result: gpui.fs.Entry[]?): boolean?)?
+---@return gpui.fs.Entry[]? result
+---@return gpui.fs.Error? err
+function gpui.fs.readdir(path, opts, callback) end
+
+---`gpui.fs.readdir`, blocking the UI until it is done.
+---@param path string
+---@param opts gpui.fs.ReaddirOpts?
+---@return gpui.fs.Entry[]? result
+---@return gpui.fs.Error? err
+function gpui.fs.readdir_sync(path, opts) end
+
+---Describes a file. A link is described by what it points to, unless it is
+---broken or `follow` is `false`.
+---@overload fun(path: string, callback: fun(err: gpui.fs.Error?, result: gpui.fs.Stat?): boolean?)
+---@param path string
+---@param opts gpui.fs.StatOpts?
+---@param callback (fun(err: gpui.fs.Error?, result: gpui.fs.Stat?): boolean?)?
+---@return gpui.fs.Stat? result
+---@return gpui.fs.Error? err
+function gpui.fs.stat(path, opts, callback) end
+
+---`gpui.fs.stat`, blocking the UI until it is done.
+---@param path string
+---@param opts gpui.fs.StatOpts?
+---@return gpui.fs.Stat? result
+---@return gpui.fs.Error? err
+function gpui.fs.stat_sync(path, opts) end
+
+---Reads a file.
+---@overload fun(path: string, callback: fun(err: gpui.fs.Error?, result: string?, truncated: boolean?): boolean?)
+---@param path string
+---@param opts gpui.fs.ReadOpts?
+---@param callback (fun(err: gpui.fs.Error?, result: string?, truncated: boolean?): boolean?)?
+---@return string? result
+---@return gpui.fs.Error? err
+---@return boolean? truncated
+function gpui.fs.read(path, opts, callback) end
+
+---`gpui.fs.read`, blocking the UI until it is done.
+---@param path string
+---@param opts gpui.fs.ReadOpts?
+---@return string? result
+---@return gpui.fs.Error? err
+---@return boolean? truncated
+function gpui.fs.read_sync(path, opts) end
+
+---Writes a file, replacing what was in it.
+---@param path string
+---@param data string
+---@param callback (fun(err: gpui.fs.Error?, result: true?): boolean?)?
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.write(path, data, callback) end
+
+---`gpui.fs.write`, blocking the UI until it is done.
+---@param path string
+---@param data string
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.write_sync(path, data) end
+
+---Creates a directory.
+---@overload fun(path: string, callback: fun(err: gpui.fs.Error?, result: true?): boolean?)
+---@param path string
+---@param opts gpui.fs.MkdirOpts?
+---@param callback (fun(err: gpui.fs.Error?, result: true?): boolean?)?
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.mkdir(path, opts, callback) end
+
+---`gpui.fs.mkdir`, blocking the UI until it is done.
+---@param path string
+---@param opts gpui.fs.MkdirOpts?
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.mkdir_sync(path, opts) end
+
+---Removes a file, a link (not what it points to) or an empty directory.
+---@overload fun(path: string, callback: fun(err: gpui.fs.Error?, result: true?): boolean?)
+---@param path string
+---@param opts gpui.fs.RemoveOpts?
+---@param callback (fun(err: gpui.fs.Error?, result: true?): boolean?)?
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.remove(path, opts, callback) end
+
+---`gpui.fs.remove`, blocking the UI until it is done.
+---@param path string
+---@param opts gpui.fs.RemoveOpts?
+---@return true? result
+---@return gpui.fs.Error? err
+function gpui.fs.remove_sync(path, opts) end
+
+---@class gpui.fs.WatchOpts
+---Watch everything below the directory. Default `false`: only its entries.
+---@field recursive boolean?
+
+---@class gpui.fs.Watch
+local Watch = {}
+
+---Stops watching.
+function Watch:close() end
+
+---Calls `callback(paths)` after a file, or something in a directory, changed.
+---Changes that follow each other closely come in one call. Watching goes on
+---until `:close()`, even when nothing references the handle.
+---@overload fun(path: string, callback: fun(paths: string[]): boolean?): gpui.fs.Watch?, gpui.fs.Error?
+---@param path string
+---@param opts gpui.fs.WatchOpts?
+---@param callback fun(paths: string[]): boolean?
+---@return gpui.fs.Watch? watch
+---@return gpui.fs.Error? err
+function gpui.fs.watch(path, opts, callback) end
+
+---Joins with `/`, leaving out empty parts and doubled slashes.
+---@param ... string
+---@return string
+function gpui.fs.joinpath(...) end
+
+---Everything before the last part: `"/a"` for `"/a/b"`, `"."` for `"a"`.
+---@param path string
+---@return string
+function gpui.fs.dirname(path) end
+
+---The last part: `"b"` for `"/a/b"` and `"/a/b/"`, `""` for `"/"`.
+---@param path string
+---@return string
+function gpui.fs.basename(path) end
+
+---Expands a leading `~` and resolves `.`, `..` and doubled slashes, without
+---looking at the file system.
+---@param path string
+---@return string
+function gpui.fs.normalize(path) end
+
+---`normalize`, made absolute from `base` (default: the working directory).
+---@param path string
+---@param base string?
+---@return string
+function gpui.fs.abspath(path, base) end
+
+---The directories above `path`, the nearest first.
+---@param path string
+---@return string[]
+function gpui.fs.parents(path) end
+
+---The nearest directory, from `path` up, that contains one of `markers`, such
+---as `".git"`. This looks at the file system, and blocks.
+---@param path string
+---@param markers string|string[]
+---@return string?
+function gpui.fs.root(path, markers) end
 
 -- ===========================================================================
 -- gpui.keymap
