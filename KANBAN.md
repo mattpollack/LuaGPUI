@@ -21,13 +21,12 @@ the block is lifted.
 -->
 
 ## Backlog
-- [~] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
-  Blocked: screencapture still fails ("could not create image from display") after Q-3; the permission likely needs AnotherChat restarted or granted to the right app.
-  Covers form.lua multiline input, files cmdline/palette, styles gallery, todo, events, components.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 
 ## In Progress
+- [ ] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
+  Screen Recording works since the restart (2026-12-22). Covers form.lua multi-line input, command line/palette, styles gallery, lists, error screens.
 - [ ] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
   From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
   Worker luagpui-reliable-pending-7baa (Sonnet).
