@@ -21,6 +21,9 @@ the block is lifted.
 -->
 
 ## Backlog
+- [~] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
+  Blocked: screencapture still fails ("could not create image from display") after Q-3; the permission likely needs AnotherChat restarted or granted to the right app.
+  Covers form.lua multiline input, files cmdline/palette, styles gallery, todo, events, components.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 
