@@ -91,6 +91,8 @@ pub(crate) struct Shared {
     pub scrolls: crate::list::Scrolls,
     /// The images that `gpui.ui.img` elements show.
     pub images: crate::image::Images,
+    /// What is drawn over the windows, such as the command line.
+    pub overlays: crate::overlay::Overlays,
 }
 
 impl Shared {
@@ -113,6 +115,21 @@ impl Shared {
     pub fn window(&self, id: WindowId) -> Option<(AnyWindowHandle, WeakEntity<LuaView>)> {
         let view = self.windows.get(&id)?.clone();
         Some((*self.handles.get(&id)?, view))
+    }
+
+    /// The Lua handle of a gpui window, if it is a Lua window.
+    pub fn window_id(&self, window: AnyWindowHandle) -> Option<WindowId> {
+        let mut handles = self.handles.iter();
+        handles.find(|(_, w)| **w == window).map(|(id, _)| *id)
+    }
+
+    /// The windows that are open or being opened.
+    pub fn usable_windows(&self) -> Vec<WindowId> {
+        let open = self.windows.iter();
+        let open = open.filter(|(_, view)| view.upgrade().is_some());
+        open.map(|(id, _)| *id)
+            .chain(self.opening.keys().copied())
+            .collect()
     }
 }
 

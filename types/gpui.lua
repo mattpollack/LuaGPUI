@@ -5,7 +5,8 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs and gpui.keymap are checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs, gpui.keymap, gpui.cmdline and gpui.palette are
+-- checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -17,6 +18,8 @@
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
+---@field cmdline gpui.cmdline
+---@field palette gpui.palette
 gpui = {}
 
 ---The script's command-line arguments (the same as `arg[1..n]`), set by
@@ -3482,6 +3485,10 @@ function BubblingEvent:stop_propagation() end
 ---@class gpui.UserCommandOpts
 ---@field desc string?
 ---@field force boolean? Default `true`; `false` makes redefining an error.
+---Completes an argument in the command line. `arglead` is the word being typed
+---(what follows the last space), `cmdline` the line so far, command name
+---included. Each string returned replaces `arglead`; return only those that match.
+---@field complete (fun(arglead: string, cmdline: string): string[]?)?
 
 ---@class gpui.AutocmdOpts
 ---Returning `true` deletes the autocmd.
@@ -3490,7 +3497,8 @@ function BubblingEvent:stop_propagation() end
 
 ---@class gpui.CommandInfo
 ---@field name string
----@field desc string?
+---@field desc string
+---@field complete (fun(arglead: string, cmdline: string): string[]?)?
 
 ---Low-level functions implemented in Rust (like `vim.api`).
 ---@class gpui.api
@@ -3632,6 +3640,40 @@ function gpui.ui.input(opts) end
 ---@param opts gpui.ListOpts
 ---@return gpui.Element
 function gpui.ui.list(opts) end
+
+---How an item looks in `gpui.ui.select`.
+---@class gpui.SelectLabel
+---@field text string
+---@field desc any? Dimmed, after the text. The filter searches it too.
+---@field hint any? Small, at the right edge, such as a key.
+
+---@class gpui.SelectOpts
+---@field win gpui.WindowId? Default: the active window.
+---@field prompt string? Shown while the filter is empty. Default `"Select one of:"`.
+---@field format_item (fun(item: any): string|gpui.SelectLabel)? Default `tostring`.
+
+---Lets the user pick one of `items` from a filtered list over the window, like
+---`vim.ui.select`. `on_choice` gets the item and its index, or `nil` if the
+---user cancelled. The windows re-render afterwards, unless it returns `false`.
+---@generic T
+---@param items T[]
+---@param opts gpui.SelectOpts?
+---@param on_choice fun(item: T?, index: integer?): any
+function gpui.ui.select(items, opts, on_choice) end
+
+---@class gpui.InputPromptOpts
+---@field win gpui.WindowId? Default: the active window.
+---@field prompt string? Shown before the text. Default `"Input:"`.
+---@field default string? The text at first.
+---Completes the last word with tab, as for user commands.
+---@field complete (fun(arglead: string, line: string): string[]?)?
+
+---Asks for a line of text at the bottom of the window, like `vim.ui.input`.
+---`on_confirm` gets the text, or `nil` if the user cancelled. The windows
+---re-render afterwards, unless it returns `false`.
+---@param opts gpui.InputPromptOpts?
+---@param on_confirm fun(text: string?): any
+function gpui.ui.input_prompt(opts, on_confirm) end
 
 -- ===========================================================================
 -- Components
@@ -4097,6 +4139,7 @@ function gpui.fs.root(path, markers) end
 
 ---@class gpui.KeymapOpts
 ---@field desc string?
+---@field input boolean? Default `true`; `false`: not while an input has the focus.
 
 ---@class gpui.KeymapInfo
 ---@field context string
@@ -4127,3 +4170,50 @@ function gpui.keymap.del(context, keys) end
 ---The bindings, in the order they were set.
 ---@return gpui.KeymapInfo[]
 function gpui.keymap.list() end
+
+-- ===========================================================================
+-- gpui.cmdline and gpui.palette
+-- ===========================================================================
+
+---@class gpui.CmdlineOpts
+---@field win gpui.WindowId? Default: the active window.
+---@field prefix string? Shown before the text. Default `":"`.
+---@field text string? The text at first.
+
+---@class gpui.CmdlineSetupOpts
+---@field key string? Default `":"`.
+---@field context string? As in `gpui.keymap.set`. Default `"global"`.
+---@field prefix string?
+
+---The command line: runs user commands, with history and completion.
+---@class gpui.cmdline
+gpui.cmdline = {}
+
+---Opens the command line over the bottom of a window.
+---@param opts gpui.CmdlineOpts?
+function gpui.cmdline.open(opts) end
+
+---Binds the key that opens the command line. While an input has the focus, the
+---key is typed instead.
+---@param opts gpui.CmdlineSetupOpts?
+function gpui.cmdline.setup(opts) end
+
+---@class gpui.PaletteOpts
+---@field win gpui.WindowId? Default: the active window.
+---@field prompt string? Shown while the filter is empty.
+
+---@class gpui.PaletteSetupOpts
+---@field key string? Default `"secondary-shift-p"`: cmd on macOS, ctrl elsewhere.
+---@field context string? As in `gpui.keymap.set`. Default `"global"`.
+
+---The palette: a filtered list of the user commands and their keys.
+---@class gpui.palette
+gpui.palette = {}
+
+---Opens the palette over a window.
+---@param opts gpui.PaletteOpts?
+function gpui.palette.open(opts) end
+
+---Binds the key that opens the palette.
+---@param opts gpui.PaletteSetupOpts?
+function gpui.palette.setup(opts) end

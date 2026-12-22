@@ -4,7 +4,8 @@
 --   FILES_DIR=/usr/share luagpui examples/files/init.lua
 --
 -- j/k or up/down move, enter opens, backspace or - goes up, / filters,
--- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents).
+-- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents, tab completes),
+-- cmd-shift-p lists the commands.
 --
 -- lua/files/state.lua   what is shown, and every action that changes it
 -- lua/files/fs.lua      reading a directory, and how names, sizes and times are shown
@@ -29,7 +30,7 @@ end
 -- Everywhere in the window, the inputs included.
 map("Files", "down", function() state.move(1) end, "Next entry")
 map("Files", "up", function() state.move(-1) end, "Previous entry")
-map("Files", "escape", function() state.escape() end, "Clear the filter, back to the list")
+map("Files", "escape", function() state.clear_filter() end, "Clear the filter, back to the list")
 map("Files", "cmd-r", "Refresh", "Read the directory again")
 
 -- Plain keys, which must stay typable in the inputs.
@@ -41,5 +42,7 @@ map(LIST, "backspace", function() state.parent() end, "Parent directory")
 map(LIST, "-", function() state.parent() end, "Parent directory")
 map(LIST, ".", function() state.toggle_hidden() end, "Show or hide dotfiles")
 map(LIST, "/", function() state.focus_filter() end, "Filter")
-map(LIST, ":", function() state.open_prompt() end, "Run a command")
+
+gpui.cmdline.setup()   -- ":", except in the inputs
+gpui.palette.setup({ key = "cmd-shift-p" })
 

@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -70,7 +70,8 @@ cargo bench -p luagpui-bench                       # what Lua costs: see docs/pe
 **A complete app.** `examples/files/` is a file browser in plain Lua, laid out
 like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
 and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
-one). It lists directories with `gpui.fs` in a virtualized list, previews text
+one in the built-in [command line](#command-line-and-pickers), or `cmd-shift-p` for
+the palette). It lists directories with `gpui.fs` in a virtualized list, previews text
 and images, uses components for the panes and rows, and keeps its
 state in a [store](#shared-state) in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
@@ -111,13 +112,17 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.ui.input(opts?) -> element` | A text field, of one or more lines. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
+| `gpui.ui.select(items, opts, on_choice)` | Lets the user pick an item, like `vim.ui.select`. See [Command line and pickers](#command-line-and-pickers). |
+| `gpui.ui.input_prompt(opts, on_confirm)` | Asks for a line of text, like `vim.ui.input`. |
+| `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
+| `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.store(initial?) -> store` | Shared state that re-renders what reads it. See [Shared state](#shared-state). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
-| `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
+| `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, `complete` (see [Command line and pickers](#command-line-and-pickers)), and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
 | `gpui.api.del_user_command(name)` | Removes a command. |
-| `gpui.api.get_commands() -> { [name] = { name, desc } }` | The registered commands. |
+| `gpui.api.get_commands() -> { [name] = { name, desc, complete } }` | The registered commands. |
 | `gpui.api.reload(module?)` | Reloads one module, or every loaded Lua file. See [Hot reload](#hot-reload). |
 | `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. The only event so far is `"LuaReload"`. |
 | `gpui.api.del_autocmd(id)` | Removes an autocmd. |
@@ -721,6 +726,8 @@ gpui.keymap.list()   -- { { context, keys, rhs, desc }, ... }
 - `rhs` is a function called without arguments, or a user command, optionally
   with arguments (`"Open a.txt"`). The command is looked up when the key is
   pressed.
+- `opts`: `desc`, and `input`. With `input = false`, the binding doesn't apply
+  while an input has the focus, so the key can be typed there.
 - Setting the same context and keys again replaces the binding. `del` of a
   binding that doesn't exist is an error.
 - A binding with a context beats a global one, and an inner context beats an
@@ -730,6 +737,97 @@ move the focus.
   without the next key.
 - Bindings work in every window of the app, including a Rust host's own. Every
   Lua window re-renders afterwards, unless `rhs` returns `false`.
+
+## Command line and pickers
+
+LuaGPUI can draw a command line, a command palette and pickers over any window.
+Your `render` has nothing to do with it, and nothing is bound until you ask:
+
+```lua
+gpui.cmdline.setup()                          -- ":" opens the command line
+gpui.palette.setup({ key = "cmd-shift-p" })   -- a list of all commands
+
+gpui.api.create_user_command("Theme", function(ev) set_theme(ev.args) end, {
+  desc = "Change the colors",
+  complete = function(arglead, cmdline)
+    local found = {}
+    for _, name in ipairs({ "dark", "light" }) do
+      if name:find(arglead, 1, true) == 1 then found[#found + 1] = name end
+    end
+    return found
+  end,
+})
+```
+
+**The command line** appears at the bottom of the window. Type a
+[user command](#lua-api) with its arguments; enter runs it.
+
+- Tab completes the command's name, whatever its case, and then its arguments
+  with the command's `complete(arglead, cmdline)`. `arglead` is the word being
+  typed (what follows the last space) and `cmdline` the line so far. As in
+  Neovim, the strings it returns are used as they are, so return only those that
+  match. Each replaces `arglead`. If there are several, a menu shows them, and
+  tab, shift-tab, up and down go through them. Text is completed at the end of
+  the line, wherever the cursor is.
+- Up and down (or `ctrl-p` and `ctrl-n`) go through the earlier lines that start
+  like the typed text. They are in `gpui.g.cmdline_history` (the latest last,
+  200 at most), so they survive a [hot reload](#hot-reload), but not the app.
+- If the command fails, or there is no such command, the message appears above
+  the line, which stays open so you can correct it. Lua errors also go to
+  stderr, with their traceback. An error after the command has returned, in a
+  timer or a coroutine, goes only there.
+- Escape closes it, and so does backspace in an empty line, or a click elsewhere.
+
+`gpui.cmdline.setup({ key?, context?, prefix? })` binds a key (`":"` by default)
+in a [context](#key-bindings) (`"global"`). While an input has the focus, the
+key is typed instead. `gpui.cmdline.open({ win?, prefix?, text? })` opens the
+command line from code, with `text` in it.
+
+**The palette** lists the commands with their `desc` and the keys bound to them
+(bindings whose `rhs` is just the command's name). It is a picker, see below.
+Enter runs the selected command without arguments. If that fails, the command line opens with
+the message and the command, ready for its arguments. `gpui.palette.setup({
+key?, context? })` binds `secondary-shift-p` by default, and
+`gpui.palette.open({ win?, prompt? })` opens it.
+
+**Pickers.** `gpui.ui.select(items, opts, on_choice)` works like
+`vim.ui.select`:
+
+```lua
+gpui.ui.select(buffers, {
+  prompt = "Switch to",
+  format_item = function(b) return { text = b.name, desc = b.path, hint = b.modified and "+" } end,
+}, function(buffer, index)
+  if buffer then show(buffer) end   -- nil: cancelled
+end)
+```
+
+`format_item` returns a string, or a table with `text`, `desc` (dimmed) and `hint`
+(at the right edge). The default is `tostring`. Typing filters the items: the
+characters of each word must appear in `text` in that order, or the word in
+`desc`. The best matches come first. Up, down, tab, page up and page down move, enter
+or a click chooses, escape or a click elsewhere cancels.
+
+`gpui.ui.input_prompt({ prompt?, default?, complete?, win? }, on_confirm)` asks
+for a line of text at the bottom of the window and calls `on_confirm(text)`, or
+`on_confirm(nil)` if the user cancelled.
+
+In a [coroutine](#async), wait for either one with `gpui.async.await`:
+
+```lua
+local item = gpui.async.await(function(resume) gpui.ui.select(items, {}, resume) end)
+```
+
+**All of them.** `win` defaults to the active window. A window shows one at a
+time: opening another one cancels the first, as does closing the window. While
+one is open, it gets the mouse, and the keys it uses don't reach your bindings.
+When it closes, the focus goes back to the element that had it, unless the
+callback or the command moved it with `gpui.api.focus`. After a callback or a
+command, every Lua window re-renders, unless it returned `false`. An open one
+survives a hot reload, and then runs the new version of a command.
+
+A Rust host turns them on the same way, with
+`rt.exec_lua("gpui.cmdline.setup() gpui.palette.setup()", cx)`.
 
 ## Async
 
@@ -1049,8 +1147,8 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs` and
-`gpui.keymap` must be declared there. Declare new API in `types/gpui.lua` when
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs`,
+`gpui.keymap`, `gpui.cmdline` and `gpui.palette` must be declared there. Declare new API in `types/gpui.lua` when
 you add it.
 
 ## Runtime path and plugins
