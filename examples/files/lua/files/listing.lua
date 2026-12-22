@@ -38,9 +38,7 @@ local Row = gpui.component({
       entry.link and gpui.ui.text("↗", { style = { flex_none = true } }),
     }, entry.kind == "directory" and "–" or fs.format_size(entry.size), fs.format_time(entry.mtime))
     return gpui.ui.div({
-      style = { size_full = true, flex = true, items_center = true, px = 3, rounded_md = true,
-                text_color = theme.muted, bg = props.selected and theme.selected or nil,
-                hover = not props.selected and { bg = theme.raised } or nil },
+      style = props.selected and theme.selected_row or theme.row,
       on_click = function(ev)
         state.select(props.index)
         if ev.click_count == 2 then state.open() end
@@ -59,8 +57,7 @@ M.Listing = gpui.component({
       style = { size_full = true, flex = true, flex_col = true, relative = true },
     }, {
       gpui.ui.div({
-        style = { flex = true, flex_none = true, px = 5, py = 1.5, text_xs = true, text_color = theme.muted,
-                  border_b_1 = true, border_color = theme.border },
+        style = { theme.header, px = 5, text_color = theme.muted },
       }, columns({ "Name" }, "Size", "Modified")),
       -- Always there, even when empty: state.lua scrolls it.
       gpui.ui.list({

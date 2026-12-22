@@ -29,8 +29,7 @@ end
 
 local function centered(children)
   return gpui.ui.div({
-    style = { flex_1 = true, min_h = 0, p = 4, flex = true, flex_col = true, gap = 3,
-              items_center = true, justify_center = true, text_color = theme.muted },
+    style = { theme.centered, flex_1 = true, min_h = 0, p = 4 },
   }, children)
 end
 
@@ -57,8 +56,7 @@ local function image_body(self, props)
       on_error = function(ev) self.problem = ev.message end,
       -- Not an image, whatever its name says, or gone since the last refresh.
       fallback = gpui.ui.div({
-        style = { size_full = true, flex = true, flex_col = true, gap = 3, items_center = true,
-                  justify_center = true, text_center = true, text_color = theme.muted },
+        style = { theme.centered, size_full = true, text_center = true },
       }, {
         listing.icon(props.entry, "72px"),
         gpui.ui.text("This image can't be shown", { style = { text_color = theme.text } }),
@@ -126,10 +124,9 @@ return gpui.component({
     end
     return gpui.ui.div({ style = { size_full = true, flex = true, flex_col = true } }, {
       gpui.ui.div({
-        style = { flex = true, flex_none = true, items_center = true, gap = 2, px = 4, py = 1.5, text_xs = true,
-                  border_b_1 = true, border_color = theme.border },
+        style = { theme.header, items_center = true, gap = 2, px = 4 },
       }, {
-        gpui.ui.text(entry.label, { style = { flex_1 = true, min_w = 0, truncate = true } }),
+        gpui.ui.text(entry.label, { style = theme.line }),
         entry.kind ~= "directory" and gpui.ui.text(fs.format_size(entry.size),
           { style = { flex_none = true, text_color = theme.muted } }),
       }),
