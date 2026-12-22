@@ -48,8 +48,8 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui::{
-    AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, Refineable, SharedString,
-    StyleRefinement, Styled, px, relative, rems,
+    AbsoluteLength, Corners, DefiniteLength, FontWeight, Hsla, Length, Overflow, Pixels,
+    Refineable, SharedString, StyleRefinement, Styled, px, relative, rems,
 };
 use mlua::{Function, Lua, LuaString, Table, UserData, Value};
 use smallvec::SmallVec;
@@ -395,6 +395,19 @@ impl Style {
         }
     }
 
+    /// The element's corner radii, without those of the [`State`]s.
+    pub(crate) fn corners(&self, palette: &Palette, rem_size: Pixels) -> Corners<Pixels> {
+        let mut style = StyleRefinement::default();
+        self.refine(&mut style, palette);
+        let radius = |r: Option<AbsoluteLength>| r.unwrap_or_default().to_pixels(rem_size);
+        Corners {
+            top_left: radius(style.corner_radii.top_left),
+            top_right: radius(style.corner_radii.top_right),
+            bottom_right: radius(style.corner_radii.bottom_right),
+            bottom_left: radius(style.corner_radii.bottom_left),
+        }
+    }
+
     /// `style` with the style for `state` applied. For gpui's `.hover(..)`,
     /// `.active(..)` and `.focus(..)`.
     pub fn refined(
@@ -473,8 +486,15 @@ impl UserData for PreparedStyle {
 }
 
 /// Wraps the Rust half of `gpui.ui.div` and `gpui.ui.text` in `style.lua`, which
-/// passes them the parsed style as a third argument, if it has it.
-pub(crate) fn wrap(lua: &Lua, div: Function, text: Function) -> mlua::Result<(Function, Function)> {
+/// passes them the parsed style as a third argument, if it has it. The third
+/// function returned does the same for `widget`, which gets the name of the widget
+/// as a fourth one (see [`crate::widgets`]).
+pub(crate) fn wrap(
+    lua: &Lua,
+    div: Function,
+    text: Function,
+    widget: Function,
+) -> mlua::Result<(Function, Function, Function)> {
     // An error is not reported here: the element's constructor parses again.
     let parse = lua.create_function(|lua, style: Table| {
         let style = parse_style(lua, &Value::Table(style)).ok();
@@ -482,7 +502,7 @@ pub(crate) fn wrap(lua: &Lua, div: Function, text: Function) -> mlua::Result<(Fu
     })?;
     lua.load(include_str!("style.lua"))
         .set_name("=gpui.style")
-        .call((div, text, parse))
+        .call((div, text, widget, parse))
 }
 
 /// Installs `gpui.style(style)`.

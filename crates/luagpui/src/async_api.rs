@@ -47,6 +47,9 @@ const ASYNC_LUA: &str = include_str!("async.lua");
 /// Chunk name of [`ASYNC_LUA`]; error locations skip its frames.
 pub(crate) const ASYNC_CHUNK: &str = "gpui.async";
 
+/// LuaGPUI's own Lua code, which errors of the app's code don't point at.
+const SKIPPED: [&str; 3] = [ASYNC_CHUNK, COMPONENT_CHUNK, crate::widgets::WIDGETS_CHUNK];
+
 #[derive(Default)]
 pub(crate) struct AsyncState {
     next_id: u64,
@@ -179,7 +182,7 @@ pub(crate) fn located_user(lua: &Lua, err: mlua::Error) -> mlua::Error {
         });
         let Some((src, line)) = frame else { break };
         match (src, line) {
-            (Some(src), _) if src == ASYNC_CHUNK || src == COMPONENT_CHUNK => continue,
+            (Some(src), _) if SKIPPED.contains(&&*src) => continue,
             (Some(src), Some(line)) => return rt_err(format!("{src}:{line}: {msg}")),
             _ => break,
         }

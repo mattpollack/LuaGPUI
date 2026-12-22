@@ -57,6 +57,7 @@ pub enum Handler {
     MouseDown,
     MouseUp,
     MouseMove,
+    MouseDrag,
     Hover,
     ScrollWheel,
     KeyDown,
@@ -72,6 +73,7 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_mouse_down", Handler::MouseDown),
     ("on_mouse_up", Handler::MouseUp),
     ("on_mouse_move", Handler::MouseMove),
+    ("on_mouse_drag", Handler::MouseDrag),
     ("on_hover", Handler::Hover),
     ("on_scroll_wheel", Handler::ScrollWheel),
     ("on_key_down", Handler::KeyDown),
@@ -80,6 +82,19 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_drop", Handler::Drop),
     ("on_focus", Handler::Focus),
     ("on_blur", Handler::Blur),
+];
+
+/// Option names of every element that aren't in [`HANDLERS`].
+pub(crate) const OPTIONS: &[&str] = &[
+    "id",
+    "style",
+    "on_click",
+    "focusable",
+    "tab_index",
+    "tab_stop",
+    "focus_ring",
+    "tooltip",
+    "key_context",
 ];
 
 /// Most elements have one or two children, which then need no allocation.
@@ -103,6 +118,10 @@ pub struct ElementDesc {
     pub tab_index: isize,
     /// Whether tab stops at this element, if it is focusable.
     pub tab_stop: bool,
+    /// Draw a ring around it when it got the focus by the keyboard.
+    pub focus_ring: bool,
+    /// Shown while the mouse rests on the element.
+    pub tooltip: Option<Node>,
     /// Context name(s) for key bindings.
     pub key_context: Option<KeyContext>,
     /// Kind-specific content (everything but `div`).
@@ -131,6 +150,8 @@ pub enum Content {
     },
     Input(InputOpts),
     List(ListOpts),
+    /// The moving part of a progress bar without a value (see [`crate::widgets`]).
+    Sweep(Color),
     Component(ComponentDesc),
 }
 
@@ -229,6 +250,8 @@ impl ElementDesc {
             focusable: false,
             tab_index: 0,
             tab_stop: true,
+            focus_ring: false,
+            tooltip: None,
             key_context: None,
             content: Content::None,
             creator: None,
@@ -244,7 +267,8 @@ impl ElementDesc {
 }
 
 /// Parses the options every element takes (`id`, `style`, `focusable`,
-/// `tab_index`, `tab_stop`, `key_context` and the event handlers) into
+/// `tab_index`, `tab_stop`, `focus_ring`, `tooltip`, `key_context` and the event
+/// handlers; the names are in [`OPTIONS`] and [`HANDLERS`]) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
 pub(crate) fn parse_opts(
     lua: &Lua,
@@ -276,6 +300,11 @@ pub(crate) fn parse_opts(
             ("focusable", Value::Boolean(b)) => focusable = Some(b),
             ("tab_index", Value::Integer(n)) => tab_index = Some(n as isize),
             ("tab_stop", Value::Boolean(b)) => desc.tab_stop = b,
+            ("focus_ring", Value::Boolean(b)) => desc.focus_ring = b,
+            ("tooltip", v) => {
+                desc.tooltip =
+                    to_node(v).map_err(|m| rt_err(format!("{what}: opts.tooltip: {m}")))?;
+            }
             ("key_context", Value::String(s)) => {
                 desc.key_context = Some(
                     parse_key_context(&s.to_string_lossy())
@@ -284,7 +313,7 @@ pub(crate) fn parse_opts(
             }
             (
                 key @ ("id" | "style" | "on_click" | "focusable" | "tab_index" | "tab_stop"
-                | "key_context"),
+                | "focus_ring" | "key_context"),
                 v,
             ) => {
                 return Err(rt_err(format!(
