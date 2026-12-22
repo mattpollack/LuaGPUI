@@ -435,3 +435,17 @@ fn async_callbacks_rerender_every_window() {
         "{before:?} -> {after:?}"
     );
 }
+
+#[test]
+fn async_example_runs() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/async.lua");
+    let cx = TestAppContext::single();
+    let rt = Runtime::new(path.parent()).unwrap();
+    take_reported();
+    cx.update(|cx| rt.exec_file(&path, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    advance(&cx, 3000);
+    assert_eq!(task_count(rt.lua()), 1, "the clock timer is running");
+    assert!(take_reported().is_empty());
+}
