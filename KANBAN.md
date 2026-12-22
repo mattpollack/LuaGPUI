@@ -21,16 +21,16 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
-  After T-034.
 
 ## In Progress
-- [ ] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
-  Uses the theme colours; the simple examples get converted to them. Worker running.
+- [ ] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
+  Builds on T-034. Worker running.
 
 ## Review
 
 ## Done
+- [x] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
+  Also a text field with label and error text, and `tooltip`, `focus_ring` and `on_mouse_drag` on every element. The examples use them and look right in light mode. Dragging and keys tested headless only. Merged 2026-12-22.
 - [x] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
   `gpui.http.request` (cancel, limits, streaming, save to file), `gpui.json`, web addresses in `gpui.ui.img`, `reload_image`. Client: ureq with rustls; the binary grows by 4.4 MB. No HTTP/2 or WebSockets. Merged 2026-12-22.
 - [x] **T-033** LuaGPUI: app menus from Lua (menu bar with shortcuts, running Lua functions or user commands)
