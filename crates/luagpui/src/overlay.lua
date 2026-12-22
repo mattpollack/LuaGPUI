@@ -83,10 +83,10 @@ local function backdrop(style, cancel, panel_style, children)
   })
 end
 
-local function rows(id, count, max, render)
+local function rows(id, count, max, render, margin)
   return gpui.ui.list({
     id = id, count = count, item_height = ROW .. "px", render_item = render,
-    style = { h = math.min(count, max) * ROW .. "px", min_h = 0, flex_shrink_1 = true },
+    style = { mb = margin, h = math.min(count, max) * ROW .. "px", min_h = 0, flex_shrink_1 = true },
   })
 end
 
@@ -424,7 +424,8 @@ local Select = gpui.component({
           gpui.ui.text(label.desc, { style = { flex_1 = true, min_w = 0, truncate = true, text_color = THEME.muted } }),
           label.hint and gpui.ui.text(label.hint, { style = { flex_none = true, text_xs = true, text_color = THEME.muted } }),
         })
-      end),
+      -- Keeps the last row, which may be selected, off the rounded corners.
+      end, #found > 0 and 1 or nil),
       #found == 0 and gpui.ui.div({ style = { flex_none = true, px = 3, py = 1.5, text_color = THEME.muted } },
         { "No matches" }),
     })
