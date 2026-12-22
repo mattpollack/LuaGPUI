@@ -579,7 +579,8 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
     assert_eq!(
         el.0.content,
         Content::Svg {
-            path: dir.join("assets/icon.svg")
+            path: dir.join("assets/icon.svg"),
+            data: None
         }
     );
     assert_eq!(el.0.style.len(), 2);
@@ -616,7 +617,13 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
             abs.to_str().unwrap()
         ),
     );
-    assert_eq!(el.0.content, Content::Svg { path: abs });
+    assert_eq!(
+        el.0.content,
+        Content::Svg {
+            path: abs,
+            data: None
+        }
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

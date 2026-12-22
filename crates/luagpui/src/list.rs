@@ -25,6 +25,7 @@ use crate::element::{Content, Element as LuaElement, ElementDesc, Kind, parse_op
 use crate::input::{check_window, push_app};
 use crate::runtime::{SharedRef, WindowId, report_error};
 use crate::style::{self, StyleOp, parse_style};
+use crate::text::Id;
 use crate::view::LuaView;
 
 type Key = (WindowId, String);
@@ -66,7 +67,7 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
     api.set(
         "scroll_to",
         lua.create_function(
-            |lua, (win, id, index, opts): (WindowId, String, i64, Option<Table>)| {
+            |lua, (win, Id(id), index, opts): (WindowId, Id, i64, Option<Table>)| {
                 scroll_to(lua, win, id, index, opts).map_err(|e| located(lua, e))
             },
         )?,

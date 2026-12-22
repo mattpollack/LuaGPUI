@@ -513,9 +513,11 @@ impl Builder<'_> {
                 }
                 self.finish(el.grayscale(*grayscale), desc)
             }
-            Content::Svg { path } => {
-                let el =
-                    svg().external_path(SharedString::from(path.to_string_lossy().into_owned()));
+            Content::Svg { path, data } => {
+                let el = match data {
+                    Some(data) => svg().data(data),
+                    None => svg().external_path(path.to_string_lossy().into_owned()),
+                };
                 self.finish(el, desc)
             }
             Content::Input(opts) => {

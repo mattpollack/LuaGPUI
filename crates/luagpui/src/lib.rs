@@ -21,6 +21,7 @@ pub mod reload;
 pub mod runtime;
 pub mod style;
 pub mod system;
+mod text;
 pub mod timer;
 pub mod view;
 pub mod watch;
@@ -39,6 +40,8 @@ mod host_tests;
 mod reload_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_tests;
 #[cfg(test)]
 mod types_tests;
 #[cfg(test)]

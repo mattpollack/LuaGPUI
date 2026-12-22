@@ -7,16 +7,18 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, StrikethroughStyle};
 use gpui::{UnderlineStyle, WeakEntity, px, rgba};
-use mlua::{AnyUserData, Function, Lua, Table, UserData, Value};
+use mlua::{AnyUserData, Function, Lua, LuaString, Table, UserData, Value};
 
 use crate::api::shared;
 use crate::component::ComponentDesc;
 use crate::input::InputOpts;
 use crate::list::ListOpts;
 use crate::style::{StyleOp, parse_color, parse_style};
+use crate::text;
 use crate::view::LuaView;
 
 /// What kind of gpui element a description stands for.
@@ -111,6 +113,8 @@ pub enum Content {
     },
     Svg {
         path: PathBuf,
+        /// The file's content if gpui can't open it: it takes only UTF-8 paths.
+        data: Option<Arc<[u8]>>,
     },
     Input(InputOpts),
     List(ListOpts),
@@ -149,6 +153,16 @@ pub enum ImgSource {
 pub enum Node {
     Text(SharedString),
     Element(Rc<ElementDesc>),
+}
+
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Node::Text(a), Node::Text(b)) => a == b,
+            (Node::Element(a), Node::Element(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// The Lua userdata returned by `gpui.ui.*`. Cheap to clone and safe to reuse:
@@ -210,17 +224,18 @@ pub(crate) fn parse_opts(
                 key.type_name()
             )));
         };
-        let key = key.to_str()?.to_string();
+        let key = key.to_string_lossy();
         match (key.as_str(), value) {
             (_, Value::Nil) => {}
-            ("id", Value::String(s)) => desc.id = Some(s.to_str()?.to_string()),
+            ("id", Value::String(s)) => desc.id = Some(text::id(&s)),
             ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
             ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
             ("on_click", Value::Function(f)) => desc.on_click = Some(f),
             ("focusable", Value::Boolean(b)) => desc.focusable = b,
             ("key_context", Value::String(s)) => {
                 desc.key_context = Some(
-                    parse_key_context(&s.to_str()?).map_err(|m| rt_err(format!("{what}: {m}")))?,
+                    parse_key_context(&s.to_string_lossy())
+                        .map_err(|m| rt_err(format!("{what}: {m}")))?,
                 );
             }
             (key @ ("id" | "style" | "on_click" | "focusable" | "key_context"), v) => {
@@ -301,7 +316,7 @@ pub fn parse_text(content: Value, opts: Option<Table>) -> mlua::Result<ElementDe
     let mut text = String::new();
     let mut highlights = Vec::new();
     match content {
-        Value::String(s) => text.push_str(&s.to_str()?),
+        Value::String(s) => text.push_str(&s.to_string_lossy()),
         Value::Integer(n) => text.push_str(&n.to_string()),
         Value::Number(n) => text.push_str(&n.to_string()),
         Value::Table(runs) => {
@@ -336,7 +351,7 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
     let table = match run {
         Value::Nil | Value::Boolean(false) => return Ok(None),
         Value::String(s) => {
-            text.push_str(&s.to_str().map_err(|e| e.to_string())?);
+            text.push_str(&s.to_string_lossy());
             return Ok(None);
         }
         Value::Integer(n) => {
@@ -367,11 +382,11 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
                         value.type_name()
                     ));
                 };
-                text.push_str(&s.to_str().map_err(|e| e.to_string())?);
+                text.push_str(&s.to_string_lossy());
                 has_text = true;
                 continue;
             }
-            Value::String(s) => s.to_str().map_err(|e| e.to_string())?.to_string(),
+            Value::String(s) => s.to_string_lossy(),
             other => return Err(format!("unexpected run key {other:?}")),
         };
         let color = |v: &Value| {
@@ -388,7 +403,7 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
                 style.font_weight = Some(FontWeight(w));
             }
             ("font_style", Value::String(s)) => {
-                style.font_style = Some(match &*s.to_str().map_err(|e| e.to_string())? {
+                style.font_style = Some(match s.to_string_lossy().as_str() {
                     "normal" => FontStyle::Normal,
                     "italic" => FontStyle::Italic,
                     "oblique" => FontStyle::Oblique,
@@ -466,9 +481,8 @@ pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
     parse_opts(&mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("src", Value::String(s)) => {
-                let s = s.to_str()?.to_string();
-                source = Some(if s.contains("://") {
-                    ImgSource::Uri(s.into())
+                source = Some(if s.as_bytes().windows(3).any(|w| w == b"://") {
+                    ImgSource::Uri(s.to_string_lossy().into())
                 } else {
                     let path = resolve(root, &s);
                     if !path.is_file() {
@@ -478,7 +492,7 @@ pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
                 });
             }
             ("object_fit", Value::String(s)) => {
-                object_fit = Some(match &*s.to_str()? {
+                object_fit = Some(match s.to_string_lossy().as_str() {
                     "fill" => ObjectFit::Fill,
                     "contain" => ObjectFit::Contain,
                     "cover" => ObjectFit::Cover,
@@ -520,7 +534,7 @@ pub fn parse_svg(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
     parse_opts(&mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("path", Value::String(s)) => {
-                let p = resolve(root, &s.to_str()?);
+                let p = resolve(root, &s);
                 if !p.is_file() {
                     return Err(rt_err(format!("svg: file not found: {}", p.display())));
                 }
@@ -537,15 +551,23 @@ pub fn parse_svg(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
         Ok(true)
     })?;
     let path = path.ok_or_else(|| rt_err("svg: opts.path (string) is required".into()))?;
-    desc.content = Content::Svg { path };
+    let data = match path.to_str() {
+        Some(_) => None,
+        None => {
+            let bytes = std::fs::read(&path)
+                .map_err(|e| rt_err(format!("svg: {}: {e}", path.display())))?;
+            Some(bytes.into())
+        }
+    };
+    desc.content = Content::Svg { path, data };
     Ok(desc)
 }
 
-fn resolve(root: Option<&Path>, path: &str) -> PathBuf {
-    let path = Path::new(path);
+fn resolve(root: Option<&Path>, path: &LuaString) -> PathBuf {
+    let path = text::path(path);
     match root {
         Some(root) if path.is_relative() => root.join(path),
-        _ => path.to_path_buf(),
+        _ => path,
     }
 }
 
@@ -575,9 +597,7 @@ fn parse_children(children: Value) -> mlua::Result<Vec<Node>> {
 pub fn to_node(value: Value) -> Result<Option<Node>, String> {
     match value {
         Value::Nil | Value::Boolean(false) => Ok(None),
-        Value::String(s) => Ok(Some(Node::Text(
-            s.to_str().map_err(|e| e.to_string())?.to_string().into(),
-        ))),
+        Value::String(s) => Ok(Some(Node::Text(s.to_string_lossy().into()))),
         Value::Integer(n) => Ok(Some(Node::Text(n.to_string().into()))),
         Value::Number(n) => Ok(Some(Node::Text(n.to_string().into()))),
         Value::UserData(ud) => element_of(&ud).map(|e| Some(Node::Element(e))),
