@@ -47,6 +47,8 @@ pub(crate) enum Command {
     Quit,
     Schedule(Function),
     Defer(Function, Duration),
+    /// A host callback queued with [`crate::with_app`].
+    App(Box<dyn FnOnce(&mut App)>),
 }
 
 #[derive(Default)]
@@ -79,22 +81,16 @@ pub struct Runtime {
 
 impl Runtime {
     /// Creates the Lua state with the `gpui` global installed. If `root` is
-    /// given, `<root>/lua/?.lua;<root>/lua/?/init.lua` is prepended to
-    /// `package.path` (Neovim-style runtime path).
+    /// given, it is the runtime path (see [`crate::plugin`]), so
+    /// `<root>/lua/` modules are `require`-able. To embed LuaGPUI, use
+    /// [`crate::Host`] instead.
     pub fn new(root: Option<&Path>) -> mlua::Result<Self> {
         let lua = Lua::new();
         let shared: SharedRef = Rc::default();
         lua.set_app_data(shared.clone());
         crate::api::install(&lua)?;
         if let Some(root) = root {
-            let package: mlua::Table = lua.globals().get("package")?;
-            let old: String = package.get("path")?;
-            let lua_dir = root.join("lua");
-            let lua_dir = lua_dir.to_string_lossy();
-            package.set(
-                "path",
-                format!("{lua_dir}/?.lua;{lua_dir}/?/init.lua;{old}"),
-            )?;
+            crate::plugin::set_runtime_paths(&lua, vec![root.to_path_buf()]);
         }
         Ok(Self { lua, shared })
     }
@@ -103,8 +99,23 @@ impl Runtime {
         &self.lua
     }
 
-    /// Runs a Lua file as the main chunk.
-    pub fn exec_file(&self, path: &Path) -> mlua::Result<()> {
+    /// Runs a Lua file, then executes what it queued. The commands queued
+    /// before an error still run.
+    pub fn exec_file(&self, path: &Path, cx: &mut App) -> mlua::Result<()> {
+        let result = self.source(path);
+        self.flush(cx);
+        result
+    }
+
+    /// Runs a chunk of Lua source, then executes what it queued.
+    pub fn exec_lua(&self, chunk: &str, cx: &mut App) -> mlua::Result<()> {
+        let result = self.lua.load(chunk).set_name("=exec_lua").exec();
+        self.flush(cx);
+        result
+    }
+
+    /// Runs a Lua file without flushing the command queue.
+    pub(crate) fn source(&self, path: &Path) -> mlua::Result<()> {
         let src = std::fs::read(path).map_err(|e| {
             mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display()))
         })?;
@@ -161,6 +172,7 @@ impl Runtime {
                 }
             }
             Command::Quit => cx.quit(),
+            Command::App(f) => f(cx),
             Command::Schedule(f) => {
                 let rt = self.clone();
                 cx.defer(move |cx| {

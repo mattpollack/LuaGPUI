@@ -4,8 +4,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: luagpui [file.lua]\n\nRuns file.lua, or ./init.lua when no file is given.";
+const USAGE: &str = "usage: luagpui [file.lua]\n\nRuns file.lua, or ./init.lua when no file is given, then\nsources plugin/*.lua next to it.";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -25,6 +24,8 @@ fn main() -> ExitCode {
         eprintln!("luagpui: {} not found\n\n{USAGE}", script.display());
         return ExitCode::from(2);
     }
-    luagpui::run(script);
+    // The script's directory is the first runtime path entry: its lua/ is
+    // require-able and its plugin/*.lua load after the script.
+    luagpui::Host::new().init(script).run();
     ExitCode::SUCCESS
 }

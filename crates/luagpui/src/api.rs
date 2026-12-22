@@ -9,8 +9,11 @@
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! ```
 //!
+//! Runtime path and user commands live in [`crate::plugin`] and
+//! [`crate::command`]; host functions are added by [`crate::Host`].
+//!
 //! Reserved for later cards: `gpui.keymap.set(...)` (T-007),
-//! `gpui.api.create_autocmd(...)` (event hooks), `plugin/*.lua` (T-010).
+//! `gpui.api.create_autocmd(...)` (event hooks).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -42,6 +45,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    crate::plugin::install(lua, &api)?;
+    crate::command::install(lua, &api)?;
     gpui.set("api", api)?;
 
     let ui = lua.create_table()?;
@@ -78,7 +83,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
 
 /// Prefixes an API error with the calling Lua code's `file:line:`, like
 /// `error(msg, 2)` does, so mistakes point at the user's script.
-fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
+pub(crate) fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
     let mlua::Error::RuntimeError(msg) = &err else {
         return err;
     };
@@ -100,7 +105,7 @@ fn shared(lua: &Lua) -> SharedRef {
         .clone()
 }
 
-fn push(lua: &Lua, command: Command) {
+pub(crate) fn push(lua: &Lua, command: Command) {
     shared(lua).borrow_mut().pending.push(command);
 }
 

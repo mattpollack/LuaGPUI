@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/luagpui", "crates/luagpui-cli"]
+members = ["crates/luagpui", "crates/luagpui-cli", "examples/host-app"]
 
 [workspace.package]
 version = "0.1.0"

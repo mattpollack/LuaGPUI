@@ -1,0 +1,211 @@
+//! Embedding LuaGPUI in a Rust gpui application.
+//!
+//! A [`Host`] describes the Lua side of an app: its `init.lua`, its runtime
+//! path, and the Rust modules and functions it exposes to Lua. It then runs
+//! either as the whole app ([`Host::run`], what the `luagpui` binary does) or
+//! inside a gpui app the host already runs ([`Host::attach`]).
+//!
+//! ```no_run
+//! use luagpui::Host;
+//!
+//! Host::new()
+//!     .runtime_path("runtime")
+//!     .module("myapp", |lua| {
+//!         let m = lua.create_table()?;
+//!         m.set("version", lua.create_function(|_, ()| Ok("1.0"))?)?;
+//!         m.set(
+//!             "notify",
+//!             lua.create_function(|lua, msg: String| {
+//!                 // Host functions reach the App through the command queue.
+//!                 luagpui::with_app(lua, move |_cx| println!("{msg}"))
+//!             })?,
+//!         )?;
+//!         Ok(m)
+//!     })
+//!     .run();
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use gpui::App;
+use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table};
+
+use crate::api::{located, push};
+use crate::element::rt_err;
+use crate::runtime::{Command, Runtime, report_error};
+
+type Setup = Box<dyn FnOnce(&Lua, &Table) -> mlua::Result<()>>;
+
+/// Builder for an embedded LuaGPUI runtime. See the [module docs](self).
+#[derive(Default)]
+pub struct Host {
+    init: Option<PathBuf>,
+    runtime_paths: Vec<PathBuf>,
+    setup: Vec<Setup>,
+}
+
+impl Host {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The app's `init.lua`. It runs first at startup, and its directory
+    /// becomes the first runtime path entry (like Neovim's config directory),
+    /// so its `lua/` modules are `require`-able and its `plugin/*.lua` load.
+    pub fn init(mut self, path: impl Into<PathBuf>) -> Self {
+        self.init = Some(path.into());
+        self
+    }
+
+    /// Appends a directory to the runtime path. Its `lua/` directory is
+    /// searched by `require`, and its `plugin/*.lua` files are sourced at
+    /// startup, in the order the directories were added.
+    pub fn runtime_path(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.runtime_paths.push(dir.into());
+        self
+    }
+
+    /// Registers a Rust module that Lua loads with `require(name)`. `build`
+    /// runs once, when the runtime is built, and returns the module table.
+    /// A host module shadows a Lua module of the same name.
+    pub fn module<F>(mut self, name: impl Into<String>, build: F) -> Self
+    where
+        F: FnOnce(&Lua) -> mlua::Result<Table> + 'static,
+    {
+        let name = name.into();
+        self.setup.push(Box::new(move |lua, _api| {
+            let module =
+                build(lua).map_err(|e| rt_err(format!("building host module '{name}': {e}")))?;
+            let loaded: Table = lua.globals().get::<Table>("package")?.get("loaded")?;
+            loaded.set(name, module)
+        }));
+        self
+    }
+
+    /// Registers a Rust function as `gpui.api.<name>`. Its errors point at
+    /// the calling Lua line, like the built-in API's. Registering a name that
+    /// `gpui.api` already has is an error when the runtime is built.
+    ///
+    /// To reach the gpui `App`, call [`with_app`] from `f`.
+    pub fn function<F, A, R>(mut self, name: impl Into<String>, f: F) -> Self
+    where
+        F: Fn(&Lua, A) -> mlua::Result<R> + 'static,
+        A: FromLuaMulti,
+        R: IntoLuaMulti,
+    {
+        let name = name.into();
+        self.setup.push(Box::new(move |lua, api| {
+            if api.contains_key(name.as_str())? {
+                return Err(rt_err(format!(
+                    "host function '{name}': gpui.api.{name} already exists"
+                )));
+            }
+            let func =
+                lua.create_function(move |lua, args: A| f(lua, args).map_err(|e| located(lua, e)))?;
+            api.set(name, func)
+        }));
+        self
+    }
+
+    /// Creates the Lua state with the `gpui` global, the runtime path and the
+    /// host's modules and functions. Runs no Lua files: see
+    /// [`attach`](Self::attach) for that.
+    pub fn build(self) -> mlua::Result<Runtime> {
+        let rt = Runtime::new(None)?;
+        let mut paths = Vec::new();
+        if let Some(dir) = self.init_path().as_deref().and_then(Path::parent) {
+            paths.push(dir.to_path_buf());
+        }
+        paths.extend(self.runtime_paths.iter().map(|p| canonical(p)));
+        crate::plugin::set_runtime_paths(&rt.lua, paths);
+        let api: Table = rt.lua.globals().get::<Table>("gpui")?.get("api")?;
+        for setup in self.setup {
+            setup(&rt.lua, &api)?;
+        }
+        Ok(rt)
+    }
+
+    /// Builds the runtime inside a running gpui app and starts it the way
+    /// Neovim starts: `init.lua` first (an error there is returned), then
+    /// every `plugin/*.lua` of the runtime path (an error there is reported
+    /// to stderr and the next plugin still loads). Then runs what they queued,
+    /// such as opening windows.
+    ///
+    /// The host keeps control of the app's lifetime: nothing quits when the
+    /// last Lua window closes.
+    pub fn attach(self, cx: &mut App) -> mlua::Result<Runtime> {
+        let init = self.init_path();
+        let rt = self.build()?;
+        if let Some(init) = init
+            && let Err(e) = rt.source(&init)
+        {
+            rt.flush(cx);
+            return Err(e);
+        }
+        rt.load_plugins(cx);
+        Ok(rt)
+    }
+
+    /// Runs LuaGPUI as the whole app: starts gpui, [`attach`](Self::attach)es,
+    /// and returns when the app quits. The app quits when its last window
+    /// closes, on `gpui.api.quit()`, or right after startup if nothing opened
+    /// a window. An error while starting up exits the process with status 1.
+    pub fn run(self) {
+        gpui_platform::application().run(move |cx| {
+            let what = self
+                .init
+                .as_ref()
+                .map_or("startup".to_string(), |p| p.display().to_string());
+            let rt = match self.attach(cx) {
+                Ok(rt) => rt,
+                Err(e) => {
+                    report_error(&what, &e);
+                    std::process::exit(1);
+                }
+            };
+            if rt.shared.borrow().windows_requested() == 0 {
+                cx.quit();
+                return;
+            }
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+        });
+    }
+
+    fn init_path(&self) -> Option<PathBuf> {
+        self.init.as_deref().map(canonical)
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Queues `f` to run with the gpui `App` once control returns to gpui (right
+/// after the current Lua chunk, callback or command finishes). This is how
+/// host functions reach the app: Lua code never borrows `App` itself.
+///
+/// Fails only if `lua` is not a LuaGPUI state.
+pub fn with_app(lua: &Lua, f: impl FnOnce(&mut App) + 'static) -> mlua::Result<()> {
+    if lua.app_data_ref::<crate::runtime::SharedRef>().is_none() {
+        return Err(rt_err("with_app: not a LuaGPUI Lua state".into()));
+    }
+    push(lua, Command::App(Box::new(f)));
+    Ok(())
+}
+
+impl Runtime {
+    /// The [`Runtime`] owning `lua`, e.g. from inside a host function that
+    /// wants to call back into Lua from a [`with_app`] callback.
+    pub fn from_lua(lua: &Lua) -> Option<Runtime> {
+        let shared = lua.app_data_ref::<crate::runtime::SharedRef>()?.clone();
+        Some(Runtime {
+            lua: lua.clone(),
+            shared,
+        })
+    }
+}
