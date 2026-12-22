@@ -23,12 +23,14 @@ the block is lifted.
 ## Backlog
 
 ## In Progress
+- [ ] **T-037** LuaGPUI: layout primitives for composing elements (row, column, grid, overlay, spacer, ...)
+  Asked for by the person (Q-5). Small functions in `gpui.ui` with consistent options for spacing and alignment, instead of flex style keys.
 
 ## Review
 
 ## Done
 - [x] **T-036** LuaGPUI: fix a rare LuaJIT crash on Apple Silicon
-  A bug in LuaJIT itself (also in its newest version): a write to a wrong address in compiled Lua code. Fixed in our copy, vendor/luajit-src; a test crashes without the fix. Rust apps that embed LuaGPUI need two lines in their Cargo.toml (README, Embedding). Q-6: report it upstream? Done 2026-12-22.
+  A bug in LuaJIT itself (also in its newest version): a write to a wrong address in compiled Lua code. Fixed in our copy, vendor/luajit-src; a test crashes without the fix. Rust apps that embed LuaGPUI need two lines in their Cargo.toml (README, Embedding). Report for LuaJIT written for the person to post (Product tab). Done 2026-12-22.
 - [x] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
   Also `menu_button`, `gpui.menu.popup`, and `popup` and `context_menu` on every element. The file browser uses the table, split and menu. Seen in light and dark; clicks, drags and keys tested headless only. Tables don't scroll sideways. Merged 2026-12-22.
 - [x] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
