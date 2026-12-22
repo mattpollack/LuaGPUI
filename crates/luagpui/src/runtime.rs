@@ -35,6 +35,7 @@ use gpui::{
 use mlua::{Function, IntoLuaMulti, Lua, Value};
 
 use crate::reload::{self, Kind};
+use crate::store::{self, ViewId};
 use crate::view::LuaView;
 
 /// Integer handle Lua uses for a window.
@@ -229,10 +230,16 @@ impl Runtime {
         }
     }
 
-    /// Calls Lua code that builds elements for `view`.
-    pub(crate) fn rendering<R>(&self, view: WeakEntity<LuaView>, f: impl FnOnce() -> R) -> R {
-        let outer = self.shared.borrow_mut().rendering.replace(view);
-        let result = f();
+    /// Calls Lua code that builds elements for `creator`. `reader` is the view
+    /// to re-render when something changes that it reads from a store.
+    pub(crate) fn rendering<R>(
+        &self,
+        creator: WeakEntity<LuaView>,
+        reader: ViewId,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        let outer = self.shared.borrow_mut().rendering.replace(creator);
+        let result = store::reading(&self.lua, reader, f);
         self.shared.borrow_mut().rendering = outer;
         result
     }

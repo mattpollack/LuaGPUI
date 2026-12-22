@@ -21,6 +21,7 @@ pub mod list;
 pub mod plugin;
 pub mod reload;
 pub mod runtime;
+pub mod store;
 pub mod style;
 pub mod system;
 pub mod timer;
@@ -41,6 +42,8 @@ mod fs_tests;
 mod host_tests;
 #[cfg(test)]
 mod reload_tests;
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

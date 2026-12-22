@@ -3622,7 +3622,7 @@ function ComponentSelf:wrap(fn) end
 function ComponentSelf:on_cleanup(fn) end
 
 ---@class gpui.ComponentDef
----Returns the component's elements. Use only `self` and `props` in it.
+---Returns the component's elements. Use only `self`, `props` and stores in it.
 ---@field render fun(self: gpui.ComponentSelf, props: table<string, any>): gpui.Child
 ---Returns the initial state. Called once per instance.
 ---@field init (fun(props: table<string, any>): table?)?
@@ -3640,6 +3640,18 @@ function ComponentSelf:on_cleanup(fn) end
 ---@param def gpui.ComponentDef
 ---@return fun(props: table<string, any>?): gpui.Element
 function gpui.component(def) end
+
+---Creates a store: shared state that re-renders what shows it. A window or
+---component whose latest render read `store.x` re-renders when `store.x` is set
+---to another value, or to a table (which may have been changed in place). Keep
+---it in `gpui.g` to survive hot reload.
+---
+---The result is a userdata with the fields of `initial`, which is copied. It
+---can't be iterated, and can't be changed while rendering.
+---@generic T: table
+---@param initial T?
+---@return T
+function gpui.store(initial) end
 
 -- ===========================================================================
 -- Scheduling, timers

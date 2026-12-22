@@ -309,6 +309,10 @@ pub(crate) struct Instance {
 }
 
 impl Instance {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     pub(crate) fn label(&self) -> String {
         self.def.label()
     }

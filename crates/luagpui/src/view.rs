@@ -28,6 +28,7 @@ use crate::events::{self, ToTable};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
 use crate::runtime::{Runtime, WindowId, report_error};
+use crate::store::{self, ViewId};
 use crate::style;
 
 /// Components can contain themselves; deeper than this, it is a mistake (and
@@ -178,15 +179,6 @@ impl LuaView {
         instance: Instance,
         cx: &mut Context<Self>,
     ) -> Self {
-        // However it goes: its parent left it out, or the window was closed.
-        cx.on_release(|this, cx| {
-            if let Source::Component(instance) = &mut this.source {
-                instance.unmount(&this.rt);
-                let rt = this.rt.clone();
-                cx.defer(move |cx| rt.flush(cx));
-            }
-        })
-        .detach();
         Self::new(rt, win, Source::Component(instance), depth, cx)
     }
 
@@ -197,6 +189,16 @@ impl LuaView {
         depth: usize,
         cx: &mut Context<Self>,
     ) -> Self {
+        // However it goes: its parent left it out, or the window was closed.
+        cx.on_release(|this, cx| {
+            store::forget(&this.rt.lua, this.id());
+            if let Source::Component(instance) = &mut this.source {
+                instance.unmount(&this.rt);
+                let rt = this.rt.clone();
+                cx.defer(move |cx| rt.flush(cx));
+            }
+        })
+        .detach();
         // gpui notifies views too: scrolling, `hover` styles.
         cx.observe_self(|this, _| this.output = None).detach();
         Self {
@@ -206,6 +208,14 @@ impl LuaView {
             depth,
             output: None,
             kept: Kept::default(),
+        }
+    }
+
+    /// The number stores know this view by.
+    fn id(&self) -> ViewId {
+        match &self.source {
+            Source::Window(_) => -(self.win.unwrap_or_default() as ViewId),
+            Source::Component(instance) => instance.id() as ViewId,
         }
     }
 
@@ -290,10 +300,12 @@ impl LuaView {
     fn call_render(&mut self, cx: &mut Context<Self>) -> Result<Option<Node>, SharedString> {
         self.kept.rows = ById::default();
         self.kept.reported.clear();
+        let id = self.id();
+        store::forget(&self.rt.lua, id);
         let (rt, win) = (&self.rt, self.win);
         let source = &mut self.source;
         let result = rt
-            .rendering(cx.weak_entity(), || match source {
+            .rendering(cx.weak_entity(), id, || match source {
                 Source::Window(render) => render.call::<Value>(win),
                 Source::Component(instance) => instance.render(&rt.lua, win),
             })
@@ -335,6 +347,7 @@ impl LuaView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let view = cx.weak_entity();
+        let id = self.id();
         let mut out = Vec::with_capacity(range.len());
         for ix in range {
             // Unlike a running number, stable while scrolling.
@@ -345,7 +358,8 @@ impl LuaView {
                 None => {
                     let creator = rows.creator.clone().unwrap_or_else(|| view.clone());
                     self.rt
-                        .rendering(creator, || rows.render_item.call::<Value>(ix + 1))
+                        // Not the creator: this view keeps the rows.
+                        .rendering(creator, id, || rows.render_item.call::<Value>(ix + 1))
                         .and_then(|v| {
                             to_node(v).map_err(|m| rt_err(format!("render_item returned {m}")))
                         })
