@@ -21,8 +21,6 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
-  From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 - [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
@@ -31,6 +29,9 @@ the block is lifted.
   Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
+- [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
+  From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
+  Worker luagpui-perf-pre-parsed--6d5d.
 - [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
   Worker luagpui-focus-tab-naviga-b0d1.
