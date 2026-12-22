@@ -36,13 +36,12 @@ the block is lifted.
   Table-based opts (Neovim style), style keys named after gpui's Styled methods so gpui docs carry over.
   From spike: more keys in style.rs FLAGS/LENGTHS/COLORS, borders, font_weight, opacity, absolute+insets, overflow scroll, hover/active styles, gpui.ui.img/svg/text.
   Worker: elements-styling (parallel with T-010; owns style.rs/element.rs/view.rs).
-- [ ] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
-  The "extended in Lua" half of the goal: a host app loads Lua plugins that add views/commands.
-  Worker: embedding-api (parallel with T-005; owns lib.rs/runtime.rs, new host.rs/plugin loading).
 
 ## Review
 
 ## Done
+- [x] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
+  luagpui::Host (module/function/runtime_path, run or attach(cx)), with_app → App via command queue, plugin/*.lua autoload, user commands, examples/host-app. Merged 2026-12-22.
 - [x] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
   gpui =0.3.0 + gpui_platform (runtime_shaders, no Metal Toolchain needed), mlua 0.12.3 luajit+vendored. Merged 2026-12-22.
 - [x] **T-004** Spike: open a gpui window and render text from a Lua script
