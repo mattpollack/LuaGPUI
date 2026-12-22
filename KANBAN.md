@@ -21,6 +21,10 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-031** LuaGPUI: light and dark themes that follow the system appearance
+  Also for the command line, palette and pickers, which are dark only today. Next to start, when a session is free.
+- [ ] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
+  Starts when a session is free.
 - [ ] **T-033** LuaGPUI: app menus from Lua (menu bar with shortcuts, running Lua functions or user commands)
   After T-029 and T-030. Part of "desktop basics".
 - [ ] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
@@ -33,10 +37,6 @@ the block is lifted.
   Part of "desktop basics". Worker running.
 - [ ] **T-030** LuaGPUI: clipboard, open/save dialogs, message boxes, opening URLs and files
   Part of "desktop basics". Worker running.
-- [ ] **T-031** LuaGPUI: light and dark themes that follow the system appearance
-  Also for the command line, palette and pickers, which are dark only today. Worker running.
-- [ ] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
-  Worker running.
 
 ## Review
 
