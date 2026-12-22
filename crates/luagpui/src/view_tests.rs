@@ -114,3 +114,32 @@ fn renders_new_elements_and_interactive_styles() {
     assert_eq!(get("text_clicks"), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn styles_example_renders_without_errors() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cx = TestAppContext::single();
+    let rt = Runtime::new(Some(&examples)).unwrap();
+    // Capture the window's render function so its errors fail the test
+    // (inside a real render they are only reported to stderr).
+    rt.lua()
+        .load(
+            r#"
+            local open = gpui.api.open_window
+            gpui.api.open_window = function(opts)
+              captured_render = opts.render
+              return open(opts)
+            end
+            "#,
+        )
+        .exec()
+        .unwrap();
+    rt.exec_file(&examples.join("styles.lua")).unwrap();
+    rt.lua()
+        .load("assert(captured_render, 'no window opened')(1)")
+        .exec()
+        .unwrap();
+    cx.update(|cx| rt.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+}
