@@ -27,22 +27,30 @@ the block is lifted.
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
-- [ ] **T-011** Hot reload of Lua UI code without restarting the app
-  Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload. Sent back to merge main (conflicts with T-007, then T-009).
+
+## Review
+
+## Done
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
   types/gpui.lua (style block generated from style.rs; tests check style keys and gpui.api/ui/uv/async both ways), .luarc.json, luagpui --types-path. Not checked by lua-language-server (not installed). Merged 2026-12-22.
+- [x] **T-011** Hot reload of Lua UI code without restarting the app
+  luagpui --watch / Host::watch, :Reload, gpui.api.reload, gpui.g, LuaReload autocmd; old module tables forward to new; windows, focus and input text survive; failed reload keeps old code + restores keymaps/commands. Merged 2026-12-22.
+- [x] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
+  luagpui::Host (module/function/runtime_path, run or attach(cx)), with_app → App via command queue, plugin/*.lua autoload, user commands, examples/host-app. Merged 2026-12-22.
+- [x] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
+  gpui.ui.input (IME, selection, clipboard, controlled value), gpui.ui.list (100k rows, only visible rows call Lua), get/set_value, scroll_to; examples todo.lua, biglist.lua. Left: multi-line, undo, caret blink. Not yet seen by eye. Merged 2026-12-22.
+- [x] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
+  on_mouse_*/hover/scroll/key_*/drag/drop, focusable + gpui.api.focus, gpui.keymap.set/del/list via one generic gpui action. Handler returning false skips re-render. Left: propagation stop, tab nav, on_focus/blur, file drops. Merged 2026-12-22.
 - [x] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
   gpui.uv.new_timer, gpui.system (vim.system-like, std threads → main thread via channel), gpui.async.run/sleep/system/await; all Lua windows re-render after async callbacks. Merged 2026-12-22.
 - [x] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
   Nearly all Styled keys + gpui shorthand names (p_4, rounded_tl_md), hover/active, gpui.ui.text/img/svg, examples/styles.lua. Lead fixed img/svg root under Host at merge. Merged 2026-12-22.
-- [x] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
-  luagpui::Host (module/function/runtime_path, run or attach(cx)), with_app → App via command queue, plugin/*.lua autoload, user commands, examples/host-app. Merged 2026-12-22.
-- [x] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
-  gpui =0.3.0 + gpui_platform (runtime_shaders, no Metal Toolchain needed), mlua 0.12.3 luajit+vendored. Merged 2026-12-22.
 - [x] **T-004** Spike: open a gpui window and render text from a Lua script
   examples/hello.lua, counter.lua, app/ work; Lua command queue flushed after every gpui→Lua entry; 14 tests incl. headless click test. Merged 2026-12-22.
+- [x] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
+  gpui =0.3.0 + gpui_platform (runtime_shaders, no Metal Toolchain needed), mlua 0.12.3 luajit+vendored. Merged 2026-12-22.
 - [x] **T-002** Choose the Lua runtime and API style for LuaGPUI
   Person (2026-12-22): LuaJIT; API modeled on Neovim's Lua API (global `gpui` like `vim`, gpui.api/keymap/schedule, opts tables, init.lua + lua/ runtime path). Element trees: table-based gpui.ui.div(opts, children) (lead's call; Neovim has no UI tree).
 - [x] **T-001** Install the Rust toolchain on this Mac (LuaGPUI needs cargo)
