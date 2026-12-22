@@ -406,9 +406,23 @@ fn pane(c: &mut C) {
 
 /// i. 1,000 `gpui.ui.button`s against the same button written by hand.
 fn buttons(c: &mut C) {
-    for name in ["widget", "by_hand", "prestyled", "prestyled_ring"] {
-        let function = format!("buttons_{name}");
-        bench(c, &format!("1000_buttons/lua_only/{name}"), |cx| {
+    thousand(
+        c,
+        "buttons",
+        &["widget", "by_hand", "prestyled", "prestyled_ring"],
+    );
+}
+
+/// j. 1,000 closed `gpui.ui.dropdown`s, against what they show, written by hand.
+fn dropdowns(c: &mut C) {
+    thousand(c, "dropdowns", &["widget", "by_hand"]);
+}
+
+/// The Lua functions `<what>_<name>(1000)`: alone, and as a window.
+fn thousand(c: &mut C, what: &str, names: &[&str]) {
+    for name in names {
+        let function = format!("{what}_{name}");
+        bench(c, &format!("1000_{what}/lua_only/{name}"), |cx| {
             let rt = runtime(cx);
             let f: Function = rt.lua().globals().get(function.as_str()).unwrap();
             move |_: &mut Cx| {
@@ -416,13 +430,8 @@ fn buttons(c: &mut C) {
                 black_box(f.call::<Value>(1_000).unwrap());
             }
         });
-        bench(c, &format!("1000_buttons/frame/{name}"), |cx| {
-            let render = format!("function() return {function}(1000) end");
-            let (rt, windows) = open_lua(cx, 1, &render);
-            let mut iteration = redraw(lua_view(cx, windows[0]));
-            check_renders(cx, &rt, 1, &mut iteration);
-            iteration
-        });
+        let render = format!("function() return {function}(1000) end");
+        frames(c, &format!("1000_{what}/frame/{name}"), &render);
     }
 }
 
@@ -449,6 +458,23 @@ fn parts(c: &mut C) {
     }
 }
 
+/// k. A table of 100,000 rows and 5 columns, 40 rows visible, against the same
+/// by hand on `gpui.ui.list`.
+fn table(c: &mut C) {
+    frames(c, "table/widget", "table_widget");
+    frames(c, "table/by_hand", "table_by_hand");
+}
+
+/// Whole frames of a Lua window.
+fn frames(c: &mut C, name: &str, render: &str) {
+    bench(c, name, |cx| {
+        let (rt, windows) = open_lua(cx, 1, render);
+        let mut iteration = redraw(lua_view(cx, windows[0]));
+        check_renders(cx, &rt, 1, &mut iteration);
+        iteration
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default()
@@ -459,7 +485,7 @@ criterion_group! {
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons
+    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons, dropdowns, table
 }
 
 fn main() {

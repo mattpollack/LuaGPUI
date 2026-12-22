@@ -186,6 +186,31 @@ frames took 6 to 8 ms, too noisy to rank them.
 Frames without widgets cost what they did: `frame/lua/1000` 17,343k,
 `frame/lua_prestyled/1000` 15,484k, `frame/lua_kept/1000` 8,711k, `list/lua` 4,723k.
 
+### Tables and dropdowns (T-035)
+
+A table of 100,000 rows and 5 columns with 40 rows in view (`table`): `gpui.ui.table`, and
+the same rows and header by hand, with `gpui.style`s and `gpui.ui.list`. And 1,000 closed
+dropdowns (`1000_dropdowns`), against a focusable `div` with the same text and a box in
+place of the icon. One run on a busy machine:
+
+| | whole frame, k instr. | of which Lua `render` | allocations in the frame |
+| --- | ---: | ---: | ---: |
+| `gpui.ui.table` | 9,938 | | 3,787 |
+| the same by hand | 10,084 | | 4,102 |
+| 1,000 `gpui.ui.dropdown`s, closed | 114,617 | 47,939 | 63,053 |
+| the same by hand | 83,183 | 28,746 | 36,057 |
+| 1,000 `gpui.ui.button`s | 59,755 | 22,823 | 32,895 |
+
+The table costs what it costs by hand. A frame took about 0.9 ms.
+
+A closed dropdown costs 1.9 buttons, or 115k instructions (roughly 15 µs). Most of that is what it shows:
+two elements and an icon in a third, which by hand cost 1.4 buttons. The rest is checking the
+options, two handlers, and the anchor that remembers where the element is. It checks
+all its options in every frame, so one with hundreds of them costs more.
+
+Frames without these cost what they did: `frame/lua/1000` 17,319k,
+`frame/lua_prestyled/1000` 15,480k, `frame/lua_kept/1000` 8,762k, `list/lua` 4,739k.
+
 ## Top costs
 
 From `sample` on `frame/lua/1000` (shares of the main thread's time):

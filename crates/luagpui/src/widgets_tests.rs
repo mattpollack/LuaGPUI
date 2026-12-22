@@ -16,42 +16,42 @@ use crate::widget_tests::{self, activate, eval, exec, log};
 
 const NONE: [&str; 0] = [];
 
-fn open(script: &str) -> (Runtime, VisualTestContext) {
+pub(crate) fn open(script: &str) -> (Runtime, VisualTestContext) {
     take_reported();
     let (rt, mut vcx) = widget_tests::open(&format!("ui = gpui.ui\n{script}"));
     activate(&mut vcx);
     (rt, vcx)
 }
 
-fn bounds(vcx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds(vcx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
     vcx.debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} is not drawn"))
 }
 
-fn click(vcx: &mut VisualTestContext, id: &'static str) {
+pub(crate) fn click(vcx: &mut VisualTestContext, id: &'static str) {
     let at = bounds(vcx, id).center();
     vcx.simulate_click(at, Modifiers::none());
     vcx.run_until_parked();
 }
 
-fn move_to(vcx: &mut VisualTestContext, at: Point<Pixels>, button: Option<MouseButton>) {
+pub(crate) fn move_to(vcx: &mut VisualTestContext, at: Point<Pixels>, button: Option<MouseButton>) {
     vcx.simulate_mouse_move(at, button, Modifiers::none());
     vcx.run_until_parked();
 }
 
-fn press(vcx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn press(vcx: &mut VisualTestContext, at: Point<Pixels>) {
     vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
 }
 
-fn release(vcx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn release(vcx: &mut VisualTestContext, at: Point<Pixels>) {
     vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
 }
 
 /// Presses and releases keys; `simulate_keystrokes` only presses them, but gpui
 /// clicks when enter or space comes up.
-fn tap(vcx: &mut VisualTestContext, keys: &'static str) {
+pub(crate) fn tap(vcx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         let keystroke = Keystroke::parse(key).unwrap();
         vcx.simulate_keystrokes(key);
@@ -61,7 +61,7 @@ fn tap(vcx: &mut VisualTestContext, keys: &'static str) {
 }
 
 /// Whether a focus ring is drawn: borders of its width.
-fn ring(vcx: &mut VisualTestContext) -> bool {
+pub(crate) fn ring(vcx: &mut VisualTestContext) -> bool {
     vcx.update(|window, _| {
         let scale = window.scale_factor();
         let quads = window.painted_quads();

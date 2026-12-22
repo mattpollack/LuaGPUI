@@ -17,6 +17,7 @@ if not S then
     index = 1,         -- the selected one of `shown`
     filter = "",
     hidden = false,    -- show dotfiles
+    split = "55%",     -- the width of the list
     loading = nil,     -- the path being read
     error = nil,       -- shown in the status bar
     request = 0,       -- counts reads, so that only the latest one counts

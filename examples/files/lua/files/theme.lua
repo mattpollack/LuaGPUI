@@ -13,9 +13,9 @@ gpui.theme.set_colors({
 
 local M = {
   mono = "Menlo",
-  row_height = "26px",
-  size_width = "72px",
-  date_width = "132px",
+  row_height = 26,
+  size_width = 84,
+  date_width = 148,
 }
 
 M.input = gpui.style({
@@ -24,7 +24,7 @@ M.input = gpui.style({
 })
 
 M.pane = gpui.style({
-  min_w = 0, overflow_hidden = true, bg = "@surface",
+  size_full = true, min_w = 0, overflow_hidden = true, bg = "@surface",
   rounded_lg = true, border_1 = true, border_color = "@border",
 })
 
@@ -33,14 +33,6 @@ M.header = gpui.style({
   flex = true, flex_none = true, py = 1.5, text_xs = true,
   border_b_1 = true, border_color = "@border",
 })
-
--- An entry of the list.
-local row = {
-  size_full = true, flex = true, items_center = true, px = 3, rounded_md = true,
-  text_color = "@muted",
-}
-M.row = gpui.style({ row, hover = { bg = "@hover" } })
-M.selected_row = gpui.style({ row, bg = "@selected" })
 
 -- Text that takes the space that is left, and is cut off there.
 M.line = gpui.style({ flex_1 = true, min_w = 0, truncate = true })

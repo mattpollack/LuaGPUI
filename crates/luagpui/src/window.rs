@@ -647,6 +647,9 @@ fn changed(rt: &Runtime, win: WindowId, window: AnyWindowHandle, new: State, cx:
     if old.active != new.active {
         let event = if new.active { WIN_ENTER } else { WIN_LEAVE };
         redraw |= fire(rt, event, win, &[]);
+        if !new.active {
+            crate::overlay::deactivated(rt, win, cx);
+        }
     }
     if redraw {
         rt.notify_all(cx);

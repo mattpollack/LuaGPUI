@@ -38,7 +38,7 @@ use mlua::{Function, Lua, Table, Value};
 
 use crate::api::{located, shared};
 use crate::cached::{self, CachedSize};
-use crate::element::{Content, Element, ElementDesc, Kind, rt_err};
+use crate::element::{Content, Element, ElementDesc, Kind, Node, rt_err};
 use crate::reload;
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store;
@@ -404,6 +404,32 @@ impl Instance {
     }
 }
 
+fn next_id(rt: &Runtime) -> u64 {
+    let mut shared = rt.shared.borrow_mut();
+    shared.last_component += 1;
+    shared.last_component
+}
+
+fn register_view(rt: &Runtime, id: u64, view: &Entity<LuaView>) {
+    let mut shared = rt.shared.borrow_mut();
+    shared.components.insert(id, view.downgrade());
+}
+
+/// Creates the view of the content of a popup. It counts as a component, so what
+/// is done to all of them is done to it.
+pub(crate) fn create_popup(
+    rt: &Runtime,
+    win: Option<WindowId>,
+    depth: usize,
+    content: Node,
+    cx: &mut App,
+) -> Entity<LuaView> {
+    let id = next_id(rt);
+    let view = cx.new(|cx| LuaView::popup(rt.clone(), win, depth, id, content, cx));
+    register_view(rt, id, &view);
+    view
+}
+
 /// Creates the view of a component seen for the first time.
 pub(crate) fn create(
     rt: &Runtime,
@@ -412,11 +438,7 @@ pub(crate) fn create(
     desc: &ComponentDesc,
     cx: &mut App,
 ) -> Entity<LuaView> {
-    let id = {
-        let mut shared = rt.shared.borrow_mut();
-        shared.last_component += 1;
-        shared.last_component
-    };
+    let id = next_id(rt);
     let instance = Instance {
         id,
         def: desc.def.clone(),
@@ -425,7 +447,6 @@ pub(crate) fn create(
         mounted: false,
     };
     let view = cx.new(|cx| LuaView::component(rt.clone(), win, depth, instance, cx));
-    let mut shared = rt.shared.borrow_mut();
-    shared.components.insert(id, view.downgrade());
+    register_view(rt, id, &view);
     view
 }

@@ -44,7 +44,7 @@ gpui.argv = {}
 ---@alias gpui.Length number|string
 
 ---The built-in colors of the theme. `gpui.theme.set_colors` can add more.
----@alias gpui.ThemeColor "@background"|"@surface"|"@border"|"@text"|"@muted"|"@hover"|"@selected"|"@control"|"@control_hover"|"@control_active"|"@control_border"|"@accent"|"@accent_hover"|"@on_accent"|"@focus"|"@text_selection"|"@error"|"@error_hover"|"@error_surface"|"@warning"|"@success"
+---@alias gpui.ThemeColor "@background"|"@surface"|"@border"|"@text"|"@muted"|"@hover"|"@selected"|"@control"|"@control_hover"|"@control_active"|"@control_border"|"@accent"|"@accent_hover"|"@on_accent"|"@focus"|"@text_selection"|"@error"|"@error_hover"|"@error_surface"|"@warning"|"@success"|"@backdrop"
 
 ---A color: `0xRRGGBB`, `"#RRGGBB"`, `"#RRGGBBAA"`, or `"@name"`, a color of the
 ---theme (`"@accent"`), which follows the theme when it changes.
@@ -3345,6 +3345,8 @@ function BubblingEvent:stop_propagation() end
 ---@field phase "start"|"move"|"end"
 ---@field start_x number Where the button was pressed.
 ---@field start_y number
+---@field offset_x number The same, from the left edge that the element had then.
+---@field offset_y number
 ---@field bounds { x: number, y: number, width: number, height: number } The element's, in the window.
 
 ---Passed to `on_hover`.
@@ -3454,6 +3456,11 @@ function BubblingEvent:stop_propagation() end
 ---@field on_drop (fun(ev: gpui.DropEvent): boolean?)?
 ---Shown in a box at the mouse once it has rested on the element for 0.5 s.
 ---@field tooltip (string|gpui.Element)?
+---Floats beside the element for as long as `render` returns it: `popup = open and { ... }`.
+---@field popup (gpui.Popup|false)?
+---Opens with a right click (on macOS also with ctrl and a click). A function gets the
+---event, and returns the items, or `nil` for no menu here.
+---@field context_menu ((gpui.MenuItem|"-"|false)[]|(fun(ev: gpui.MouseButtonEvent): (gpui.MenuItem|"-"|false)[]?)|false)?
 ---A ring around the element while it has the focus and the keyboard was used
 ---last.
 ---@field focus_ring boolean?
@@ -3473,6 +3480,22 @@ function BubblingEvent:stop_propagation() end
 ---An id (string or integer). Elements that need one get a positional one; pass
 ---one to keep focus and scroll offset when the tree changes shape.
 ---@field id string|integer?
+
+---@class gpui.Popup
+---@field content gpui.Child
+---The user wants it closed: escape, a click outside, or another window became active.
+---It stays until `render` leaves it out.
+---@field on_close fun(reason: "escape"|"outside"|"inactive"): boolean?
+---Where it opens. On the other side if there is no room. Default `"bottom"`.
+---@field side ("bottom"|"top"|"left"|"right")?
+---@field align ("start"|"center"|"end")? Along that side. Default `"start"`.
+---@field match_width boolean? At least as wide as the element.
+---@field x number? With `y`: its top left corner, in the window, instead of `side` and `align`.
+---@field y number?
+---The id of the element in it that gets the focus. Default: none, and tab goes to the first.
+---`false`: the focus stays where it is.
+---@field focus string|integer|boolean|nil
+---@field style (gpui.Style|gpui.PreparedStyle)? Of the box.
 
 ---@class gpui.ImgOpts: gpui.ElementOpts
 ---A file path, or an `http://` or `https://` address, which is loaded once (see
@@ -3564,6 +3587,99 @@ function BubblingEvent:stop_propagation() end
 ---@field error gpui.Label? Instead of the hint, in red.
 ---@field disabled boolean? Shows `value`, which can't be edited or focused.
 ---@field input_style (gpui.Style|gpui.PreparedStyle)? For the input; `style` is for the whole.
+
+---A button that opens a menu.
+---@class gpui.MenuButtonOpts: gpui.ButtonOpts
+---@field items (gpui.MenuItem|"-"|false)[]|fun(): (gpui.MenuItem|"-"|false)[]
+---@field on_click nil It opens the menu.
+
+---@class gpui.DropdownOpts: gpui.ElementOpts
+---@field options (string|number|gpui.RadioOption)[]
+---@field value any The value of the chosen option, or `nil`.
+---@field on_change (fun(value: any, ev: gpui.ClickEvent|gpui.KeyEvent): boolean?)?
+---@field placeholder gpui.Label? Shown if no option has the value.
+---@field disabled boolean?
+---@field on_click nil Use `on_change`.
+
+---@class gpui.DialogButton
+---@field label string|number|gpui.Element
+---@field on_click (fun(ev: gpui.ClickEvent?): boolean?)? Default: `on_close("button")`.
+---@field default boolean? Enter presses it. It is `"primary"`, unless it has a `variant`.
+---@field variant ("default"|"primary"|"danger"|"ghost")?
+---@field disabled boolean?
+---@field id string?
+
+---@class gpui.DialogOpts
+---@field title gpui.Label?
+---@field content gpui.Label?
+---From left to right.
+---@field buttons (gpui.DialogButton|false)[]?
+---Escape, or a button without `on_click`. It stays until `render` leaves it out.
+---@field on_close fun(reason: "escape"|"button"): boolean?
+---@field width gpui.Length? Default `"420px"`, or what fits in the window.
+---@field focus string|integer|nil The id of the element that gets the focus.
+---@field style (gpui.Style|gpui.PreparedStyle)?
+---@field id string|integer?
+
+---@class gpui.Tab
+---@field value any
+---@field label (string|number|gpui.Element)? Default: the value.
+---@field icon gpui.Label? The path of an SVG file, or an element.
+---@field disabled boolean?
+---@field closable boolean? `false`: no close button, although there is `on_close`.
+---@field tooltip (string|gpui.Element)?
+
+---@class gpui.TabsOpts: gpui.ElementOpts
+---@field tabs gpui.Tab[]
+---@field value any The value of the current tab.
+---@field on_change (fun(value: any, ev: gpui.ClickEvent|gpui.KeyEvent): boolean?)?
+---The close button of a tab, or a click with the middle button.
+---@field on_close (fun(value: any, ev: gpui.ClickEvent|gpui.MouseButtonEvent): boolean?)?
+---@field on_click nil Use `on_change`.
+
+---@class gpui.SplitOpts: gpui.ElementOpts
+---@field first gpui.Label? The left or upper pane.
+---@field second gpui.Label? The other one, which gets the rest of the room.
+---@field axis ("row"|"column")? Side by side, or one above the other. Default `"row"`.
+---Of the first pane: pixels, or a share like `"40%"`. Default `"50%"`.
+---@field size number|string|nil
+---The user moved the divider. `size` is of the kind that you pass. Without it, the
+---divider doesn't move.
+---@field on_change (fun(size: number|string, ev: gpui.MouseDragEvent|gpui.KeyEvent): boolean?)?
+---@field min_first number? Pixels. Default 40.
+---@field min_second number? Pixels. Default 40.
+---@field gap number? Pixels between the panes, instead of a line.
+---@field on_click nil
+
+---@class gpui.TableColumn
+---@field key any `row[key]` is what a cell shows. Also what `on_sort` and `on_resize` get.
+---@field title gpui.Label? Default: the key.
+---@field width number? Pixels.
+---@field flex number? Its share of the room that is left. Default 1, without a `width`.
+---@field min_width number? Pixels. Default 40.
+---@field align ("left"|"center"|"right")?
+---@field cell (fun(row: any, i: integer): gpui.Child)? Builds a cell.
+---@field sortable boolean? `false`: a click on its title does nothing.
+
+---@class gpui.TableOpts: gpui.ElementOpts
+---@field columns gpui.TableColumn[]
+---@field rows any[]? Required, unless there are `count` and `get_row`.
+---@field count integer?
+---@field get_row (fun(i: integer): any)? Called for the visible rows.
+---@field row_height number? Pixels. Default 28.
+---@field selected integer? The number of a row. When it changes, the row is scrolled into view.
+---@field on_select (fun(i: integer, ev: gpui.ClickEvent|gpui.KeyEvent): boolean?)?
+---A double click, or enter.
+---@field on_activate (fun(i: integer, ev: gpui.ClickEvent|gpui.KeyEvent): boolean?)?
+---Which column has the arrow. Sorting the rows is up to you.
+---@field sort { key: any, desc: boolean? }?
+---@field on_sort (fun(key: any, desc: boolean, ev: gpui.ClickEvent): boolean?)?
+---The user drags the edge of a column. Pass the new `width`.
+---@field on_resize (fun(key: any, width: number, ev: gpui.MouseDragEvent): boolean?)?
+---Options for the element of a row, such as `context_menu`, `tooltip` or `style`.
+---@field row_options (fun(row: any, i: integer): gpui.ElementOpts?)?
+---@field empty gpui.Label? Shown if there are no rows.
+---@field on_click nil Use `on_select`.
 
 ---@class gpui.ListOpts: gpui.ElementOpts
 ---@field count integer The number of rows.
@@ -3878,6 +3994,39 @@ function gpui.ui.progress(opts) end
 ---@param opts gpui.TextFieldOpts
 ---@return gpui.Element
 function gpui.ui.text_field(opts) end
+
+---A button that opens a menu below it.
+---@param opts gpui.MenuButtonOpts
+---@return gpui.Element
+function gpui.ui.menu_button(opts) end
+
+---Chooses one value from a list that opens below it. (`gpui.ui.select` is a picker
+---with a filter instead, that any code can open.)
+---@param opts gpui.DropdownOpts
+---@return gpui.Element
+function gpui.ui.dropdown(opts) end
+
+---A box over the dimmed window, for as long as `render` returns it. Put it anywhere
+---in the tree: `asking and gpui.ui.dialog({ ... })`. `gpui.dialog.message` shows the
+---system's instead.
+---@param opts gpui.DialogOpts
+---@return gpui.Element
+function gpui.ui.dialog(opts) end
+
+---A row of tabs. What the current one shows is up to you.
+---@param opts gpui.TabsOpts
+---@return gpui.Element
+function gpui.ui.tabs(opts) end
+
+---Two panes with a divider that the user can drag. It fills its parent.
+---@param opts gpui.SplitOpts
+---@return gpui.Element
+function gpui.ui.split(opts) end
+
+---Rows and columns. Only the visible rows are built. It fills its parent.
+---@param opts gpui.TableOpts
+---@return gpui.Element
+function gpui.ui.table(opts) end
 
 ---How an item looks in `gpui.ui.select`.
 ---@class gpui.SelectLabel
@@ -4771,6 +4920,11 @@ function gpui.menu.update(id, changes) end
 ---@param name "app"|"edit"|"window"
 ---@return gpui.Menu
 function gpui.menu.default(name) end
+
+---Opens a menu in a window: at the mouse, or with its top left corner at `x` and `y`.
+---@param items (gpui.MenuItem|"-"|false)[]
+---@param opts { win: gpui.WindowId?, x: number?, y: number? }? Default: the active window.
+function gpui.menu.popup(items, opts) end
 
 -- ===========================================================================
 -- gpui.cmdline and gpui.palette

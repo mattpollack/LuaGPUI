@@ -3,9 +3,10 @@
 --   options                     the set of options that every element has
 --   element(name, opts, children)   gpui.ui.div for the outer element of a widget
 --   input(name, opts), svg(name, opts)   those of gpui.ui, for a widget
---   check(style), sweep(name, color)     the check mark, the moving bar
+--   icon(name, style), sweep(name, color)    an icon of ours, the moving bar
 --   fail(name, message)         an error at the app's line
 --   stopped()                   the running handler called ev:stop_propagation()
+-- Returns what popups.lua, panes.lua and table.lua use, too.
 --
 -- A widget is a function without state: it shows the value that it is given.
 -- If the app ignores on_change, nothing changes.
@@ -172,26 +173,31 @@ local icon_style = lazy(function(size)
   end)
 end)
 
-function widgets.button(opts)
-  local rest = read("button", BUTTON, opts)
+--- `after`: an element after the label.
+local function button(name, spec, opts, after)
+  local rest = read(name, spec, opts)
   local label, icon, disabled = opts.label or nil, opts.icon or nil, opts.disabled
   local size, variant = opts.size or "md", opts.variant or "default"
-  if label == nil and icon == nil then fail("button", "opts.label or opts.icon is required") end
+  if label == nil and icon == nil then fail(name, "opts.label or opts.icon is required") end
   local styles
   if label == nil then
     styles = disabled and disabled_square_style or square_style
   else
     styles = disabled and disabled_style or button_style
   end
-  rest.style = styled("button", styles[variant][size], opts.style)
+  rest.style = styled(name, styles[variant][size], opts.style)
   interactive(rest, disabled)
-  if icon == nil then return element("button", rest, label) end
+  if icon == nil then return element(name, rest, after and { label, after } or label), rest end
   if type(icon) == "string" then
     -- gpui's icons don't inherit the color of the text around them.
     local color = type(opts.style) == "table" and opts.style.text_color or VARIANTS[variant].text
-    icon = host.svg("button", { path = icon, style = icon_style[size][color] })
+    icon = host.svg(name, { path = icon, style = icon_style[size][color] })
   end
-  return element("button", rest, { icon, label })
+  return element(name, rest, { icon, label, after }), rest
+end
+
+function widgets.button(opts)
+  return (button("button", BUTTON, opts))
 end
 
 -- Checkbox and switch --------------------------------------------------------
@@ -210,7 +216,7 @@ local ON = { border_color = NO_BORDER, bg = "@accent" }
 -- What shows the state, by state. These elements are the same in every widget.
 local checkbox_mark = lazy(function(state)
   return div({ style = { BOX, { rounded = "4px" }, state == "off" and OFF or ON } }, {
-    state == "on" and host.check({ size = "14px", flex_none = true, text_color = "@on_accent" }),
+    state == "on" and host.icon("check", { size = "14px", flex_none = true, text_color = "@on_accent" }),
     state == "mixed" and div({ style = { w = "8px", h = "2px", rounded = "1px", bg = "@on_accent" } }),
   })
 end)
@@ -265,32 +271,36 @@ local RADIO = { options = "table", value = "any", on_change = "function", disabl
 local OPTION = { value = true, label = true, disabled = true }
 local group_style = gpui.style({ flex = true, flex_col = true, gap = 2, rounded_sm = true })
 
+--- Checks option `i` of a list. Returns its value, its label, and whether it is disabled.
+local function read_option(name, i, option)
+  local kind = type(option)
+  if kind == "string" or kind == "number" then return option, tostring(option), nil end
+  if kind ~= "table" then
+    fail(name, ("opts.options[%d] must be a string or a table, got %s"):format(i, kind))
+  end
+  for key in next, option do
+    if not OPTION[key] then
+      fail(name, ("opts.options[%d]: unknown key '%s'"):format(i, tostring(key)))
+    end
+  end
+  local value, label = option.value, option.label
+  if value == nil then
+    fail(name, ("opts.options[%d].value is required"):format(i))
+  end
+  if label == nil then
+    label = tostring(value)
+  elseif type(label) ~= "string" and type(label) ~= "number" and type(label) ~= "userdata" then
+    fail(name, ("opts.options[%d].label must be a string or an element, got %s"):format(i, type(label)))
+  end
+  return value, label, option.disabled
+end
+
 --- The options as { value, label, disabled }.
-local function read_options(options)
+local function read_options(name, options)
   local list = {}
   for i = 1, #options do
-    local option = options[i]
-    local kind = type(option)
-    if kind == "string" or kind == "number" then
-      option = { value = option }
-    elseif kind ~= "table" then
-      fail("radio_group", ("opts.options[%d] must be a string or a table, got %s"):format(i, kind))
-    end
-    for key in next, option do
-      if not OPTION[key] then
-        fail("radio_group", ("opts.options[%d]: unknown key '%s'"):format(i, tostring(key)))
-      end
-    end
-    if option.value == nil then
-      fail("radio_group", ("opts.options[%d].value is required"):format(i))
-    end
-    local label = option.label
-    if label == nil then
-      label = tostring(option.value)
-    elseif type(label) ~= "string" and type(label) ~= "number" and type(label) ~= "userdata" then
-      fail("radio_group", ("opts.options[%d].label must be a string or an element, got %s"):format(i, type(label)))
-    end
-    list[i] = { value = option.value, label = label, disabled = option.disabled }
+    local value, label, disabled = read_option(name, i, options[i])
+    list[i] = { value = value, label = label, disabled = disabled }
   end
   return list
 end
@@ -298,7 +308,7 @@ end
 function widgets.radio_group(opts)
   local rest = read("radio_group", RADIO, opts)
   if not opts.options then fail("radio_group", "opts.options is required") end
-  local options, value, on_change = read_options(opts.options), opts.value, opts.on_change
+  local options, value, on_change = read_options("radio_group", opts.options), opts.value, opts.on_change
   local all_disabled = opts.disabled
 
   local rows, current = {}, nil
@@ -488,3 +498,9 @@ function widgets.text_field(opts)
 end
 
 for name, widget in pairs(widgets) do gpui.ui[name] = widget end
+
+return {
+  one_of = one_of, read = read, styled = styled, lazy = lazy, swallow = swallow,
+  interactive = interactive, on_keys = on_keys, finite = finite,
+  read_option = read_option, read_options = read_options, button = button, BUTTON = BUTTON, DISABLED = DISABLED,
+}

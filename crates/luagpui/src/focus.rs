@@ -58,23 +58,51 @@ pub(crate) fn request(rt: &Runtime, win: WindowId, target: Option<String>, cx: &
 }
 
 /// Makes tab and shift-tab move the focus in the window of `view`.
-pub(crate) fn tab_navigation(window: &Window, cx: &mut Context<LuaView>) {
-    let this = window.window_handle();
+pub(crate) fn tab_navigation(
+    rt: &Runtime,
+    win: WindowId,
+    window: &Window,
+    cx: &mut Context<LuaView>,
+) {
+    let (rt, this) = (rt.clone(), window.window_handle());
     cx.observe_keystrokes(move |_, event, window, cx| {
         let (key, m) = (&event.keystroke.key, event.keystroke.modifiers);
         let modified = m.control || m.alt || m.platform || m.function;
         if key != "tab" || modified || event.action.is_some() || window.window_handle() != this {
             return;
         }
-        if m.shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
+        let scope = rt.shared.borrow().overlays.tab_scope(win);
+        move_focus(m.shift, scope, window, cx);
         // Otherwise the platform would go on to handle the key.
         cx.stop_propagation();
     })
     .detach();
+}
+
+/// To the next (or previous) element that tab stops at. Inside `scope`, if there is
+/// one: gpui only knows the order of all of them.
+fn move_focus(back: bool, scope: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+    let mut first = None;
+    loop {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let Some(scope) = &scope else { return };
+        let focused = window.focused(cx);
+        if let Some(focused) = &focused
+            && scope != focused
+            && scope.contains(focused, window)
+        {
+            return;
+        }
+        // Around once: there is nothing in it.
+        if focused.is_none() || first.is_some() && focused == first {
+            return window.focus(scope, cx);
+        }
+        first = first.or(focused);
+    }
 }
 
 /// Calls the `on_focus` and `on_blur` handlers of one element.

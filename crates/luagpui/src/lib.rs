@@ -31,6 +31,7 @@ mod menu;
 mod open;
 mod overlay;
 pub mod plugin;
+mod popup;
 pub mod reload;
 pub mod runtime;
 pub mod store;
@@ -77,6 +78,10 @@ mod json_tests;
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod panes_tests;
+#[cfg(test)]
+mod popup_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

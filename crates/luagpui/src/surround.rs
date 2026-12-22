@@ -1,7 +1,8 @@
 //! What goes around a gpui element without changing its layout: the focus ring
-//! (`focus_ring = true`) and the listeners of `on_mouse_drag`.
+//! (`focus_ring = true`), the listeners of `on_mouse_drag` and `context_menu`, and
+//! where the element is, for [`crate::popup`].
 //!
-//! Both need the element's bounds, and gpui tells those only to the element
+//! All need the element's bounds, and gpui tells those only to the element
 //! itself. So [`Surround`] wraps it, and stands in for it in the layout.
 //!
 //! The mouse goes on moving outside of an element that is being dragged, where
@@ -20,6 +21,7 @@ use gpui::{
 use mlua::Function;
 
 use crate::events::{self, MouseDrag, Phase};
+use crate::popup::{Anchor, ContextMenuHandler};
 use crate::runtime::Runtime;
 use crate::view::{Owners, handle_event};
 
@@ -28,7 +30,14 @@ const RING_GAP: Pixels = px(2.);
 const RING_WIDTH: Pixels = px(2.);
 
 /// Where the mouse went down, while it is held.
-pub(crate) type Dragging = Rc<Cell<Option<Point<Pixels>>>>;
+pub(crate) type Dragging = Rc<Cell<Option<Press>>>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Press {
+    at: Point<Pixels>,
+    /// From the element's corner.
+    offset: Point<Pixels>,
+}
 
 /// The `on_mouse_drag` handler of an element.
 #[derive(Clone)]
@@ -44,7 +53,7 @@ impl DragHandler {
         &self,
         phase: Phase,
         position: Point<Pixels>,
-        start: Point<Pixels>,
+        start: Press,
         bounds: Bounds<Pixels>,
         window: &Window,
         cx: &mut App,
@@ -52,7 +61,8 @@ impl DragHandler {
         let drag = MouseDrag {
             phase,
             position,
-            start,
+            start: start.at,
+            offset: start.offset,
             bounds,
             modifiers: window.modifiers(),
         };
@@ -72,8 +82,12 @@ impl DragHandler {
                 && e.button == MouseButton::Left
                 && hitbox.is_hovered(window)
             {
-                this.state.set(Some(e.position));
-                this.call(Phase::Start, e.position, e.position, bounds, window, cx);
+                let press = Press {
+                    at: e.position,
+                    offset: e.position - bounds.origin,
+                };
+                this.state.set(Some(press));
+                this.call(Phase::Start, e.position, press, bounds, window, cx);
             }
         });
         // In the capture phase, no other element can keep these from us.
@@ -111,11 +125,17 @@ pub(crate) struct Ring {
     pub color: Hsla,
     /// Those of the element.
     pub corners: Corners<Pixels>,
+    /// Along the inner edge.
+    pub inside: bool,
 }
 
 pub(crate) struct Surround {
     pub content: AnyElement,
     pub drag: Option<DragHandler>,
+    /// The press for `drag` doesn't reach what is under the element.
+    pub covers: bool,
+    pub anchor: Option<Rc<Anchor>>,
+    pub menu: Option<ContextMenuHandler>,
     pub ring: Option<Ring>,
 }
 
@@ -150,9 +170,17 @@ impl Element for Surround {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Hitbox> {
-        let hitbox = self.drag.is_some();
-        let hitbox = hitbox.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let behavior = if self.covers {
+            HitboxBehavior::BlockMouse
+        } else {
+            HitboxBehavior::Normal
+        };
+        let hitbox = self.drag.is_some() || self.menu.is_some();
+        let hitbox = hitbox.then(|| window.insert_hitbox(bounds, behavior));
         self.content.prepaint(window, cx);
+        if let Some(anchor) = &self.anchor {
+            anchor.bounds.set(bounds);
+        }
         hitbox
     }
 
@@ -168,12 +196,21 @@ impl Element for Surround {
     ) {
         // Before the content: gpui calls the last listener first, so elements
         // inside come before this one.
-        if let (Some(drag), Some(hitbox)) = (self.drag.take(), hitbox.take()) {
-            drag.listen(hitbox, bounds, window);
+        if let Some(hitbox) = hitbox.take() {
+            if let Some(menu) = self.menu.take() {
+                menu.listen(hitbox.clone(), window);
+            }
+            if let Some(drag) = self.drag.take() {
+                drag.listen(hitbox, bounds, window);
+            }
         }
         self.content.paint(window, cx);
         if let Some(ring) = &self.ring {
-            let out = RING_GAP + RING_WIDTH;
+            let out = if ring.inside {
+                px(0.)
+            } else {
+                RING_GAP + RING_WIDTH
+            };
             // `rounded_full` is a huge radius.
             let most = bounds.size.width.min(bounds.size.height) / 2.;
             let quad = outline(bounds.dilate(out), ring.color, BorderStyle::Solid)

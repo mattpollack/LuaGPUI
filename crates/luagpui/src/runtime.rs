@@ -97,6 +97,8 @@ pub(crate) struct Shared {
     pub wins: crate::window::Wins,
     /// The colors that have names.
     pub theme: crate::theme::Theme,
+    /// The element whose handler is running, if a layer can belong to it.
+    pub handling: crate::popup::Handling,
 }
 
 impl Shared {
@@ -408,7 +410,7 @@ impl Runtime {
             window.set_window_title(&spec.title);
             crate::theme::follow(&rt, window);
             let view = cx.new(|cx| {
-                crate::focus::tab_navigation(window, cx);
+                crate::focus::tab_navigation(&rt, id, window, cx);
                 crate::window::opened(&rt, id, spec.title, spec.options, window, cx);
                 LuaView::window(rt.clone(), id, spec.render, cx)
             });

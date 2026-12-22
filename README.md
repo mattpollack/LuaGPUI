@@ -8,7 +8,7 @@ in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
 > trees with most of gpui's styles (including hover/active styles), use ready-made
-> [buttons, checkboxes, sliders and other widgets](#widgets), text inputs and virtualized lists, build [components](#components) with their own
+> [buttons, menus, dialogs, tabs, tables and other widgets](#widgets), text inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
 > runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests and JSON](#http) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
@@ -443,6 +443,7 @@ messages use the same colors. An unknown name is an error at the line that uses 
 | `error`, `warning`, `success` | Text and icons, or fills under `on_accent`. |
 | `error_hover` | A fill of `error` under the mouse. |
 | `error_surface` | Behind a longer `error` text. |
+| `backdrop` | Over the window, under a [dialog](#dialog). Half transparent. |
 
 *What goes on what:* `text` is readable on every surface, row and control. `muted` is
 on `background`, `surface`, `hover`, `selected` and `control`, and `accent`, `error`,
@@ -791,8 +792,10 @@ options, besides `style`:
 | `on_scroll_wheel(ev)` | `x, y, modifiers, dx, dy, precise`. Pixels; a mouse wheel's lines are converted, and `precise` is then `false`. |
 | `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. That element inherits no text styles from the window. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
-| `on_mouse_drag(ev)` | `phase` (`"start"`, `"move"`, `"end"`), `x, y, start_x, start_y, modifiers`, and `bounds`, the element's `{ x, y, width, height }`. The left button was pressed on the element and is still down, wherever the mouse goes. For sliders, dividers and drawing; to carry something to another element, use `on_drag`. |
+| `on_mouse_drag(ev)` | `phase` (`"start"`, `"move"`, `"end"`), `x, y, start_x, start_y, modifiers`, `offset_x, offset_y` (where in the element the button was pressed), and `bounds`, the element's `{ x, y, width, height }`. The left button was pressed on the element and is still down, wherever the mouse goes. For sliders, dividers and drawing; to carry something to another element, use `on_drag`. |
 | `tooltip` | A string or an element, shown in a box at the mouse once it has rested on the element for half a second. An element is shown as it is at that moment. |
+| `popup` | Something that floats beside the element, see [Popups](#popups). |
+| `context_menu` | The items of a menu that a right click opens, or a function that returns them, see [Context menus](#context-menus). |
 | `focusable` | `true`: the element can have keyboard focus. |
 | `focus_ring` | `true`: draws a ring around the element while it has the focus and the keyboard was used last, so that a click shows none. |
 | `tab_index`, `tab_stop` | The place in the [tab order](#events) (an integer, default 0), and `false` to leave the element out of it. `tab_index` makes the element `focusable`. |
@@ -990,6 +993,209 @@ work, and:
 | `error` | Shown instead of the hint, in red, with a red border. |
 | `disabled` | Shows `value`, which can't be edited, selected or focused. |
 | `style`, `input_style` | For the whole, and for the input in it. |
+
+### Dropdown
+
+```lua
+gpui.ui.dropdown({
+  value = fruit, placeholder = "Choose a fruit",
+  options = { "Apple", { value = "pear", label = "Pear" }, { value = "fig", label = "Fig", disabled = true } },
+  on_change = function(value) fruit = value end,
+})
+```
+
+Shows the chosen value, and opens a list to choose another. `options`, `value` and
+`on_change` are those of the [radio group](#radio-group); `placeholder` is shown while no
+option has the `value`. A click, enter, space, up or down opens the list. In it, the arrows,
+home, end, page up and page down move, typing goes to the option that starts with those
+letters, enter or space chooses, and escape or tab closes. Long lists scroll.
+
+[`gpui.ui.select`](#command-line-and-pickers) is something else: a picker with a filter over
+the whole window, which any code can open. Use that for long lists that one searches.
+
+### Menu button
+
+`gpui.ui.menu_button({ label = "Add", items = { ... } })` is a [button](#button) that opens
+a menu. It takes the options of a button except `on_click`, and `items`, as in
+[context menus](#context-menus): a list, or a function that returns one when the menu opens.
+
+### Dialog
+
+```lua
+asking and gpui.ui.dialog({
+  title = "Move 3 files to the trash?",
+  content = "You can put them back from there.",
+  on_close = function() asking = false end,
+  buttons = {
+    { label = "Cancel" },
+    { label = "Move to trash", variant = "danger", default = true,
+      on_click = function() asking = false; trash(files) end },
+  },
+})
+```
+
+A box over the dimmed window, for as long as `render` returns it. It can be anywhere in the tree.
+
+| Option | |
+| --- | --- |
+| `on_close(reason)` | Required. `"escape"`, or `"button"`: one without an `on_click`. The dialog stays until you leave it out. |
+| `title`, `content` | A string or an element. Content that is too high for the window needs an `overflow_y_scroll` of its own. |
+| `buttons` | From left to right: `{ label, on_click, default, variant, disabled, id }`. Enter presses the `default` one, unless a button has the focus and was chosen with tab. |
+| `width` | `"420px"`. Never wider than the window. |
+| `focus` | The `id` of the element that gets the focus, such as a text field. |
+| `style`, `id` | `style` is for the box. |
+
+The window behind it gets no mouse and no keys, tab stays inside, and the focus goes back
+afterwards. A click outside does nothing.
+
+*Which dialog?* [`gpui.dialog.message`](#dialogs) shows the system's message box: for a
+question with a few buttons it is one call, and looks as users know it. It can only show
+text. Use `gpui.ui.dialog` for anything else: fields, lists, your own colors.
+
+### Tabs
+
+```lua
+gpui.ui.tabs({
+  value = page, on_change = function(value) page = value end,
+  tabs = {
+    { value = "notes", label = "Notes", icon = "icons/note.svg" },
+    { value = "tasks", label = "Tasks", disabled = true },
+  },
+})
+```
+
+The bar only: show the content of `page` below it yourself. A tab is `{ value, label, icon,
+disabled, closable, tooltip }`. With `on_close(value)`, tabs have a close button, and a click
+with the middle button closes, too; `closable = false` exempts a tab. The bar is one tab stop. The
+left and right arrows, home and end change the tab. If they don't fit, the bar scrolls, and the
+current tab is kept in view.
+
+### Split panes
+
+```lua
+gpui.ui.split({
+  size = width, on_change = function(size) width = size end,
+  first = sidebar(), second = editor(), min_first = 160,
+})
+```
+
+| Option | |
+| --- | --- |
+| `first`, `second` | The panes. |
+| `axis` | `"row"` (side by side, default) or `"column"`. |
+| `size` | Of the first pane: pixels, or a share such as `"40%"`, which grows with the window. Default `"50%"`. The second pane gets the rest. |
+| `on_change(size, ev)` | The user moved the divider. `size` is of the kind that you pass. Without it, the divider is fixed. |
+| `min_first`, `min_second` | Pixels, 40 by default. |
+| `gap` | Room between the panes, in pixels, instead of a line. |
+
+It fills its parent. The divider can have the focus, and the arrow keys move it. Put a split
+in a pane of another for more than two.
+
+### Table
+
+```lua
+gpui.ui.table({
+  columns = {
+    { key = "name", title = "Name" },
+    { key = "size", title = "Size", width = 90, align = "right" },
+  },
+  rows = files, selected = current,
+  on_select = function(i) current = i end,
+  on_activate = function(i) open(files[i]) end,
+  sort = sort, on_sort = function(key, desc) sort = { key = key, desc = desc }; sort_files() end,
+  row_options = function(file, i)
+    return { context_menu = function() current = i; return file_menu(file) end }
+  end,
+})
+```
+
+It fills its parent, and builds only the rows in view, so 100,000 are fine.
+
+| Option | |
+| --- | --- |
+| `columns` | See below. |
+| `rows` | A list of any values. Or `count` and `get_row(i)`, which is called for the rows in view. |
+| `selected`, `on_select(i, ev)` | The number of a row. A click or a key selects one: up, down, page up, page down, home, end. When it changes, the row scrolls into view. |
+| `on_activate(i, ev)` | A double click, or enter. |
+| `sort`, `on_sort(key, desc, ev)` | `{ key, desc }`: which column shows the arrow. A click on a title calls `on_sort`. *You* sort the rows. |
+| `on_resize(key, width, ev)` | The user drags the edge of a column. Pass the new `width` in `columns`. |
+| `row_options(row, i)` | [Element options](#events) for a row, such as `context_menu`, `tooltip` or `style`. |
+| `row_height` | Pixels, 28 by default. |
+| `empty` | Shown if there are no rows. |
+
+A column has a `key`: the cell shows `row[key]`. Or build it with `cell(row, i)`. `title` is the
+key by default. `width` is in pixels; columns without one share the room that is left, by
+`flex` (1) and with at least `min_width` (40). `align` is `"left"`, `"center"` or `"right"`, and
+`sortable = false` excludes a column from `on_sort`.
+
+`gpui.api.scroll_to(win, id, i)` works with the table's `id`. There is no horizontal scrolling,
+and the keyboard doesn't reach the header.
+
+### Popups
+
+Menus, dropdowns and dialogs float over the window. For anything else that should, give
+an element a `popup`:
+
+```lua
+gpui.ui.button({
+  id = "filter", label = "Filter", on_click = function() open = not open end,
+  popup = open and { content = filter_form(), on_close = function() open = false end },
+})
+```
+
+It is there for as long as `render` returns it, and nothing clips it: not the edge of a
+scrolling parent, a list or a cached component.
+
+| Key | |
+| --- | --- |
+| `content` | A string or an element. |
+| `on_close(reason)` | Required. The user wants it closed: `"escape"`, `"outside"` (a click there), or `"inactive"` (another window became active). |
+| `side`, `align` | `"bottom"` (default), `"top"`, `"left"` or `"right"`, and along that side `"start"` (default), `"center"` or `"end"`. It opens on the other side if there is no room, and stays inside the window. |
+| `x`, `y` | Its top left corner in the window, instead. |
+| `match_width` | `true`: at least as wide as the element. |
+| `focus` | The `id` of the element in it that gets the focus. `false` leaves the focus where it is. |
+| `style` | Of the box, over its own. |
+
+- **A click outside** only closes it, as with menus on macOS: what is under the mouse isn't
+  clicked. (So the button above gets no click while the popup is open, and doesn't open it again.)
+- **Keys.** Tab stays inside. Escape closes the top one, before any key binding. The focus goes
+  back to where it was, unless you moved it.
+- **When the element goes away**, its popup does, too, without `on_close`: if you stop
+  rendering it, its component unmounts, or its list row scrolls out of view.
+- Write `popup = open and { ... }` with `open` being `false` rather than `nil`: with `false`,
+  the element is prepared for it, and the popup goes in the same frame.
+- Popups can be in popups and dialogs. A menu or a picker is above all of them, and there is
+  only one: opening another replaces it. Only the topmost of all gets the keys.
+- A hot reload leaves open menus alone; popups and dialogs show what the new `render` returns.
+- They don't work in a `tooltip` or in the element that is dragged by `on_drag`.
+
+### Context menus
+
+```lua
+gpui.ui.div({
+  context_menu = {
+    { label = "Open", rhs = "Open", keys = "cmd-o" },
+    { label = "Wrap lines", checked = wrap, rhs = toggle_wrap },
+    "-",
+    { label = "Move to", items = { { label = "Archive", rhs = archive } } },
+  },
+}, { "Right click here" })
+```
+
+The option works on every element, with a right click, and on macOS also with ctrl and a
+click. The items are those of the [menu bar](#menus), so one table can serve both. The innermost element with a menu
+shows it. Instead of a list, pass a function that returns one, or `nil` for no menu:
+
+- It runs at the click, so rows of a list cost nothing until then, and the items are up to date.
+- It gets the event, and can select the row first. If it returns items, the view re-renders.
+
+`gpui.menu.popup(items, { win?, x?, y? })` opens a menu from code: at the mouse, or with its
+corner at `x` and `y`.
+
+Up, down, home, end and letters move in a menu, right and left open and close a submenu, enter or
+space chooses, escape closes. `keys` are only shown here: bind them with `gpui.keymap.set`,
+or have the item in the menu bar, too. `role` items such as `"copy"` work on the input that had the focus.
+An open menu keeps the items it was opened with.
 
 ### Your own
 
@@ -1195,6 +1401,7 @@ gpui.menu.update("wrap", { checked = false })
 | `gpui.menu.set(menus)` | Replaces the whole menu bar. |
 | `gpui.menu.update(id, changes)` | Changes fields of the item or menu with that `id`: `label`, `rhs`, `keys`, `items`, `checked`, `disabled`. |
 | `gpui.menu.get() -> menus?` | What is set, as new tables that you can change and `set` again. `nil` while `init.lua` runs: the default menus come after it. A plugin that adds a menu starts from `gpui.menu.get() or gpui.menu.default()`. |
+| `gpui.menu.popup(items, opts?)` | Opens a menu in a window, see [Context menus](#context-menus). |
 | `gpui.menu.default(name?)` | The default menus as new tables, or one of them: `"app"`, `"edit"` or `"window"`. |
 
 An item has a `label` and one of:
@@ -1726,7 +1933,8 @@ Escape presses the button labelled `"Cancel"`, or the one whose number is
 `opts.cancel`. That returns its number like any other button; the result is
 `nil` only if the window was closed without an answer. The box belongs to a
 window: `opts.win`, or else the active one, or the only one. If there is none,
-`err.code` is `"ENOWINDOW"`.
+`err.code` is `"ENOWINDOW"`. For a dialog with content of your own, see
+[`gpui.ui.dialog`](#dialog).
 
 ### Other apps
 
