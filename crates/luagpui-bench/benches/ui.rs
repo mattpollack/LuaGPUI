@@ -418,6 +418,11 @@ fn dropdowns(c: &mut C) {
     thousand(c, "dropdowns", &["widget", "by_hand"]);
 }
 
+/// l. 1,000 rows made of `gpui.ui.row`, `column` and `spacer`, against the same divs.
+fn layout(c: &mut C) {
+    thousand(c, "layout", &["widget", "by_hand", "prestyled"]);
+}
+
 /// The Lua functions `<what>_<name>(1000)`: alone, and as a window.
 fn thousand(c: &mut C, what: &str, names: &[&str]) {
     for name in names {
@@ -485,7 +490,7 @@ criterion_group! {
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons, dropdowns, table
+    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons, dropdowns, table, layout
 }
 
 fn main() {

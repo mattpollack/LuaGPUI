@@ -370,3 +370,51 @@ function table_by_hand()
               render_item = hand_row }),
   })
 end
+
+-- `n` rows of three elements in a column: with gpui.ui.row and the others, and with
+-- the same divs with style tables, and with gpui.style.
+local LOOK = { bg = "@surface", rounded_md = true }
+
+function layout_widget(n)
+  local rows = {}
+  for i = 1, n do
+    rows[i] = ui.row({ gap = 2, padding_x = 3, style = LOOK }, {
+      ui.column({ grow = true }, "Item"), ui.spacer(), "#1",
+    })
+  end
+  return ui.column({ fill = true, gap = 1 }, rows)
+end
+
+function layout_by_hand(n)
+  local rows = {}
+  for i = 1, n do
+    rows[i] = ui.div({ style = {
+      flex = true, items_center = true, justify_start = true, gap = 2, px = 3, bg = "@surface", rounded_md = true,
+    } }, {
+      ui.div({ style = {
+        flex = true, flex_col = true, items_stretch = true, justify_start = true,
+        flex_grow = 1, flex_shrink = 1, flex_basis = 0, min_w = 0, min_h = 0,
+      } }, "Item"),
+      ui.div({ style = { flex_grow = 1, flex_shrink = 1, flex_basis = 0 } }), "#1",
+    })
+  end
+  return ui.div({ style = { flex = true, flex_col = true, gap = 1, size_full = true } }, rows)
+end
+
+local row_style = gpui.style({
+  flex = true, items_center = true, justify_start = true, gap = 2, px = 3, bg = "@surface", rounded_md = true,
+})
+local grow_style = gpui.style({
+  flex = true, flex_col = true, items_stretch = true, justify_start = true,
+  flex_grow = 1, flex_shrink = 1, flex_basis = 0, min_w = 0, min_h = 0,
+})
+local spacer = ui.div({ style = { flex_grow = 1, flex_shrink = 1, flex_basis = 0 } })
+local column_style = gpui.style({ flex = true, flex_col = true, gap = 1, size_full = true })
+
+function layout_prestyled(n)
+  local rows = {}
+  for i = 1, n do
+    rows[i] = ui.div({ style = row_style }, { ui.div({ style = grow_style }, "Item"), spacer, "#1" })
+  end
+  return ui.div({ style = column_style }, rows)
+end

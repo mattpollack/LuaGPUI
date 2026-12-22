@@ -888,6 +888,91 @@ rows, bind keys that call `gpui.api.scroll_to` and `gpui.api.focus`. A key bindi
 render leaves out gets its `on_blur` too. When the window stops being the active
 one, the focused element gets `on_blur`, and `on_focus` when it is active again.
 
+## Layout
+
+A few elements that put others in their places, so that you rarely need flex keys:
+
+```lua
+local ui = gpui.ui
+
+local function person(p)
+  return ui.row({ gap = 3, padding = 2 }, {
+    avatar(p),
+    ui.column({ grow = true }, {
+      ui.text(p.name, { style = { truncate = true } }),
+      ui.text(p.email, { style = { text_xs = true, text_color = "@muted" } }),
+    }),
+    ui.button({ label = "Call", on_click = function() call(p) end }),
+  })
+end
+```
+
+| Element | |
+| --- | --- |
+| `row` | Children side by side, centered from top to bottom. |
+| `column` | Children below each other, as wide as the column. |
+| `grid` | Children in `columns` of the same width (default 2). `style = { col_span = 2 }` makes a child wider. |
+| `overlay` | Children on top of each other. The first gives the size; the others go to `align`: `"center"` (default), `"top"`, `"bottom_right"` and so on. |
+| `scroll` | A column that scrolls. `axis = "x"` makes it a row, `"both"` scrolls both ways. |
+| `center` | Children in the middle. |
+| `expand` | Makes one child as large as possible, whatever it is. Use it for lists, tables, split panes and components. |
+| `spacer(size?)` | Room between two children: `size`, or all that is left. |
+| `divider(opts?)` | A line: it stands in a row and lies in a column. `style = { bg = "@accent" }` changes its color. |
+
+`scroll`, `center` and `expand` take the room that is left, unless they have a size or `grow`. With
+`fill = false` they are as small as what is in them.
+
+The options mean the same in all of them:
+
+| Option | |
+| --- | --- |
+| `gap` | Between the children. (Not in `overlay` and `expand`.) |
+| `padding`, `padding_x`, `padding_y` | Around them. |
+| `align` | Across the axis: `"start"`, `"center"`, `"end"` or `"stretch"`; in a row also `"baseline"`. |
+| `justify` | Along the axis: `"start"`, `"center"`, `"end"`, `"between"`, `"around"` or `"evenly"`. |
+| `wrap` | A `row` goes on in a new line when it is full. |
+| `width`, `height` | A fixed size, which doesn't shrink. |
+| `grow` | Takes the room that is left along the parent's axis. `grow = 2` takes twice as much as `grow = true`. |
+| `fill` | Takes all the room there is, in both directions. |
+
+Lengths are those of styles: `2` is 8 pixels, and `"2px"` and `"50%"` work, too.
+[Element options](#events) such as `id`, `on_click` and `tooltip` work as on a `div`, and
+`style` goes over everything, so it is the place for colors, borders and rounded corners.
+
+Without options, pass only the children: `ui.center("Loading…")`. The children can also be
+in the same table as the options: `ui.row({ gap = 2, a, b })`. Leave one out with `false`
+(`show and a or false`): a `nil` ends the list.
+
+The frame of a typical app:
+
+```lua
+ui.column({
+  ui.row({ gap = 2, padding = 2, ui.text("Mail"), ui.spacer(), search() }),
+  ui.divider(),
+  ui.row({ grow = true, align = "stretch" }, {     -- "stretch": as high as the row
+    ui.scroll({ id = "folders", width = "200px", padding = 2, gap = 1 }, folders()),
+    ui.divider(),
+    ui.expand(ui.list({ id = "mails", count = #mails, item_height = "28px", render_item = mail })),
+  }),
+  ui.divider(),
+  ui.row({ padding_x = 2, height = "24px" }, status),
+})
+```
+
+Things to know:
+
+- Something that `grow`s can get narrower than its content, so long text in it can be cut
+  off (`truncate`) and doesn't push its siblings out.
+- A `scroll` needs a parent with a height of its own, such as the window, or one that
+  grows. Give it an `id` if elements before it come and go, so that it keeps its position.
+- Clicks go through the empty parts of the upper children of an `overlay`.
+- For what floats over other elements, use [popups](#popups) and [dialogs](#dialog), and
+  [split panes](#split-panes) where the user moves the border.
+
+They cost about as much as a `div` with a [`gpui.style`](#shared-styles), and less than one
+with a style table. Use `div` for anything else, such as absolute positions; both mix freely.
+`examples/layout.lua` shows them all.
+
 ## Widgets
 
 ```lua
@@ -2177,13 +2262,13 @@ being built. So add this to your root `Cargo.toml`, with the path to your copy o
 luajit-src = { path = "../LuaGPUI/vendor/luajit-src" }
 ```
 
-## Layout
+## Repository layout
 
 ```
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)
 ```

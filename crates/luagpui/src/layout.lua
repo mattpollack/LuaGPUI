@@ -27,10 +27,12 @@ end
 
 local checks = {}
 
-function checks.length(value)
+function checks.length(value, key)
   local kind = type(value)
   if kind == "string" then
-    return pcall(gpui.style, { w = value }), "a length"
+    -- Only sizes can be "auto".
+    local style = (key == "width" or key == "height") and { w = value } or { gap = value }
+    return pcall(gpui.style, style), "a length"
   end
   return kind == "number" and value >= 0 and value < math.huge, "a length"
 end
@@ -64,7 +66,7 @@ local function check(name, spec, opts)
         fail(name, ("opts.%s must be one of %s, got '%s'"):format(key, table.concat(kind.names, ", "), tostring(value)))
       end
     elseif kind then
-      local ok, wanted = checks[kind](value)
+      local ok, wanted = checks[kind](value, key)
       if not ok then
         local got = (type(value) == "string" and "'" .. value .. "'") or (type(value) == "number" and tostring(value)) or type(value)
         fail(name, ("opts.%s must be %s, got %s"):format(key, wanted, got))
@@ -156,7 +158,7 @@ local FILL = { size_full = true, flex_grow = 1, flex_shrink = 1, flex_basis = 0,
 --- The place in the parent.
 local function outside(opts, fill)
   local sized = opts.width or opts.height
-  if opts.fill or fill and opts.fill == nil and not opts.grow and not sized then return FILL end
+  if opts.fill or fill and opts.fill == nil and opts.grow == nil and not sized then return FILL end
   local grow = opts.grow == true and 1 or opts.grow
   return {
     w = opts.width, h = opts.height,

@@ -17,20 +17,14 @@ local star = "assets/star.svg"
 
 -- Layout ---------------------------------------------------------------------
 
-local CARD = gpui.style({
-  flex = true, flex_col = true, gap = 3, p = 4, rounded_lg = true,
-  bg = "@surface", border_1 = true, border_color = "@border",
-})
-local COLUMN = gpui.style({ flex = true, flex_col = true, flex_1 = true, min_w = 0, gap = 4 })
-local ROW = gpui.style({ flex = true, flex_wrap = true, items_center = true, gap = 2 })
-local STACK = gpui.style({ flex = true, flex_col = true, items_start = true, gap = 2 })
+local CARD = gpui.style({ rounded_lg = true, bg = "@surface", border_1 = true, border_color = "@border" })
 
-local function row(children) return ui.div({ style = ROW }, children) end
-local function stack(children) return ui.div({ style = STACK }, children) end
+local function row(children) return ui.row({ wrap = true, gap = 2 }, children) end
+local function stack(children) return ui.column({ align = "start", gap = 2 }, children) end
 
 local function card(title, children)
   table.insert(children, 1, ui.text(title, { style = { font_weight = "semibold" } }))
-  return ui.div({ style = CARD }, children)
+  return ui.column({ gap = 3, padding = 4, style = CARD }, children)
 end
 
 local function note(text)
@@ -111,7 +105,7 @@ end
 
 local function radios()
   return card("Radio group", {
-    ui.div({ style = { flex = true, gap = 8, items_start = true } }, {
+    ui.row({ gap = 8, align = "start" }, {
       ui.radio_group({
         value = state.plan, on_change = function(plan) state.plan = plan end,
         options = {
@@ -155,10 +149,10 @@ local function fields()
 end
 
 local function controls()
-  return ui.div({ style = { flex = true, items_start = true, gap = 4 } }, {
-    ui.div({ style = COLUMN }, { buttons(), bars() }),
-    ui.div({ style = COLUMN }, { checkboxes(), switches(), radios() }),
-    ui.div({ style = COLUMN }, { sliders(), fields() }),
+  return ui.row({ align = "start", gap = 4 }, {
+    ui.column({ grow = true, gap = 4 }, { buttons(), bars() }),
+    ui.column({ grow = true, gap = 4 }, { checkboxes(), switches(), radios() }),
+    ui.column({ grow = true, gap = 4 }, { sliders(), fields() }),
   })
 end
 
@@ -228,7 +222,7 @@ local function popups()
         label = "Popup", on_click = function() state.popup = true end,
         popup = state.popup and {
           on_close = function() state.popup = false end,
-          content = ui.div({ style = { flex = true, flex_col = true, gap = 3, w = 56 } }, {
+          content = ui.column({ gap = 3, width = 56 }, {
             ui.text_field({ label = "Name", placeholder = "Untitled" }),
             ui.checkbox({ label = "Show the grid", checked = state.show.grid,
                           on_change = function(on) state.show.grid = on end }),
@@ -280,9 +274,9 @@ local function documents()
 end
 
 local function openers()
-  return ui.div({ style = { flex = true, items_start = true, gap = 4 } }, {
-    ui.div({ style = COLUMN }, { menus(), popups() }),
-    ui.div({ style = COLUMN }, { dropdowns(), documents() }),
+  return ui.row({ align = "start", gap = 4 }, {
+    ui.column({ grow = true, gap = 4 }, { menus(), popups() }),
+    ui.column({ grow = true, gap = 4 }, { dropdowns(), documents() }),
   })
 end
 
@@ -326,7 +320,7 @@ local function panes()
     }),
     second = ui.split({
       axis = "column", size = state.details, on_change = function(size) state.details = size end,
-      first = ui.div({ style = { p = 4, flex = true, flex_col = true, gap = 2 } }, {
+      first = ui.column({ padding = 4, gap = 2 }, {
         ui.text(item.name, { style = { font_weight = "semibold" } }),
         note(("%s, %d KB"):format(item.kind, item.size)),
       }),
@@ -341,7 +335,7 @@ end
 
 local function header()
   local shown = gpui.theme.get_appearance()
-  return ui.div({ style = { flex = true, items_center = true, justify_between = true } }, {
+  return ui.row({ justify = "between" }, {
     ui.text("Widgets", { style = { text_xl = true, font_weight = "semibold" } }),
     ui.switch({
       label = "Dark", checked = shown == "dark",
@@ -356,9 +350,7 @@ local PAGES = { controls = controls, openers = openers, panes = panes }
 gpui.api.open_window({
   title = "Widgets", width = 1140, height = 760, min_width = 900,
   render = function()
-    return ui.div({
-      style = { size_full = true, flex = true, flex_col = true, gap = 4, p = 5, text_sm = true },
-    }, {
+    return ui.column({ gap = 4, padding = 5, style = { text_sm = true } }, {
       header(),
       ui.tabs({
         value = state.page, on_change = function(page) state.page = page end, style = { px = 0 },

@@ -125,6 +125,13 @@ fn center_and_expand() {
     let (_, mut vcx) = draw(r#"ui.center(box("a", 100, 40))"#);
     assert_eq!(at(&mut vcx, "a"), [100, 80, 100, 40]);
 
+    for small in ["fill = false", "grow = false"] {
+        let (_, mut vcx) = draw(&format!(
+            r#"ui.row({{ ui.center({{ id = "small", padding = "5px", {small}, box("a", 20, 10) }}) }})"#
+        ));
+        assert_eq!(at(&mut vcx, "small"), [0, 90, 30, 20], "{small}");
+    }
+
     // Whatever is in it, `expand` makes it fill what is left.
     let (rt, mut vcx) = draw(
         r#"ui.column({ fill = true }, {
@@ -297,6 +304,10 @@ fn mistakes_are_errors_at_the_apps_line() {
         (
             "column({ gap = 'wide' })",
             "column: opts.gap must be a length, got 'wide'",
+        ),
+        (
+            "column({ gap = 'auto' })",
+            "column: opts.gap must be a length, got 'auto'",
         ),
         (
             "column({ gap = 0/0 })",

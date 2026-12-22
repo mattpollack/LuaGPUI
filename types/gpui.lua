@@ -3593,6 +3593,44 @@ function BubblingEvent:stop_propagation() end
 ---@field items (gpui.MenuItem|"-"|false)[]|fun(): (gpui.MenuItem|"-"|false)[]
 ---@field on_click nil It opens the menu.
 
+---The options of all containers for layout. Lengths are those of styles: `2` is 8 pixels.
+---The children may be in the same table: `gpui.ui.row({ gap = 2, a, b })`.
+---@class gpui.LayoutOpts: gpui.ElementOpts
+---@field padding gpui.Length?
+---@field padding_x gpui.Length?
+---@field padding_y gpui.Length?
+---@field width gpui.Length? It doesn't shrink then.
+---@field height gpui.Length?
+---Takes a share of the room that is left along the axis of the parent. `true` is 1.
+---@field grow boolean|number|nil
+---@field fill boolean? Takes all the room there is, in both directions.
+---@field [integer] gpui.Child|number
+
+---@class gpui.RowOpts: gpui.LayoutOpts
+---@field gap gpui.Length? Between the children.
+---@field align ("start"|"center"|"end"|"stretch"|"baseline")? From top to bottom. Default `"center"`.
+---@field justify ("start"|"center"|"end"|"between"|"around"|"evenly")? From left to right. Default `"start"`.
+---@field wrap boolean? Goes on in a new line when there is no more room.
+
+---@class gpui.ColumnOpts: gpui.LayoutOpts
+---@field gap gpui.Length? Between the children.
+---@field align ("start"|"center"|"end"|"stretch")? From left to right. Default `"stretch"`.
+---@field justify ("start"|"center"|"end"|"between"|"around"|"evenly")? From top to bottom. Default `"start"`.
+
+---@class gpui.CenterOpts: gpui.LayoutOpts
+---@field gap gpui.Length?
+
+---@class gpui.GridOpts: gpui.LayoutOpts
+---@field columns integer? How many, all of the same width. Default 2.
+---@field gap gpui.Length?
+
+---@class gpui.OverlayOpts: gpui.LayoutOpts
+---Where the children after the first go. Default `"center"`.
+---@field align ("center"|"top_left"|"top"|"top_right"|"left"|"right"|"bottom_left"|"bottom"|"bottom_right")?
+
+---@class gpui.ScrollOpts: gpui.ColumnOpts
+---@field axis ("y"|"x"|"both")? Default `"y"`. With `"x"`, the children are in a row.
+
 ---@class gpui.DropdownOpts: gpui.ElementOpts
 ---@field options (string|number|gpui.RadioOption)[]
 ---@field value any The value of the chosen option, or `nil`.
@@ -3930,6 +3968,58 @@ gpui.ui = {}
 ---@param children (gpui.Child|gpui.Child[])?
 ---@return gpui.Element
 function gpui.ui.div(opts, children) end
+
+---Children side by side.
+---@param opts gpui.RowOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.row(opts, children) end
+
+---Children below each other.
+---@param opts gpui.ColumnOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.column(opts, children) end
+
+---Children in columns of the same width. `style = { col_span = 2 }` makes one wider.
+---@param opts gpui.GridOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.grid(opts, children) end
+
+---Children on top of each other. The first one gives the size.
+---@param opts gpui.OverlayOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.overlay(opts, children) end
+
+---Children in an area that scrolls. Unless it has a size, it takes the room that is left.
+---@param opts gpui.ScrollOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.scroll(opts, children) end
+
+---Children in the middle of the room that is left.
+---@param opts gpui.CenterOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.center(opts, children) end
+
+---Makes one child as large as the room that is left: a list, a table, a component.
+---@param opts gpui.LayoutOpts|gpui.Child|gpui.Child[]?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.expand(opts, children) end
+
+---Room in a row or column: `size`, or all that is left.
+---@param size gpui.Length?
+---@return gpui.Element
+function gpui.ui.spacer(size) end
+
+---A line across its parent: it stands in a row and lies in a column.
+---@param opts gpui.ElementOpts?
+---@return gpui.Element
+function gpui.ui.divider(opts) end
 
 ---Styled text. Text keys in `opts.style` are the defaults for every run.
 ---@param content string|gpui.TextRun[]
