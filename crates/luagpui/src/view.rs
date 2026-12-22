@@ -515,8 +515,8 @@ impl Render for LuaView {
         };
         self.output = Some(output.clone());
         let is_window = matches!(self.source, Source::Window(_));
-        if is_window {
-            self.rt.shared.borrow_mut().renders += 1;
+        if let (true, Some(win)) = (is_window, self.win) {
+            self.rt.shared.borrow_mut().begin_render(win);
         }
         let overlay = is_window.then(|| self.update_overlay(cx)).flatten();
         if overlay.is_some() && output.is_err() {

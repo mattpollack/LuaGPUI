@@ -108,7 +108,7 @@ fn scroll_to(
     let shared = shared(lua);
     let key = (win, id);
     let mut shared_mut = shared.borrow_mut();
-    let request = ScrollTo(row, strategy, shared_mut.stamp());
+    let request = ScrollTo(row, strategy, shared_mut.stamp(win));
     shared_mut.scrolls.insert(key.clone(), request);
     drop(shared_mut);
     let this = shared.clone();
@@ -144,7 +144,7 @@ pub(crate) fn apply_scroll(shared: &SharedRef, key: &Key, handle: &UniformListSc
 pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     let mut missing = Vec::new();
     let mut shared = shared.borrow_mut();
-    let renders = shared.renders;
+    let renders = shared.stamp(win);
     shared.scrolls.retain(|(w, id), request| {
         let stale = *w == win && request.2 < renders;
         if stale {

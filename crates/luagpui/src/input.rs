@@ -123,7 +123,7 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
             // Applying it cleans it again: the input may not exist yet.
             let multiline = !values.input_values.single_line.contains(&key);
             let text = clean(&text, multiline);
-            let since = values.stamp();
+            let since = values.stamp(win);
             let pending = PendingText { text, since };
             values.input_values.pending.insert(key.clone(), pending);
             drop(values);
@@ -175,7 +175,7 @@ fn take_pending(shared: &SharedRef, key: &Key) -> Option<String> {
 pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     let mut missing = Vec::new();
     let mut shared = shared.borrow_mut();
-    let renders = shared.renders;
+    let renders = shared.stamp(win);
     shared.input_values.pending.retain(|(w, id), p| {
         let stale = *w == win && p.since < renders;
         if stale {

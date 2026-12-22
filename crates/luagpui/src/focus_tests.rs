@@ -380,6 +380,26 @@ fn set_value_for_an_element_the_next_render_adds() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
+#[test]
+fn another_windows_frame_does_not_drop_a_pending_call() {
+    let rt = Runtime::new(None).unwrap();
+    rt.shared.borrow_mut().alloc_window();
+    rt.shared.borrow_mut().alloc_window();
+    rt.lua()
+        .load("gpui.api.set_value(1, 'late', 'hi') gpui.api.scroll_to(1, 'rows', 5)")
+        .exec()
+        .unwrap();
+    let report = || {
+        crate::input::report_unapplied(&rt.shared, 1);
+        crate::list::report_unapplied(&rt.shared, 1);
+        take_reported().len()
+    };
+    rt.shared.borrow_mut().begin_render(2);
+    assert_eq!(report(), 0, "window 1 has not rendered since");
+    rt.shared.borrow_mut().begin_render(1);
+    assert_eq!(report(), 2, "it has, without the elements");
+}
+
 /// A 100px high scrolling column of ten 40px boxes `i1`..`i10`, the first
 /// four in a component. Moving the mouse to y = 90 logs the box under it.
 const COLUMN: &str = r#"
