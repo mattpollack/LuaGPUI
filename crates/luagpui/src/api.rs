@@ -26,6 +26,8 @@
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
 //! gpui.fs.*                             files and paths, see crate::fs
 //! gpui.clipboard.*, gpui.dialog.*       see crate::clipboard and crate::dialog
+//! gpui.http.*, gpui.json.*              see crate::http and crate::json
+//! gpui.api.reload_image(url)            load a web picture again, see crate::image
 //! gpui.api.open_url, open_path, reveal_path   other apps, see crate::open
 //! ```
 //!
@@ -38,7 +40,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, Lua, LuaString, Table, Value};
 
 use crate::element::{
     Content, Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err,
@@ -65,6 +67,12 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         "set_image_cache",
         lua.create_function(|lua, opts: Table| {
             set_image_cache(lua, opts).map_err(|e| located(lua, e))
+        })?,
+    )?;
+    api.set(
+        "reload_image",
+        lua.create_function(|lua, url: LuaString| {
+            crate::image::reload(lua, &url).map_err(|e| located(lua, e))
         })?,
     )?;
     api.set(
@@ -152,6 +160,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::fs::install(lua, &gpui)?;
     crate::clipboard::install(lua, &gpui)?;
     crate::dialog::install(lua, &gpui)?;
+    crate::http::install(lua, &gpui)?;
+    crate::json::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
     crate::menu::install(lua, &gpui)?;
     crate::overlay::install(lua, &gpui)?;

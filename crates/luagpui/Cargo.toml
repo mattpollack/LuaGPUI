@@ -24,6 +24,15 @@ notify = "8.2"
 unicode-segmentation.workspace = true
 # Short lists in element descriptions (already a gpui dependency).
 smallvec = "1"
+# JSON for `gpui.json` (already a gpui dependency).
+serde = "1"
+serde_json = "1"
+# The HTTP client of `gpui.http` and of images from the web. It blocks, on
+# threads of our own; no async runtime. Certificates are checked by the system
+# (`platform-verifier`). The cryptography is `aws-lc-rs`, the default of rustls,
+# which deprecates its smaller alternative `ring`.
+ureq = { version = "3.6", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider", "socks-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
 # errno numbers, for the error codes of `gpui.fs` (already a gpui dependency).

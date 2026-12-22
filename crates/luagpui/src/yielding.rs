@@ -41,6 +41,20 @@ pub(crate) fn function<T: 'static, F: Future<Output = mlua::Result<Answer>> + 's
     parse: fn(&mut Args) -> mlua::Result<T>,
     begin: fn(&Runtime, T, &mut App) -> F,
 ) -> mlua::Result<Function> {
+    cancellable(lua, gpui, name, parse, |_, _| Ok(Value::Nil), begin)
+}
+
+/// The same for requests that can be cancelled: `handle` makes the object that
+/// the function returns, with a Lua method `cancel`. A cancelled request still
+/// has to end with an answer.
+pub(crate) fn cancellable<T: 'static, F: Future<Output = mlua::Result<Answer>> + 'static>(
+    lua: &Lua,
+    gpui: &Table,
+    name: &'static str,
+    parse: fn(&mut Args) -> mlua::Result<T>,
+    handle: fn(&Lua, &T) -> mlua::Result<Value>,
+    begin: fn(&Runtime, T, &mut App) -> F,
+) -> mlua::Result<Function> {
     let parse = lua.create_function(move |lua, values: MultiValue| {
         let mut args = Args { name, values };
         let callback = args.callback();
@@ -52,6 +66,7 @@ pub(crate) fn function<T: 'static, F: Future<Output = mlua::Result<Answer>> + 's
     let start = lua.create_function(move |lua, (request, callback): (AnyUserData, Function)| {
         let Request(request) = request.take::<Request<T>>()?;
         let rt = Runtime::from_lua(lua).ok_or_else(|| rt_err("not a LuaGPUI state".into()))?;
+        let handle = handle(lua, &request)?;
         push(
             lua,
             Command::App(Box::new(move |cx| {
@@ -73,7 +88,7 @@ pub(crate) fn function<T: 'static, F: Future<Output = mlua::Result<Answer>> + 's
                 async_api::insert_task(&lua, id, task);
             })),
         );
-        Ok(())
+        Ok(handle)
     })?;
     lua.load(include_str!("yielding.lua"))
         .set_name("=gpui.yielding")

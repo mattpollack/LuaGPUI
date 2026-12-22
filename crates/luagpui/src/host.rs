@@ -182,11 +182,22 @@ impl Host {
     ///
     /// The host keeps control of the app's lifetime: nothing quits when the
     /// last Lua window closes.
+    ///
+    /// The app's HTTP client stays what it is: see
+    /// [`Runtime::http_client`] for pictures from the web.
     pub fn attach(self, cx: &mut App) -> mlua::Result<Runtime> {
+        self.start(cx, false)
+    }
+
+    /// `own`: the app is LuaGPUI's, not a host's.
+    fn start(self, cx: &mut App, own: bool) -> mlua::Result<Runtime> {
         let init = self.init_path();
         let watch = self.watch;
         let rt = self.build()?;
         rt.read_system(cx);
+        if own {
+            cx.set_http_client(rt.http_client());
+        }
         if let Some(init) = init
             && let Err(e) = rt.source(&init)
         {
@@ -211,7 +222,7 @@ impl Host {
                 .init
                 .as_ref()
                 .map_or("startup".to_string(), |p| p.display().to_string());
-            let rt = match self.attach(cx) {
+            let rt = match self.start(cx, true) {
                 Ok(rt) => rt,
                 Err(e) => {
                     report_error(&what, &e);

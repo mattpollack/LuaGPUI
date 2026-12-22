@@ -7,7 +7,7 @@
 //! * Every generated key is also fed to `parse_style`, so the file can't list
 //!   a key the runtime rejects.
 //! * Every function the runtime installs in `gpui.api`, `gpui.ui`, `gpui.uv`,
-//!   `gpui.async`, `gpui.fs`, `gpui.clipboard`, `gpui.dialog`, `gpui.theme`, `gpui.keymap`, `gpui.menu`, `gpui.cmdline` and `gpui.palette` must
+//!   `gpui.async`, `gpui.fs`, `gpui.http`, `gpui.json`, `gpui.clipboard`, `gpui.dialog`, `gpui.theme`, `gpui.keymap`, `gpui.menu`, `gpui.cmdline` and `gpui.palette` must
 //!   be declared in the file, and the reverse. So must every event handler option of elements.
 
 use std::collections::BTreeSet;
@@ -242,6 +242,8 @@ fn types_declare_exactly_the_runtime_functions() {
         "uv",
         "async",
         "fs",
+        "http",
+        "json",
         "clipboard",
         "dialog",
         "theme",

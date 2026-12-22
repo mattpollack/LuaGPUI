@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests and JSON](#http) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -61,6 +61,7 @@ cargo run -p luagpui-cli -- examples/theme.lua      # light and dark, and all na
 cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur, a multi-line input
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
+cargo run -p luagpui-cli -- examples/http.lua       # an HTTP request and a picture from the web
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -705,9 +706,25 @@ when the element is built, and draws the new icon. The file is read by LuaGPUI
 and given to gpui as data, so the icon's old rasterisations stay in gpui's glyph
 atlas until the window closes; they are small, one per size and version.
 
-**URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
-there an image from a URL fails with an error. A host can set one with
-`cx.set_http_client`. An image from a URL is loaded once.
+**Pictures from the web.** `src` can be an `http://` or `https://` address. The
+picture is fetched with the client of [`gpui.http`](#http) (its `User-Agent` and
+proxies too), at most 32 MB in at most 60 seconds, eight at a time. A status other
+than 2xx is an error.
+
+It is loaded once: nothing asks the server whether it changed, and caching
+headers are ignored. It loads again only if it was freed to keep the memory limit,
+or when you say so, which is also how to retry one that failed:
+
+```lua
+fallback = gpui.ui.div({ on_click = function() gpui.api.reload_image(url) end }, { "Try again" })
+```
+
+`gpui.api.reload_image(url)` takes the `src` as you gave it. The old picture stays
+until the new one is there. It does nothing if the picture was never shown.
+
+In a Rust app that [embeds](#embedding) LuaGPUI with `attach`, pictures are fetched
+with the app's own HTTP client, and gpui has none by default. To use LuaGPUI's:
+`cx.set_http_client(rt.http_client())`.
 
 ## Shared state
 
@@ -1276,7 +1293,7 @@ thread when the work is done, so sequences read top to bottom:
 | --- | --- |
 | `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
 | `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. Returns `nil, err` if the process can't start. |
-| `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
+| `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. If `start` returns a function, it is called when the [component](#components) goes away during the wait: cancel the work there. |
 | `gpui.async.running() -> bool` | True inside a `gpui.async.run` or `self:async` coroutine. |
 
 ```lua
@@ -1386,6 +1403,124 @@ changes from just before the watch started, so look at the files again. Many
 editors replace a file when they save it, which can end the watch of a single
 file: watch its directory instead. In a component, close it with
 `self:on_cleanup(function() watch:close() end)`.
+
+## HTTP
+
+```lua
+gpui.async.run(function()
+  local res, err = gpui.http.request("https://api.example.com/items", {
+    headers = { Authorization = "Bearer " .. token, ["Content-Type"] = "application/json" },
+    body = gpui.json.encode({ name = "new" }),
+  })
+  if err then status = tostring(err) return end        -- no response
+  if not res.ok then status = "HTTP " .. res.status return end
+  local item, bad = gpui.json.decode(res.body)
+  status = bad and tostring(bad) or item.name
+end)
+```
+
+`gpui.http.request(url, opts?, cb?)` has the two forms of `gpui.fs`: with a callback
+it calls `cb(err, res)` and returns a handle; without one, inside `gpui.async.run`
+or a component's `self:async`, it yields and returns `res, err`.
+
+| `opts` key | |
+| --- | --- |
+| `method` | Default `"GET"`, or `"POST"` with a `body`. |
+| `headers` | `{ Name = "value" }`. A list of strings sends the header several times. |
+| `body` | A string, sent as it is. Set `Content-Type` yourself. |
+| `timeout` | Milliseconds for everything, the body included. Default 30,000. |
+| `redirects` | How many to follow, default 10. With 0, the redirect itself is the response. |
+| `max_bytes` | The largest body to accept, unpacked. Default 64 MiB. |
+| `path` | Saves the body to this file, instead of `res.body`. |
+| `on_data(chunk)` | Gets the body piece by piece as it arrives, instead of `res.body`. |
+| `on_progress(received, total)` | Called about ten times a second while the body arrives, and at its end. `total` is `nil` if the server didn't say, or compresses. |
+
+**The response** has `status`, `ok` (the status is 2xx), `body` (bytes), `headers`
+and `url` (where the redirects led). A status such as 404 is a response, not an
+error. Headers are found in any case (`res.headers["Content-Type"]`); in `pairs`
+their names are in lower case. Repeated ones are joined with `", "`, `set-cookie`
+with a line break.
+
+**Errors** are tables `{ code, message }`, which `tostring` makes readable. Wrong
+arguments, such as an address that isn't `http` or `https`, raise an error instead.
+
+| `err.code` | |
+| --- | --- |
+| `ENOTFOUND` | The host name is unknown. |
+| `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH` | No connection. |
+| `ECONNRESET` | The connection ended before the response was complete. |
+| `ETLS` | No secure connection, for example a bad certificate. |
+| `ETIMEDOUT` | It took too long. |
+| `EFBIG` | The body is larger than `max_bytes`. |
+| `EREDIRECT` | Too many redirects, or one to something else than HTTP. |
+| `EPROXY`, `EPROTO` | The proxy refused; the server didn't speak proper HTTP. |
+| `ECANCELED` | You cancelled it. |
+
+With `path`, also those of `gpui.fs`, with `err.path`. Anything else is `UNKNOWN`.
+
+**Cancelling.** `handle:cancel()` closes the connection, and the callback gets
+`ECANCELED`. After the end it does nothing. A request that a component's
+`self:async` waits for is cancelled when the component goes away; for the callback
+form, use `self:on_cleanup(function() handle:cancel() end)`. Requests don't hold up
+quitting. At most 32 run at a time, the others wait for their turn.
+
+**Large bodies.** With `path` or `on_data`, there is no size limit and no time limit
+by default. Instead, the request fails after 30 seconds of silence. (With `timeout`,
+only that counts.) They apply to 2xx responses only: the text that comes with a 404 is
+in `res.body`. A download goes to a hidden file next to `path` first, so a failed one
+leaves an existing file as it was. If `on_data` is slow, the download waits for it.
+Like any async callback, `on_data` and `on_progress` re-render all windows unless
+they return `false`; wrap them with `self:wrap` in a component.
+
+```lua
+local download = gpui.http.request(url, {
+  path = "/tmp/big.zip",
+  on_progress = function(received, total) percent = total and 100 * received / total end,
+}, function(err, res) status = err and tostring(err) or "Saved" end)
+```
+
+**What is sent.** Only what you pass, and `Host`, `Accept: */*`,
+`Accept-Encoding: gzip` and `User-Agent: luagpui/<version>`. Change the last with
+`gpui.http.set_user_agent("myapp/1.0")`, for pictures too (`""` sends none, no
+argument sets the default), or per request in `headers`. Cookies are not stored. A
+redirect to another host, port or scheme drops `Authorization` and `Cookie`, but not
+other headers that may be secret, such as `X-Api-Key`.
+
+**Certificates** are checked by the system, so those you trust in the keychain work.
+There is no way to turn that off. **Proxies** come from the usual variables:
+`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (or in lower case), with
+`http`, `https` and `socks5` proxies. This computer (`localhost`) is always reached
+directly. The system's proxy settings are not read. An HTTP proxy must allow
+`CONNECT`, also for `http://` addresses.
+
+It speaks HTTP/1.1 and opens a new connection for each request. There are no
+WebSockets, and a request body can't be streamed.
+
+### JSON
+
+| Lua | |
+| --- | --- |
+| `gpui.json.decode(text, opts?) -> value, err` | `err` is `{ code = "EJSON", message, line, column }`; the message ends with the position. |
+| `gpui.json.encode(value, opts?) -> text` | `opts.pretty = true` indents. Keys are sorted, so the same value gives the same text. |
+| `gpui.json.null` | JSON's `null`. |
+| `gpui.json.array(t?) -> t` | Marks a table (default: a new one) as an array. |
+
+- **null** becomes `gpui.json.null`, also at the top, so `nil` always means an error.
+  It counts as true in an `if`: compare with it, or decode with
+  `{ skip_null = true }`, which leaves out object fields that are null. In arrays it
+  stays, so that they have no holes.
+- **Arrays and objects.** A table with the keys 1 to n is an array, one with string
+  keys an object. An empty table is an object, `{}`; `gpui.json.array()` is `[]`.
+  Decoded arrays are marked, so an empty one stays an array. Other number keys, gaps,
+  and tables that are both are errors.
+- **Numbers** are doubles, as in JavaScript: whole numbers over 2^53 lose digits, so
+  ask an API for large ids as strings. `nan` and infinity can't be encoded.
+- **Strings** must be UTF-8, in both directions.
+- **Depth**: at most 127 tables in each other.
+
+`encode` raises an error for what JSON can't hold, and names the place:
+`a function has no JSON form (at items[2].on_click)`. Both run on the main thread; a
+few megabytes take a noticeable moment.
 
 ## Clipboard, dialogs and other apps
 
@@ -1675,7 +1810,7 @@ The `Host` methods:
 | `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
 | `.attach(cx)` | `build()`, then `init.lua`, then the plugins, then runs what they queued. An `init.lua` error is returned. |
-| `.run()` | Starts gpui and `attach`es: LuaGPUI as the whole app. |
+| `.run()` | Starts gpui and `attach`es: LuaGPUI as the whole app. Sets gpui's HTTP client, which `attach` leaves alone (see [Images](#images)). |
 
 **Reaching the App.** Lua never borrows gpui's `App`. A host function that
 needs it calls `luagpui::with_app(lua, |cx| ...)`. That queues the closure,

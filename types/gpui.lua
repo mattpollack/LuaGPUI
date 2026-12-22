@@ -5,7 +5,7 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.theme,
+-- gpui.uv, gpui.async, gpui.fs, gpui.http, gpui.json, gpui.clipboard, gpui.dialog, gpui.theme,
 -- gpui.keymap, gpui.menu, gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
@@ -15,6 +15,8 @@
 ---@field uv gpui.uv
 ---@field async gpui.async
 ---@field fs gpui.fs
+---@field http gpui.http
+---@field json gpui.json
 ---@field clipboard gpui.clipboard
 ---@field dialog gpui.dialog
 ---@field theme gpui.theme
@@ -3457,8 +3459,8 @@ function BubblingEvent:stop_propagation() end
 ---@field id string|integer?
 
 ---@class gpui.ImgOpts: gpui.ElementOpts
----A file path, or a URL containing `://`. A relative path is resolved against
----the app's root.
+---A file path, or an `http://` or `https://` address, which is loaded once (see
+---`gpui.api.reload_image`). A relative path is resolved against the app's root.
 ---@field src string
 ---@field object_fit ("contain"|"cover"|"fill"|"scale_down"|"none")? Default `"contain"`.
 ---@field grayscale boolean?
@@ -3593,6 +3595,11 @@ function gpui.api.notify(win) end
 ---drew in its last frame are freed (also on the GPU) and load again when shown again.
 ---@param opts { max_bytes: integer? }
 function gpui.api.set_image_cache(opts) end
+
+---Loads a picture from the web again, also one that failed, and draws it where it
+---is shown. Files need no such call: a changed one is noticed.
+---@param url string The `src` of the `gpui.ui.img`.
+function gpui.api.reload_image(url) end
 
 ---Moves keyboard focus to the element with this id (it needs
 ---`focusable = true`), or away from any element without `id`. Takes effect
@@ -4047,8 +4054,9 @@ function gpui.async.sleep(ms) end
 function gpui.async.system(cmd, opts) end
 
 ---Calls `start(resume)` and waits until `resume(...)` is called, then returns
----its arguments. Wraps any callback API.
----@param start fun(resume: fun(...))
+---its arguments. Wraps any callback API. If `start` returns a function, that is
+---called when the component goes away while its `self:async` waits here.
+---@param start fun(resume: fun(...)): fun()?
 ---@return any ...
 function gpui.async.await(start) end
 
@@ -4274,6 +4282,108 @@ function gpui.fs.parents(path) end
 ---@param markers string|string[]
 ---@return string?
 function gpui.fs.root(path, markers) end
+
+-- ===========================================================================
+-- gpui.http and gpui.json
+-- ===========================================================================
+
+---HTTP requests.
+---@class gpui.http
+gpui.http = {}
+
+---Why there is no response. `tostring(err)` is readable.
+---@class gpui.http.Error
+---@field code string `"ENOTFOUND"`, `"ECONNREFUSED"`, `"ECONNRESET"`, `"EHOSTUNREACH"`, `"ENETUNREACH"`, `"ETLS"`, `"ETIMEDOUT"`, `"EFBIG"`, `"EREDIRECT"`, `"EPROXY"`, `"EPROTO"`, `"ECANCELED"`, `"UNKNOWN"`, or one of `gpui.fs` with `opts.path`.
+---@field message string
+---@field path string? The file that couldn't be written.
+
+---@class gpui.http.Opts
+---@field method string? Default `"GET"`, or `"POST"` with a `body`.
+---@field headers table<string, string|number|string[]>? A list sends the header several times.
+---@field body string?
+---Milliseconds for everything. Default 30,000; with `path` or `on_data`, none,
+---but 30 seconds of silence are an error.
+---@field timeout number?
+---@field redirects integer? How many to follow. Default 10. With 0, the redirect is the response.
+---The largest body to accept. Default 64 MiB; with `path` or `on_data`, none.
+---@field max_bytes number?
+---Saves the body of a 2xx response to this file, once it is complete.
+---@field path string?
+---Gets the body of a 2xx response as it arrives.
+---@field on_data (fun(chunk: string): boolean?)?
+---Called while the body arrives, and at its end. `total` may be unknown.
+---@field on_progress (fun(received: integer, total: integer?): boolean?)?
+
+---@class gpui.http.Response
+---@field status integer
+---@field ok boolean The status is 2xx.
+---@field url string Where the redirects led.
+---Found in any case; `pairs` has the names in lower case. Repeated ones are
+---joined with `", "`, `set-cookie` with a line break.
+---@field headers table<string, string>
+---@field body string? `nil` if it went to `opts.path` or `opts.on_data`.
+---@field path string? `opts.path`, if the body was saved.
+
+---@class gpui.http.Handle
+local HttpHandle = {}
+
+---Closes the connection. The callback gets the error `"ECANCELED"`. Does nothing
+---after the end.
+function HttpHandle:cancel() end
+
+---Sends a request. With a callback, returns a handle. Without one it works only
+---inside `gpui.async.run` or `self:async`, where it yields. Any status is a
+---response, not an error.
+---@overload fun(url: string, callback: fun(err: gpui.http.Error?, res: gpui.http.Response?): boolean?): gpui.http.Handle
+---@overload fun(url: string, opts: gpui.http.Opts?, callback: fun(err: gpui.http.Error?, res: gpui.http.Response?): boolean?): gpui.http.Handle
+---@param url string
+---@param opts gpui.http.Opts?
+---@return gpui.http.Response? res
+---@return gpui.http.Error? err
+function gpui.http.request(url, opts) end
+
+---The `User-Agent` of all requests, those of `gpui.ui.img` too. Default
+---`"luagpui/<version>"`. `""` sends none.
+---@param name string?
+function gpui.http.set_user_agent(name) end
+
+---JSON, like `vim.json`.
+---@class gpui.json
+---@field null lightuserdata JSON's null. It counts as true in an `if`.
+gpui.json = {}
+
+---@class gpui.json.Error
+---@field code "EJSON"
+---@field message string Ends with the position.
+---@field line integer
+---@field column integer
+
+---@class gpui.json.DecodeOpts
+---Leaves out object fields that are null. In arrays they stay. Default `false`.
+---@field skip_null boolean?
+
+---@class gpui.json.EncodeOpts
+---@field pretty boolean? Indents. Default `false`.
+
+---Reads JSON text. null is `gpui.json.null`, so `nil` means an error.
+---@param text string
+---@param opts gpui.json.DecodeOpts?
+---@return any value
+---@return gpui.json.Error? err
+function gpui.json.decode(text, opts) end
+
+---Makes JSON text, with sorted keys. An empty table is `{}`, unless
+---`gpui.json.array` marked it. What JSON can't hold is an error.
+---@param value any
+---@param opts gpui.json.EncodeOpts?
+---@return string
+function gpui.json.encode(value, opts) end
+
+---Marks `t`, or a new table, as an array, also while it is empty.
+---@generic T: table
+---@param t T?
+---@return T
+function gpui.json.array(t) end
 
 -- ===========================================================================
 -- gpui.clipboard, gpui.dialog and other apps
