@@ -8,7 +8,8 @@ in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
 > trees with most of gpui's styles (including hover/active styles), handle
-> clicks, and run timers, processes and coroutines. See `KANBAN.md` for the
+> clicks, run timers, processes and coroutines, and edit the code while the app
+> runs ([hot reload](#hot-reload)). See `KANBAN.md` for the
 > roadmap.
 
 ```lua
@@ -51,6 +52,7 @@ cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
+cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
 cargo test --workspace
@@ -59,8 +61,9 @@ cargo test --workspace
 The binary is `target/debug/luagpui`:
 
 ```
-luagpui [file.lua]     run file.lua, or ./init.lua when no file is given
-luagpui --types-path   print the directory of the LuaLS annotations
+luagpui [file.lua]           run file.lua, or ./init.lua when no file is given
+luagpui --watch [file.lua]   the same, and reload Lua files when they change
+luagpui --types-path         print the directory of the LuaLS annotations
 ```
 
 The directory containing the script is the app's *root* and the first entry of
@@ -75,7 +78,7 @@ straight away if the script and its plugins open no window.
 
 | Lua | What it does |
 | --- | --- |
-| `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`. Returns an integer window handle. The window opens once the current chunk or callback returns. |
+| `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`, `id`. Returns an integer window handle. The window opens once the current chunk or callback returns. If a window with the same `id` (a string) is open, it is kept, with the new `render` and `title`, and its handle is returned. |
 | `gpui.api.notify(win)` | Re-renders a window. |
 | `gpui.api.quit()` | Quits the app. |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: `style`, `on_click`, `id`. `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
@@ -87,6 +90,10 @@ straight away if the script and its plugins open no window.
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
 | `gpui.api.del_user_command(name)` | Removes a command. |
 | `gpui.api.get_commands() -> { [name] = { name, desc } }` | The registered commands. |
+| `gpui.api.reload(module?)` | Reloads one module, or every loaded Lua file. See [Hot reload](#hot-reload). |
+| `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. The only event so far is `"LuaReload"`. |
+| `gpui.api.del_autocmd(id)` | Removes an autocmd. |
+| `gpui.g` | A table for your state, like `vim.g`. Hot reload never resets it. |
 | `gpui.schedule(fn)` | Runs `fn` on the next turn of the main loop. |
 | `gpui.defer_fn(fn, ms)` | Runs `fn` after `ms` milliseconds. |
 | `gpui.uv.new_timer() -> timer` | A timer like `vim.uv.new_timer()`. See [Async](#async). |
@@ -304,6 +311,87 @@ Calling them outside `gpui.async.run` is an error. An error in the coroutine
 ends it and is printed to stderr with the coroutine's traceback. Don't call
 `coroutine.yield` directly in one: it would never be resumed.
 
+## Hot reload
+
+Edit Lua code and see the change in the running app:
+
+```sh
+luagpui --watch examples/reload/init.lua
+```
+
+When you save a `.lua` file that the app loaded, LuaGPUI runs that file again
+and re-renders every window. Windows stay open. Each reloaded file is printed
+to stderr. The same reload is available without watching:
+
+- `gpui.api.reload("ui")` reloads one module. `gpui.api.reload()` reloads every
+  loaded module, then `init.lua`, then the plugins. Both run once the current
+  callback has returned.
+- The command `:Reload [module]` does the same
+  (`gpui.api.exec_command("Reload")`).
+- A Rust host turns on watching with `Host::new().watch(true)`, and can call
+  `runtime.reload(cx)`.
+
+**What picks up the new code.** An `init.lua` that calls into `lua/` modules
+needs nothing special:
+
+```lua
+local ui = require("ui")                -- lua/ui.lua
+gpui.g.count = gpui.g.count or 0        -- state that survives reloads
+gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
+```
+
+- *A saved module* is `require`d again. Files that hold its old table
+  (`local ui = require("ui")`) don't have to be reloaded: the old table now
+  reads and writes the new one, so `ui.view` is the new function.
+- *A window opened with a module's function* (`render = ui.view`) switches to
+  the new module's function of the same name.
+- *A saved `init.lua` or plugin* is run again, and its `open_window` calls
+  reuse the windows they opened before: the first call made while the file
+  loads gets the first window, and so on. The new `render` and `title` apply;
+  `width` and `height` don't. Windows opened elsewhere, such as in a command,
+  are reused if you give them an `id`.
+
+**State.** A reloaded file starts afresh: its locals and its module table are
+new. Keep what must survive in `gpui.g`, with `gpui.g.x = gpui.g.x or default`.
+
+**Side effects.** A reloaded file repeats whatever it does while loading.
+Commands are replaced, and autocmds that the old version created while loading
+are removed. Timers and processes are not stopped, so stop the old ones
+yourself:
+
+```lua
+if gpui.g.timer then gpui.g.timer:close() end
+gpui.g.timer = gpui.uv.new_timer()
+gpui.g.timer:start(1000, 1000, function() ui.tick() end)
+```
+
+**Hook.** `LuaReload` fires after files were reloaded:
+
+```lua
+gpui.api.create_autocmd("LuaReload", {
+  callback = function(ev) print(#ev.data.files .. " files, modules: " .. table.concat(ev.data.modules, " ")) end,
+})
+```
+
+**Errors.** If a file fails to load, the app keeps running its old code. The
+error is printed to stderr and shown at the bottom of every window until it is
+fixed. Files that failed are tried again on every reload, so fixing a broken
+dependency is enough. An error in `init.lua` when the app starts still ends
+`luagpui`, with or without `--watch`.
+
+**Limits.**
+
+- A function copied out of a module (`local view = require("ui").view`), or
+  held by a running timer, stays the old one until the file that copied it is
+  reloaded too. `:Reload` reloads everything.
+- `pairs(ui)` on a module table that was fetched before a reload finds nothing.
+  Use `pairs(require("ui"))`.
+- Watching covers the files LuaGPUI loads itself: `<dir>/*.lua`, `<dir>/lua/`
+  and `<dir>/plugin/` of each runtime path directory. A new `plugin/*.lua` is
+  loaded when it appears. Files loaded with `dofile` or through `package.path`
+  are not reloaded, and changed images are not noticed.
+- A deleted file keeps its loaded code.
+
 ## Editor support
 
 `types/gpui.lua` declares the whole `gpui` API for
@@ -407,6 +495,7 @@ The `Host` methods:
 | `.runtime_path(dir)` | Appends a directory to the runtime path. |
 | `.module(name, \|lua\| -> Result<Table>)` | A Rust module for `require(name)`. It is built once, and it shadows a Lua module of the same name. |
 | `.function(name, \|lua, args\| -> Result<R>)` | A Rust function at `gpui.api.<name>`. Its errors point at the calling Lua line. A name `gpui.api` already has is an error. |
+| `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
 | `.attach(cx)` | `build()`, then `init.lua`, then the plugins, then runs what they queued. An `init.lua` error is returned. |
 | `.run()` | Starts gpui and `attach`es: LuaGPUI as the whole app. |
@@ -428,6 +517,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, styles.lua, async.lua, app/ = init.lua + lua/)
+examples/             Lua examples (hello.lua, counter.lua, styles.lua, async.lua, app/ = init.lua + lua/, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
