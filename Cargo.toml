@@ -12,4 +12,5 @@ license = "Apache-2.0"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 mlua = { version = "0.12.3", default-features = false, features = ["vendored"] }
+unicode-segmentation = "1"
 luagpui = { path = "crates/luagpui" }

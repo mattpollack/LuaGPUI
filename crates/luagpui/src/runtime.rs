@@ -63,10 +63,14 @@ pub(crate) enum Command {
 pub(crate) struct Shared {
     next_window: WindowId,
     pub pending: Vec<Command>,
-    windows: HashMap<WindowId, WeakEntity<LuaView>>,
+    pub windows: HashMap<WindowId, WeakEntity<LuaView>>,
     /// `gpui.api.focus` requests, applied by the window's next render, once
     /// the element is known to exist.
     pub pending_focus: HashMap<WindowId, Option<String>>,
+    /// The text of inputs, and pending `gpui.api.set_value` calls.
+    pub input_values: crate::input::Values,
+    /// Pending `gpui.api.scroll_to` calls.
+    pub scrolls: crate::list::Scrolls,
 }
 
 impl Shared {
