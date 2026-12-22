@@ -309,7 +309,8 @@ impl Style {
         self.scrolls() || self.has(State::Active)
     }
 
-    fn scrolls(&self) -> bool {
+    /// Whether the style makes the element scroll.
+    pub fn scrolls(&self) -> bool {
         self.0.iter().any(|layer| match layer {
             Layer::Ops(ops) => ops
                 .iter()

@@ -324,3 +324,177 @@ fn form_example_works() {
     assert_eq!(texts()[0], "B", "ready for the next one");
     assert!(take_reported().is_empty());
 }
+
+/// A window with a key binding that creates what `set_value` and `scroll_to`
+/// name, in the same callback.
+const LATE: &str = r#"
+    show(function()
+      return gpui.ui.div({ id = "root", focusable = true, key_context = "App",
+                           style = { size_full = true } }, {
+        gpui.ui.input({ id = "name" }),
+        made and gpui.ui.input({ id = "late" }),
+        made and gpui.ui.list({ id = "rows", count = 100, item_height = "20px",
+                                style = { h = "100px" },
+                                render_item = function(i) seen = i; return "row " .. i end }),
+        made and Late({ shown = true }),
+      })
+    end)
+    gpui.keymap.set("App", "m", function()
+      made = true
+      gpui.api.set_value(win, "late", "hi")
+      gpui.api.scroll_to(win, "rows", 50)
+    end)
+    gpui.api.focus(win, "root")
+"#;
+
+#[test]
+fn set_value_and_scroll_to_wait_for_an_element_that_a_key_creates() {
+    let (rt, mut vcx) = open(&format!(
+        "Late = gpui.component({{ render = function() return gpui.ui.input({{ id = 'inner' }}) end }})\n{LATE}"
+    ));
+    keys_without_frames(&mut vcx, "m x");
+    assert_eq!(
+        eval::<String>(&rt, "return gpui.api.get_value(win, 'late')"),
+        "hi"
+    );
+    assert!(eval::<i64>(&rt, "return seen") >= 50, "scrolled");
+    let errors = take_reported();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn set_value_for_an_element_the_next_render_adds() {
+    let (rt, mut vcx) = open(&format!(
+        "Late = gpui.component({{ render = function() return gpui.ui.input({{ id = 'inner' }}) end }})\n{LATE}"
+    ));
+    exec(
+        &rt,
+        &mut vcx,
+        "made = true; gpui.api.set_value(win, 'late', 'hi')",
+    );
+    assert_eq!(
+        eval::<String>(&rt, "return gpui.api.get_value(win, 'late')"),
+        "hi"
+    );
+    let errors = take_reported();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn another_windows_frame_does_not_drop_a_pending_call() {
+    let rt = Runtime::new(None).unwrap();
+    rt.shared.borrow_mut().alloc_window();
+    rt.shared.borrow_mut().alloc_window();
+    rt.lua()
+        .load("gpui.api.set_value(1, 'late', 'hi') gpui.api.scroll_to(1, 'rows', 5)")
+        .exec()
+        .unwrap();
+    let report = || {
+        crate::input::report_unapplied(&rt.shared, 1);
+        crate::list::report_unapplied(&rt.shared, 1);
+        take_reported().len()
+    };
+    rt.shared.borrow_mut().begin_render(2);
+    assert_eq!(report(), 0, "window 1 has not rendered since");
+    rt.shared.borrow_mut().begin_render(1);
+    assert_eq!(report(), 2, "it has, without the elements");
+}
+
+/// A 100px high scrolling column of ten 40px boxes `i1`..`i10`, the first
+/// four in a component. Moving the mouse to y = 90 logs the box under it.
+const COLUMN: &str = r#"
+    local function item(i)
+      return gpui.ui.div({ id = "i" .. i, focusable = true, style = { h = "40px", flex_none = true },
+                           on_mouse_move = function() log("i" .. i) end })
+    end
+    Item = gpui.component({ render = function(self) return item(self.props.i) end })
+    show(function()
+      local rows = {}
+      for i = 1, 10 do rows[i] = i <= 4 and Item({ i = i, key = i }) or item(i) end
+      return gpui.ui.div({ style = { h = "100px", w = "100px", overflow_y_scroll = true } }, {
+        gpui.ui.div({ style = { flex_col = true, flex_none = true } }, rows),
+      })
+    end)
+"#;
+
+fn under_90(rt: &Runtime, vcx: &mut VisualTestContext) -> Vec<String> {
+    // The scrolling takes a frame.
+    vcx.run_until_parked();
+    // Moving the mouse doesn't change the focus.
+    vcx.simulate_mouse_move(point(px(10.), px(90.)), None, Modifiers::none());
+    vcx.run_until_parked();
+    log(rt)
+}
+
+#[test]
+fn focus_scrolls_a_scrolled_div_to_the_element() {
+    let (rt, mut vcx) = open(COLUMN);
+    activate(&mut vcx);
+    // Tab to the sixth box and the end, and back.
+    vcx.simulate_keystrokes("tab tab tab tab tab tab");
+    assert_eq!(under_90(&rt, &mut vcx), ["i6"]);
+    exec(&rt, &mut vcx, "gpui.api.focus(win, 'i10')");
+    assert_eq!(under_90(&rt, &mut vcx), ["i10"]);
+    exec(&rt, &mut vcx, "gpui.api.focus(win, 'i1')");
+    vcx.run_until_parked();
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(log(&rt), ["i1"]);
+    assert!(take_reported().is_empty());
+}
+
+#[test]
+fn focus_scrolls_a_div_whose_scrolling_comes_from_gpui_style() {
+    let plain = r#"{ h = "100px", w = "100px", overflow_y_scroll = true }"#;
+    assert!(COLUMN.contains(plain));
+    for style in [
+        "column",
+        "{ gpui.style({ overflow_y_scroll = true }), h = '100px', w = '100px' }",
+        "{ { overflow_scroll = true }, false, gpui.style({ h = '100px', w = '100px' }) }",
+        "gpui.style({ column, p = 0 })",
+    ] {
+        let (rt, mut vcx) = open(&format!(
+            "local column = gpui.style({plain})\n{}",
+            COLUMN.replace(plain, style)
+        ));
+        activate(&mut vcx);
+        exec(&rt, &mut vcx, "gpui.api.focus(win, 'i6')");
+        assert_eq!(under_90(&rt, &mut vcx), ["i6"], "{style}");
+        assert!(take_reported().is_empty());
+    }
+}
+
+#[test]
+fn tab_in_a_list_reaches_the_rows_that_are_drawn() {
+    let (rt, mut vcx) = open(
+        r#"
+        show(function()
+          return gpui.ui.div({ style = { size_full = true, flex_col = true } }, {
+            gpui.ui.list({ id = "rows", count = 1000, item_height = "20px",
+                           style = { h = "100px", flex_none = true },
+                           render_item = function(i)
+                             return gpui.ui.div({ id = "row" .. i, focusable = true,
+                               on_focus = function() log("row" .. i) end,
+                               style = { h = "20px" } })
+                           end }),
+            gpui.ui.div({ id = "after", focusable = true,
+                          on_focus = function() log("after") end }),
+          })
+        end)
+        "#,
+    );
+    activate(&mut vcx);
+    vcx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab");
+    let focused = log(&rt);
+    let last_row = focused
+        .iter()
+        .filter_map(|l| l.strip_prefix("row")?.parse::<usize>().ok())
+        .max()
+        .unwrap();
+    // Only the rows in the frame are in the tab order: tab goes on to the
+    // next element, not to row 1000 or to a row that was never drawn.
+    assert!((4..=12).contains(&last_row), "{focused:?}");
+    assert!(focused.contains(&"after".to_string()), "{focused:?}");
+    assert!(take_reported().is_empty());
+}

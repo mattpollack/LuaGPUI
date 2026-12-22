@@ -35,7 +35,7 @@ pub(crate) type Scrolls = HashMap<Key, ScrollTo>;
 
 /// A zero-based row and where to put it.
 #[derive(Clone, Copy)]
-pub(crate) struct ScrollTo(usize, ScrollStrategy);
+pub(crate) struct ScrollTo(usize, ScrollStrategy, u64);
 
 impl ScrollTo {
     pub(crate) fn apply(self, handle: &UniformListScrollHandle) {
@@ -107,8 +107,10 @@ fn scroll_to(
     }
     let shared = shared(lua);
     let key = (win, id);
-    let request = ScrollTo(row, strategy);
-    shared.borrow_mut().scrolls.insert(key.clone(), request);
+    let mut shared_mut = shared.borrow_mut();
+    let request = ScrollTo(row, strategy, shared_mut.stamp(win));
+    shared_mut.scrolls.insert(key.clone(), request);
+    drop(shared_mut);
     let this = shared.clone();
     push_app(lua, move |cx| apply_pending(&this, &key, cx));
     Ok(())
@@ -137,15 +139,20 @@ pub(crate) fn apply_scroll(shared: &SharedRef, key: &Key, handle: &UniformListSc
     }
 }
 
-/// Reports `scroll_to` calls the window's latest frame had no list for.
+/// Reports `scroll_to` calls that a frame rendered after them had no list
+/// for. An earlier frame may not have had it yet, so those calls wait.
 pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     let mut missing = Vec::new();
-    shared.borrow_mut().scrolls.retain(|(w, id), _| {
-        if *w == win {
+    let mut shared = shared.borrow_mut();
+    let renders = shared.stamp(win);
+    shared.scrolls.retain(|(w, id), request| {
+        let stale = *w == win && request.2 < renders;
+        if stale {
             missing.push(id.clone());
         }
-        *w != win
+        !stale
     });
+    drop(shared);
     for id in missing {
         let msg = format!("window {win} has no list '{id}'");
         report_error("gpui.api.scroll_to", &rt_err(msg));

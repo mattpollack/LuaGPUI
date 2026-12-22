@@ -15,17 +15,17 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Empty, Entity, FocusHandle,
-    Img, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, StyledText, UniformListScrollHandle,
-    WeakEntity, Window, div, img, rgb, svg,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, ElementId, Empty, Entity,
+    FocusHandle, Img, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, StyledText,
+    UniformListScrollHandle, WeakEntity, Window, div, img, rgb, svg,
 };
 use mlua::{Function, Table, Value};
 
 use crate::component::{self, ComponentDesc, Instance};
 use crate::element::{Content, ElementDesc, Handler, ImgOpts, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
-use crate::focus::{FocusHandlers, FocusWatch, PendingFocus};
+use crate::focus::{self, FocusHandlers, FocusWatch, PendingFocus, ScrollPath, ScrollSteps};
 use crate::image::{self, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
@@ -48,6 +48,9 @@ pub struct LuaView {
     /// What Lua's `render` returned, or its error. `None`: call it again.
     output: Option<Result<Option<Node>, SharedString>>,
     kept: Kept,
+    /// The scrolling `div`s of the parent views around this component. The
+    /// parent updates it whenever it builds the component.
+    ancestors: Rc<RefCell<ScrollSteps>>,
     /// A window's overlay, with its token (see [`crate::overlay`]).
     overlay: Option<(u64, Entity<LuaView>)>,
 }
@@ -90,6 +93,8 @@ struct Kept {
     watches: ById<Entity<FocusWatch>>,
     inputs: ById<Entity<InputState>>,
     lists: ById<UniformListScrollHandle>,
+    /// The scroll handles of `div`s with `overflow_*_scroll`.
+    scrolls: ById<ScrollHandle>,
     components: ById<Entity<LuaView>>,
     /// What `render_item` returned, until the view renders again.
     rows: ById<Option<Node>>,
@@ -115,6 +120,7 @@ impl Kept {
         self.watches.begin_frame();
         self.inputs.begin_frame();
         self.lists.begin_frame();
+        self.scrolls.begin_frame();
         self.components.begin_frame();
         self.rows.begin_frame();
         self.image_errors.begin_frame();
@@ -128,6 +134,7 @@ impl Kept {
         self.watches.old.clear();
         self.inputs.old.clear();
         self.lists.old.clear();
+        self.scrolls.old.clear();
         self.components.old.clear();
         self.rows.old.clear();
         self.image_errors.old.clear();
@@ -223,6 +230,7 @@ impl LuaView {
             depth,
             output: None,
             kept: Kept::default(),
+            ancestors: Rc::default(),
             overlay: None,
         }
     }
@@ -419,6 +427,9 @@ impl LuaView {
                         components: HashMap::new(),
                         image_errors: HashMap::new(),
                         placed: HashSet::new(),
+                        outer: self.ancestors.clone(),
+                        scrolls: Vec::new(),
+                        probe: None,
                         kept: &mut self.kept,
                         window: &mut *window,
                         cx,
@@ -504,6 +515,9 @@ impl Render for LuaView {
         };
         self.output = Some(output.clone());
         let is_window = matches!(self.source, Source::Window(_));
+        if let (true, Some(win)) = (is_window, self.win) {
+            self.rt.shared.borrow_mut().begin_render(win);
+        }
         let overlay = is_window.then(|| self.update_overlay(cx)).flatten();
         if overlay.is_some() && output.is_err() {
             // The app's elements stay as they were, but the overlay may wait
@@ -525,6 +539,9 @@ impl Render for LuaView {
                     components: HashMap::new(),
                     image_errors: HashMap::new(),
                     placed: HashSet::new(),
+                    outer: self.ancestors.clone(),
+                    scrolls: Vec::new(),
+                    probe: None,
                     kept: &mut self.kept,
                     window,
                     cx,
@@ -566,6 +583,12 @@ struct Builder<'a> {
     image_errors: HashMap<u64, u64>,
     /// The components built.
     placed: HashSet<ElementId>,
+    /// The scrolling `div`s around the element being built: from the parent
+    /// views, and from this one.
+    outer: Rc<RefCell<ScrollSteps>>,
+    scrolls: ScrollSteps,
+    /// What [`Self::scroll_probe`] made for the element about to be finished.
+    probe: Option<Rc<Cell<Bounds<Pixels>>>>,
     kept: &'a mut Kept,
     window: &'a mut Window,
     cx: &'a mut App,
@@ -582,11 +605,30 @@ impl Builder<'_> {
     fn build(&mut self, desc: &ElementDesc) -> AnyElement {
         match &desc.content {
             Content::None => {
+                // Scrolling needs the id and the handle before the children.
+                let scroll = desc.style.scrolls().then(|| {
+                    let id = self.element_id(desc);
+                    let handle = self.kept.scrolls.claim(&id, ScrollHandle::new);
+                    (id, handle)
+                });
                 let mut el = div();
+                if let Some((_, handle)) = &scroll {
+                    self.scrolls.push(handle.clone());
+                }
                 for child in &desc.children {
                     el = el.child(self.build_node(child));
                 }
-                self.finish(el, desc)
+                if scroll.is_some() {
+                    self.scrolls.pop();
+                }
+                el = el.children(self.scroll_probe(desc));
+                match scroll {
+                    Some((id, handle)) => {
+                        let el = self.decorate(el, desc);
+                        self.finish_stateful(el, desc, id, Some(&handle))
+                    }
+                    None => self.finish(el, desc),
+                }
             }
             Content::Text { text, highlights } => {
                 let el = if highlights.is_empty() {
@@ -624,9 +666,11 @@ impl Builder<'_> {
                 state.update(self.cx, |state, cx| {
                     state.configure(opts, focus, owners, cx)
                 });
-                let el = input::container(opts, &state).child(TextElement(state.clone()));
+                let el = input::container(opts, &state)
+                    .child(TextElement(state.clone()))
+                    .children(self.scroll_probe(desc));
                 let el = input::interactive(self.decorate(el, desc), &state);
-                self.finish_stateful(el, desc, id)
+                self.finish_stateful(el, desc, id, None)
             }
             Content::List(opts) => {
                 let id = self.element_id(desc);
@@ -642,7 +686,7 @@ impl Builder<'_> {
                     self.view.clone(),
                 );
                 let el = self.decorate(el, desc);
-                self.finish_stateful(el, desc, id)
+                self.finish_stateful(el, desc, id, None)
             }
             Content::Component(component) => self.component(component, desc.id.as_deref()),
         }
@@ -746,7 +790,15 @@ impl Builder<'_> {
         let view = self.kept.components.claim(&id, || {
             component::create(&self.rt, self.win, self.depth + 1, desc, self.cx)
         });
-        view.update(self.cx, |view, _| view.set_props(&desc.props));
+        // The focus of an element in the component may scroll these.
+        let path: ScrollSteps = (self.outer.borrow().iter())
+            .chain(&self.scrolls)
+            .cloned()
+            .collect();
+        view.update(self.cx, |view, _| {
+            *view.ancestors.borrow_mut() = path;
+            view.set_props(&desc.props);
+        });
         view.into_any_element()
     }
 
@@ -771,18 +823,36 @@ impl Builder<'_> {
             found.map(|(_, f)| f.clone())
         };
         let handlers = FocusHandlers {
+            scrolls: ScrollPath {
+                outer: self.outer.clone(),
+                own: self.scrolls.clone(),
+                bounds: self.probe.take().unwrap_or_default(),
+            },
             owners: self.owners(desc),
             on_focus: handler(Handler::Focus),
             on_blur: handler(Handler::Blur),
             input: self.kept.inputs.now.get(id).cloned(),
         };
-        if handlers.on_focus.is_none() && handlers.on_blur.is_none() {
+        if handlers.on_focus.is_none() && handlers.on_blur.is_none() && handlers.scrolls.is_empty()
+        {
             return;
         }
         let watch = self.kept.watches.claim(id, || {
             FocusWatch::create(&self.rt, handle, self.window, self.cx)
         });
         watch.update(self.cx, |watch, _| watch.configure(handlers));
+    }
+
+    /// For a focusable element inside a scrolling `div`: an element that
+    /// records where it is drawn (see [`ScrollPath`]), for `watch_focus`, which
+    /// scrolls on focus.
+    fn scroll_probe(&mut self, desc: &ElementDesc) -> Option<impl IntoElement + use<>> {
+        if !desc.focusable || (self.scrolls.is_empty() && self.outer.borrow().is_empty()) {
+            return None;
+        }
+        let bounds = Rc::<Cell<Bounds<Pixels>>>::default();
+        self.probe = Some(bounds.clone());
+        Some(focus::probe(&bounds))
     }
 
     /// `opts.id`, or a positional id. Call it once per element.
@@ -816,7 +886,7 @@ impl Builder<'_> {
             return el.into_any_element();
         }
         let id = self.element_id(desc);
-        self.finish_stateful(el, desc, id)
+        self.finish_stateful(el, desc, id, None)
     }
 
     /// The part of [`Self::finish`] that works without an id.
@@ -865,7 +935,13 @@ impl Builder<'_> {
     }
 
     /// The part of [`Self::finish`] that needs an id.
-    fn finish_stateful<E>(&mut self, mut el: E, desc: &ElementDesc, id: ElementId) -> AnyElement
+    fn finish_stateful<E>(
+        &mut self,
+        mut el: E,
+        desc: &ElementDesc,
+        id: ElementId,
+        scroll: Option<&ScrollHandle>,
+    ) -> AnyElement
     where
         E: Styled + InteractiveElement + IntoElement + 'static,
         Stateful<E>: StatefulInteractiveElement + IntoElement,
@@ -890,6 +966,9 @@ impl Builder<'_> {
             }
         }
         let mut el = el.id(id);
+        if let Some(handle) = scroll {
+            el = el.track_scroll(handle);
+        }
         if desc.style.has(State::Active) {
             el = el.active(|s| desc.style.refined(State::Active, s));
         }
@@ -1014,6 +1093,9 @@ impl Render for DragPreview {
             components: HashMap::new(),
             image_errors: HashMap::new(),
             placed: HashSet::new(),
+            outer: Rc::default(),
+            scrolls: Vec::new(),
+            probe: None,
             kept: &mut self.kept,
             window,
             cx,

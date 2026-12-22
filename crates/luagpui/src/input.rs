@@ -60,7 +60,14 @@ pub(crate) struct Values {
     /// The inputs in `current` with one line.
     single_line: HashSet<Key>,
     /// `set_value` texts not applied yet.
-    pub pending: HashMap<Key, String>,
+    pub pending: HashMap<Key, PendingText>,
+}
+
+/// A `set_value` text, and the render count it was asked at.
+#[derive(Clone)]
+pub(crate) struct PendingText {
+    pub text: String,
+    pub since: u64,
 }
 
 /// The options of `gpui.ui.input` that other elements don't have.
@@ -91,7 +98,11 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
             let shared = shared(lua);
             let shared = shared.borrow();
             let values = &shared.input_values;
-            let value = values.pending.get(&key).or(values.current.get(&key));
+            let value = values
+                .pending
+                .get(&key)
+                .map(|p| &p.text)
+                .or(values.current.get(&key));
             Ok(value.cloned())
         })?,
     )?;
@@ -112,7 +123,9 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
             // Applying it cleans it again: the input may not exist yet.
             let multiline = !values.input_values.single_line.contains(&key);
             let text = clean(&text, multiline);
-            values.input_values.pending.insert(key.clone(), text);
+            let since = values.stamp(win);
+            let pending = PendingText { text, since };
+            values.input_values.pending.insert(key.clone(), pending);
             drop(values);
             let this = shared.clone();
             push_app(lua, move |cx| apply_pending(&this, &key, cx));
@@ -153,19 +166,24 @@ fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
 }
 
 fn take_pending(shared: &SharedRef, key: &Key) -> Option<String> {
-    shared.borrow_mut().input_values.pending.remove(key)
+    let pending = shared.borrow_mut().input_values.pending.remove(key);
+    pending.map(|p| p.text)
 }
 
-/// Reports `set_value` calls the window's latest frame had no input for.
+/// Reports `set_value` calls that a frame rendered after them had no input
+/// for. An earlier frame may not have had it yet, so those calls wait.
 pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     let mut missing = Vec::new();
-    let pending = &mut shared.borrow_mut().input_values.pending;
-    pending.retain(|(w, id), _| {
-        if *w == win {
+    let mut shared = shared.borrow_mut();
+    let renders = shared.stamp(win);
+    shared.input_values.pending.retain(|(w, id), p| {
+        let stale = *w == win && p.since < renders;
+        if stale {
             missing.push(id.clone());
         }
-        *w != win
+        !stale
     });
+    drop(shared);
     for id in missing {
         let msg = format!("window {win} has no input '{id}'");
         report_error("gpui.api.set_value", &rt_err(msg));

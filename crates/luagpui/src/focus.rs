@@ -11,7 +11,15 @@
 //! * A [`FocusWatch`] is the state behind the `on_focus` and `on_blur` of one
 //!   element: gpui's focus listeners need an entity.
 
-use gpui::{App, AppContext, Context, Entity, FocusHandle, Subscription, Window};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, FocusHandle, IntoElement, Pixels, ScrollHandle,
+    Styled, Subscription, Window, canvas, point, px,
+};
 use mlua::Function;
 
 use crate::input::InputState;
@@ -77,7 +85,73 @@ pub(crate) struct FocusWatch {
     _subscriptions: [Subscription; 2],
 }
 
+/// The scrolling `div`s around an element, outermost first.
+pub(crate) type ScrollSteps = Vec<ScrollHandle>;
+
+/// Where an element sits in scrolled `div`s, so that focusing it scrolls it
+/// into view. `outer` is the path through the parent views (components), which
+/// the parent rewrites whenever it builds the component.
+#[derive(Default)]
+pub(crate) struct ScrollPath {
+    pub outer: Rc<RefCell<ScrollSteps>>,
+    pub own: ScrollSteps,
+    /// Where the element was drawn last, written by [`probe`].
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl ScrollPath {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.outer.borrow().is_empty()
+    }
+
+    /// Moves every scrolling `div` around the element, the innermost first,
+    /// as little as it takes to show the element (or its top, if it is
+    /// taller), as the last frame had it.
+    fn reveal(&self) -> bool {
+        let mut target = self.bounds.get();
+        let outer = self.outer.borrow();
+        let mut moved = false;
+        for handle in self.own.iter().rev().chain(outer.iter().rev()) {
+            let view = handle.bounds();
+            let (dx, dy) = (
+                shift(target.left(), target.right(), view.left(), view.right()),
+                shift(target.top(), target.bottom(), view.top(), view.bottom()),
+            );
+            if dx != px(0.) || dy != px(0.) {
+                handle.set_offset(handle.offset() + point(dx, dy));
+                target.origin += point(dx, dy);
+                moved = true;
+            }
+        }
+        moved
+    }
+}
+
+/// How far to move `lo..hi` so it lies in `view_lo..view_hi`: the start wins
+/// if it doesn't fit. Nothing, if it is not drawn (empty bounds).
+fn shift(lo: Pixels, hi: Pixels, view_lo: Pixels, view_hi: Pixels) -> Pixels {
+    if hi <= lo || view_hi <= view_lo {
+        px(0.)
+    } else if lo < view_lo || hi - lo > view_hi - view_lo {
+        view_lo - lo
+    } else if hi > view_hi {
+        view_hi - hi
+    } else {
+        px(0.)
+    }
+}
+
+/// An element that records the bounds of its parent, which it covers, when
+/// painted.
+pub(crate) fn probe(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
+    let bounds = bounds.clone();
+    canvas(move |b, _, _| bounds.set(b), |_, (), _, _| {})
+        .absolute()
+        .size_full()
+}
+
 pub(crate) struct FocusHandlers {
+    pub scrolls: ScrollPath,
     pub owners: Owners,
     pub on_focus: Option<Function>,
     pub on_blur: Option<Function>,
@@ -100,7 +174,14 @@ impl FocusWatch {
                 // gpui calls the listeners in no useful order while it draws.
                 // Deferred once more than `on_blur`, `on_focus` comes after the
                 // `on_blur` of the element that had the focus.
-                cx.on_focus(handle, window, |_, _, cx| {
+                cx.on_focus(handle, window, |watch: &mut Self, window, cx| {
+                    if let Some(handlers) = &watch.handlers {
+                        // Focus changes are applied while a frame is drawn, which
+                        // would swallow a `refresh` made now.
+                        if handlers.scrolls.reveal() {
+                            cx.defer_in(window, |_, window, _| window.refresh());
+                        }
+                    }
                     let this = cx.entity();
                     App::defer(cx, move |cx| {
                         cx.defer(move |cx| Self::call(&this, "on_focus", |h| &h.on_focus, cx));
