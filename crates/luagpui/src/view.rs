@@ -29,6 +29,7 @@ use crate::focus::{FocusHandlers, FocusWatch, PendingFocus};
 use crate::image::{self, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
+use crate::overlay;
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
 use crate::style;
@@ -47,6 +48,8 @@ pub struct LuaView {
     /// What Lua's `render` returned, or its error. `None`: call it again.
     output: Option<Result<Option<Node>, SharedString>>,
     kept: Kept,
+    /// A window's overlay, with its token (see [`crate::overlay`]).
+    overlay: Option<(u64, Entity<LuaView>)>,
 }
 
 enum Source {
@@ -202,11 +205,13 @@ impl LuaView {
         // However it goes: its parent left it out, or the window was closed.
         cx.on_release(|this, cx| {
             store::forget(&this.rt.lua, this.id());
-            if let Source::Component(instance) = &mut this.source {
-                instance.unmount(&this.rt);
-                let rt = this.rt.clone();
-                cx.defer(move |cx| rt.flush(cx));
+            match (&mut this.source, this.win) {
+                (Source::Component(instance), _) => instance.unmount(&this.rt),
+                (Source::Window(_), Some(win)) => overlay::window_closed(&this.rt, win),
+                (Source::Window(_), None) => return,
             }
+            let rt = this.rt.clone();
+            cx.defer(move |cx| rt.flush(cx));
         })
         .detach();
         // gpui notifies views too: scrolling, `hover` styles.
@@ -218,6 +223,7 @@ impl LuaView {
             depth,
             output: None,
             kept: Kept::default(),
+            overlay: None,
         }
     }
 
@@ -272,10 +278,31 @@ impl LuaView {
         if let Some(found) = get(self) {
             return Some((found, None));
         }
-        self.kept.components.now.values().find_map(|component| {
+        let overlay = self.overlay.iter().map(|(_, overlay)| overlay);
+        let mut inner = self.kept.components.now.values().chain(overlay);
+        inner.find_map(|component| {
             let (found, owner) = component.read(cx).find(get, cx)?;
             Some((found, Some(owner.unwrap_or_else(|| component.clone()))))
         })
+    }
+
+    /// The focusable element with this id in the window's overlay.
+    pub(crate) fn overlay_focusable(&self, id: &str, cx: &App) -> Option<FocusHandle> {
+        let overlay = self.overlay.as_ref()?.1.read(cx);
+        Some(overlay.find(&|v| v.focusable(id), cx)?.0)
+    }
+
+    /// The view of what the window shows over its content now, if anything.
+    fn update_overlay(&mut self, cx: &mut App) -> Option<Entity<LuaView>> {
+        let shown = self.rt.shared.borrow().overlays.component(self.win?);
+        let token = shown.as_ref().map(|(token, _)| *token);
+        if token != self.overlay.as_ref().map(|(token, _)| *token) {
+            self.overlay = shown.map(|(token, desc)| {
+                let view = component::create(&self.rt, self.win, 1, &desc, cx);
+                (token, view)
+            });
+        }
+        self.overlay.as_ref().map(|(_, view)| view.clone())
     }
 
     /// Finds an element's state for `gpui.api`, and re-renders the view that
@@ -477,6 +504,12 @@ impl Render for LuaView {
         };
         self.output = Some(output.clone());
         let is_window = matches!(self.source, Source::Window(_));
+        let overlay = is_window.then(|| self.update_overlay(cx)).flatten();
+        if overlay.is_some() && output.is_err() {
+            // The app's elements stay as they were, but the overlay may wait
+            // for the focus.
+            cx.defer_in(window, Self::after_draw);
+        }
         let element = match output {
             Ok(node) => {
                 if self.kept.begin_frame() {
@@ -506,7 +539,7 @@ impl Render for LuaView {
         };
         self.flush_later(cx);
         if is_window {
-            crate::reload::with_error(&self.rt.lua, element)
+            overlay::over(crate::reload::with_error(&self.rt.lua, element), overlay)
         } else {
             element
         }
