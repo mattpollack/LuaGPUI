@@ -1,0 +1,3539 @@
+---@meta
+-- LuaLS type annotations for LuaGPUI's `gpui` global, in the style of
+-- Neovim's runtime/lua/vim/_meta. Never loaded at runtime: point
+-- `workspace.library` at this directory (see "Editor support" in README.md).
+--
+-- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
+-- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
+-- gpui.uv and gpui.async are checked against the runtime too.
+
+---The global every LuaGPUI script sees. Also `require("gpui")`.
+---@class gpui
+---@field api gpui.api
+---@field ui gpui.ui
+---@field uv gpui.uv
+---@field async gpui.async
+gpui = {}
+
+-- ===========================================================================
+-- Shared types
+-- ===========================================================================
+
+---A length. A number uses gpui's spacing scale (`4` is `.p_4()`, 1rem);
+---a string carries a unit: `"12px"`, `"1.5rem"`, `"50%"`, `"full"`, `"auto"`.
+---Negative numbers work. Padding and gap don't take `"auto"`; corners,
+---borders, `text_size` and `scrollbar_width` take only px or rem.
+---@alias gpui.Length number|string
+
+---A color: `0xRRGGBB`, `"#RRGGBB"` or `"#RRGGBBAA"`.
+---@alias gpui.Color integer|string
+
+---100 to 900, or a name.
+---@alias gpui.FontWeight number|"thin"|"extra_light"|"light"|"normal"|"medium"|"semibold"|"bold"|"extra_bold"|"black"
+
+---An integer window handle from `gpui.api.open_window`.
+---@alias gpui.WindowId integer
+
+-- ===========================================================================
+-- Style
+-- ===========================================================================
+
+---Style keys are named after gpui `Styled` methods. Unknown keys are errors.
+---Keys apply in a fixed order, not table order: general before specific, so
+---`{ pt = 0, p = 4 }` leaves the top padding at 0.
+---@class gpui.Style: gpui.StyleBase
+---Applies while the mouse is over the element. Can't be nested.
+---@field hover gpui.StyleBase?
+---Applies while the element is pressed (gives it an id automatically).
+---@field active gpui.StyleBase?
+
+-- BEGIN GENERATED gpui.StyleBase (from crates/luagpui/src/style.rs; UPDATE_TYPES=1 cargo test -p luagpui types_)
+---@alias gpui.Cursor "default"|"pointer"|"text"|"move"|"not_allowed"|"context_menu"|"crosshair"|"vertical_text"|"alias"|"copy"|"no_drop"|"grab"|"grabbing"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|"n_resize"|"e_resize"|"s_resize"|"w_resize"
+---@alias gpui.TextAlign "left"|"center"|"right"
+
+---@class gpui.StyleBase
+---@field block boolean? # `.block()`
+---@field flex boolean? # `.flex()`
+---@field grid boolean? # `.grid()`
+---@field hidden boolean? # `.hidden()`
+---@field flex_col boolean? # `.flex_col()`
+---@field flex_col_reverse boolean? # `.flex_col_reverse()`
+---@field flex_row boolean? # `.flex_row()`
+---@field flex_row_reverse boolean? # `.flex_row_reverse()`
+---@field flex_1 boolean? # `.flex_1()`
+---@field flex_auto boolean? # `.flex_auto()`
+---@field flex_initial boolean? # `.flex_initial()`
+---@field flex_none boolean? # `.flex_none()`
+---@field flex_grow_0 boolean? # `.flex_grow_0()`
+---@field flex_grow_1 boolean? # `.flex_grow_1()`
+---@field flex_shrink_0 boolean? # `.flex_shrink_0()`
+---@field flex_shrink_1 boolean? # `.flex_shrink_1()`
+---@field flex_wrap boolean? # `.flex_wrap()`
+---@field flex_wrap_reverse boolean? # `.flex_wrap_reverse()`
+---@field flex_nowrap boolean? # `.flex_nowrap()`
+---@field items_start boolean? # `.items_start()`
+---@field items_end boolean? # `.items_end()`
+---@field items_center boolean? # `.items_center()`
+---@field items_baseline boolean? # `.items_baseline()`
+---@field items_stretch boolean? # `.items_stretch()`
+---@field self_start boolean? # `.self_start()`
+---@field self_end boolean? # `.self_end()`
+---@field self_flex_start boolean? # `.self_flex_start()`
+---@field self_flex_end boolean? # `.self_flex_end()`
+---@field self_center boolean? # `.self_center()`
+---@field self_baseline boolean? # `.self_baseline()`
+---@field self_stretch boolean? # `.self_stretch()`
+---@field justify_start boolean? # `.justify_start()`
+---@field justify_end boolean? # `.justify_end()`
+---@field justify_center boolean? # `.justify_center()`
+---@field justify_between boolean? # `.justify_between()`
+---@field justify_around boolean? # `.justify_around()`
+---@field justify_evenly boolean? # `.justify_evenly()`
+---@field content_normal boolean? # `.content_normal()`
+---@field content_center boolean? # `.content_center()`
+---@field content_start boolean? # `.content_start()`
+---@field content_end boolean? # `.content_end()`
+---@field content_between boolean? # `.content_between()`
+---@field content_around boolean? # `.content_around()`
+---@field content_evenly boolean? # `.content_evenly()`
+---@field content_stretch boolean? # `.content_stretch()`
+---@field aspect_square boolean? # `.aspect_square()`
+---@field col_start_auto boolean? # `.col_start_auto()`
+---@field col_end_auto boolean? # `.col_end_auto()`
+---@field col_span_full boolean? # `.col_span_full()`
+---@field row_start_auto boolean? # `.row_start_auto()`
+---@field row_end_auto boolean? # `.row_end_auto()`
+---@field row_span_full boolean? # `.row_span_full()`
+---@field relative boolean? # `.relative()`
+---@field absolute boolean? # `.absolute()`
+---@field overflow_hidden boolean? # `.overflow_hidden()`
+---@field overflow_x_hidden boolean? # `.overflow_x_hidden()`
+---@field overflow_y_hidden boolean? # `.overflow_y_hidden()`
+---@field visible boolean? # `.visible()`
+---@field invisible boolean? # `.invisible()`
+---@field cursor_default boolean? # `.cursor_default()`
+---@field cursor_pointer boolean? # `.cursor_pointer()`
+---@field cursor_text boolean? # `.cursor_text()`
+---@field cursor_move boolean? # `.cursor_move()`
+---@field cursor_not_allowed boolean? # `.cursor_not_allowed()`
+---@field cursor_context_menu boolean? # `.cursor_context_menu()`
+---@field cursor_crosshair boolean? # `.cursor_crosshair()`
+---@field cursor_vertical_text boolean? # `.cursor_vertical_text()`
+---@field cursor_alias boolean? # `.cursor_alias()`
+---@field cursor_copy boolean? # `.cursor_copy()`
+---@field cursor_no_drop boolean? # `.cursor_no_drop()`
+---@field cursor_grab boolean? # `.cursor_grab()`
+---@field cursor_grabbing boolean? # `.cursor_grabbing()`
+---@field cursor_ew_resize boolean? # `.cursor_ew_resize()`
+---@field cursor_ns_resize boolean? # `.cursor_ns_resize()`
+---@field cursor_nesw_resize boolean? # `.cursor_nesw_resize()`
+---@field cursor_nwse_resize boolean? # `.cursor_nwse_resize()`
+---@field cursor_col_resize boolean? # `.cursor_col_resize()`
+---@field cursor_row_resize boolean? # `.cursor_row_resize()`
+---@field cursor_n_resize boolean? # `.cursor_n_resize()`
+---@field cursor_e_resize boolean? # `.cursor_e_resize()`
+---@field cursor_s_resize boolean? # `.cursor_s_resize()`
+---@field cursor_w_resize boolean? # `.cursor_w_resize()`
+---@field border_dashed boolean? # `.border_dashed()`
+---@field shadow_none boolean? # `.shadow_none()`
+---@field shadow_2xs boolean? # `.shadow_2xs()`
+---@field shadow_xs boolean? # `.shadow_xs()`
+---@field shadow_sm boolean? # `.shadow_sm()`
+---@field shadow_md boolean? # `.shadow_md()`
+---@field shadow_lg boolean? # `.shadow_lg()`
+---@field shadow_xl boolean? # `.shadow_xl()`
+---@field shadow_2xl boolean? # `.shadow_2xl()`
+---@field text_xs boolean? # `.text_xs()`
+---@field text_sm boolean? # `.text_sm()`
+---@field text_base boolean? # `.text_base()`
+---@field text_lg boolean? # `.text_lg()`
+---@field text_xl boolean? # `.text_xl()`
+---@field text_2xl boolean? # `.text_2xl()`
+---@field text_3xl boolean? # `.text_3xl()`
+---@field text_left boolean? # `.text_left()`
+---@field text_center boolean? # `.text_center()`
+---@field text_right boolean? # `.text_right()`
+---@field italic boolean? # `.italic()`
+---@field not_italic boolean? # `.not_italic()`
+---@field underline boolean? # `.underline()`
+---@field line_through boolean? # `.line_through()`
+---@field text_decoration_none boolean? # `.text_decoration_none()`
+---@field text_decoration_solid boolean? # `.text_decoration_solid()`
+---@field text_decoration_wavy boolean? # `.text_decoration_wavy()`
+---@field text_decoration_0 boolean? # `.text_decoration_0()`
+---@field text_decoration_1 boolean? # `.text_decoration_1()`
+---@field text_decoration_2 boolean? # `.text_decoration_2()`
+---@field text_decoration_4 boolean? # `.text_decoration_4()`
+---@field text_decoration_8 boolean? # `.text_decoration_8()`
+---@field truncate boolean? # `.truncate()`
+---@field text_ellipsis boolean? # `.text_ellipsis()`
+---@field text_ellipsis_start boolean? # `.text_ellipsis_start()`
+---@field text_ellipsis_middle boolean? # `.text_ellipsis_middle()`
+---@field whitespace_normal boolean? # `.whitespace_normal()`
+---@field whitespace_nowrap boolean? # `.whitespace_nowrap()`
+---@field overflow_scroll boolean? # `.overflow_scroll()`
+---@field overflow_x_scroll boolean? # `.overflow_x_scroll()`
+---@field overflow_y_scroll boolean? # `.overflow_y_scroll()`
+---@field size gpui.Length? # `.size(length)`: any length, including "auto"
+---@field min_size gpui.Length? # `.min_size(length)`: any length, including "auto"
+---@field max_size gpui.Length? # `.max_size(length)`: any length, including "auto"
+---@field m gpui.Length? # `.m(length)`: any length, including "auto"
+---@field inset gpui.Length? # `.inset(length)`: any length, including "auto"
+---@field p gpui.Length? # `.p(length)`: a length (no "auto")
+---@field gap gpui.Length? # `.gap(length)`: a length (no "auto")
+---@field rounded gpui.Length? # `.rounded(length)`: px or rem only
+---@field border gpui.Length? # `.border(length)`: px or rem only
+---@field mx gpui.Length? # `.mx(length)`: any length, including "auto"
+---@field my gpui.Length? # `.my(length)`: any length, including "auto"
+---@field px gpui.Length? # `.px(length)`: a length (no "auto")
+---@field py gpui.Length? # `.py(length)`: a length (no "auto")
+---@field gap_x gpui.Length? # `.gap_x(length)`: a length (no "auto")
+---@field gap_y gpui.Length? # `.gap_y(length)`: a length (no "auto")
+---@field rounded_t gpui.Length? # `.rounded_t(length)`: px or rem only
+---@field rounded_b gpui.Length? # `.rounded_b(length)`: px or rem only
+---@field rounded_l gpui.Length? # `.rounded_l(length)`: px or rem only
+---@field rounded_r gpui.Length? # `.rounded_r(length)`: px or rem only
+---@field border_x gpui.Length? # `.border_x(length)`: px or rem only
+---@field border_y gpui.Length? # `.border_y(length)`: px or rem only
+---@field w gpui.Length? # `.w(length)`: any length, including "auto"
+---@field h gpui.Length? # `.h(length)`: any length, including "auto"
+---@field min_w gpui.Length? # `.min_w(length)`: any length, including "auto"
+---@field min_h gpui.Length? # `.min_h(length)`: any length, including "auto"
+---@field max_w gpui.Length? # `.max_w(length)`: any length, including "auto"
+---@field max_h gpui.Length? # `.max_h(length)`: any length, including "auto"
+---@field mt gpui.Length? # `.mt(length)`: any length, including "auto"
+---@field mb gpui.Length? # `.mb(length)`: any length, including "auto"
+---@field ml gpui.Length? # `.ml(length)`: any length, including "auto"
+---@field mr gpui.Length? # `.mr(length)`: any length, including "auto"
+---@field top gpui.Length? # `.top(length)`: any length, including "auto"
+---@field bottom gpui.Length? # `.bottom(length)`: any length, including "auto"
+---@field left gpui.Length? # `.left(length)`: any length, including "auto"
+---@field right gpui.Length? # `.right(length)`: any length, including "auto"
+---@field flex_basis gpui.Length? # `.flex_basis(length)`: any length, including "auto"
+---@field pt gpui.Length? # `.pt(length)`: a length (no "auto")
+---@field pb gpui.Length? # `.pb(length)`: a length (no "auto")
+---@field pl gpui.Length? # `.pl(length)`: a length (no "auto")
+---@field pr gpui.Length? # `.pr(length)`: a length (no "auto")
+---@field line_height gpui.Length? # `.line_height(length)`: a length (no "auto")
+---@field rounded_tl gpui.Length? # `.rounded_tl(length)`: px or rem only
+---@field rounded_tr gpui.Length? # `.rounded_tr(length)`: px or rem only
+---@field rounded_bl gpui.Length? # `.rounded_bl(length)`: px or rem only
+---@field rounded_br gpui.Length? # `.rounded_br(length)`: px or rem only
+---@field border_t gpui.Length? # `.border_t(length)`: px or rem only
+---@field border_b gpui.Length? # `.border_b(length)`: px or rem only
+---@field border_l gpui.Length? # `.border_l(length)`: px or rem only
+---@field border_r gpui.Length? # `.border_r(length)`: px or rem only
+---@field text_size gpui.Length? # `.text_size(length)`: px or rem only
+---@field scrollbar_width gpui.Length? # `.scrollbar_width(length)`: px or rem only
+---@field bg gpui.Color? # `.bg(color)`
+---@field text_color gpui.Color? # `.text_color(color)`
+---@field border_color gpui.Color? # `.border_color(color)`
+---@field text_bg gpui.Color? # `.text_bg(color)`
+---@field text_decoration_color gpui.Color? # `.text_decoration_color(color)`
+---@field opacity number? # `.opacity(n)`
+---@field flex_grow number? # `.flex_grow(n)`
+---@field flex_shrink number? # `.flex_shrink(n)`
+---@field aspect_ratio number? # `.aspect_ratio(n)`
+---@field font_weight gpui.FontWeight? # `.font_weight(n)`
+---@field line_clamp integer? # `.line_clamp(n)`
+---@field grid_cols integer? # `.grid_cols(n)`
+---@field grid_rows integer? # `.grid_rows(n)`
+---@field col_span integer? # `.col_span(n)`
+---@field row_span integer? # `.row_span(n)`
+---@field col_start integer? # `.col_start(n)`
+---@field col_end integer? # `.col_end(n)`
+---@field row_start integer? # `.row_start(n)`
+---@field row_end integer? # `.row_end(n)`
+---@field font_family string? # `.font_family(name)`
+---@field cursor gpui.Cursor? # shorthand for the `cursor_*` flags
+---@field text_align gpui.TextAlign? # shorthand for the `text_align_*` flags
+---@field w_0 boolean? # gpui preset
+---@field w_neg_0 boolean? # gpui preset
+---@field w_0p5 boolean? # gpui preset
+---@field w_neg_0p5 boolean? # gpui preset
+---@field w_1 boolean? # gpui preset
+---@field w_neg_1 boolean? # gpui preset
+---@field w_1p5 boolean? # gpui preset
+---@field w_neg_1p5 boolean? # gpui preset
+---@field w_2 boolean? # gpui preset
+---@field w_neg_2 boolean? # gpui preset
+---@field w_2p5 boolean? # gpui preset
+---@field w_neg_2p5 boolean? # gpui preset
+---@field w_3 boolean? # gpui preset
+---@field w_neg_3 boolean? # gpui preset
+---@field w_3p5 boolean? # gpui preset
+---@field w_neg_3p5 boolean? # gpui preset
+---@field w_4 boolean? # gpui preset
+---@field w_neg_4 boolean? # gpui preset
+---@field w_5 boolean? # gpui preset
+---@field w_neg_5 boolean? # gpui preset
+---@field w_6 boolean? # gpui preset
+---@field w_neg_6 boolean? # gpui preset
+---@field w_7 boolean? # gpui preset
+---@field w_neg_7 boolean? # gpui preset
+---@field w_8 boolean? # gpui preset
+---@field w_neg_8 boolean? # gpui preset
+---@field w_9 boolean? # gpui preset
+---@field w_neg_9 boolean? # gpui preset
+---@field w_10 boolean? # gpui preset
+---@field w_neg_10 boolean? # gpui preset
+---@field w_11 boolean? # gpui preset
+---@field w_neg_11 boolean? # gpui preset
+---@field w_12 boolean? # gpui preset
+---@field w_neg_12 boolean? # gpui preset
+---@field w_16 boolean? # gpui preset
+---@field w_neg_16 boolean? # gpui preset
+---@field w_20 boolean? # gpui preset
+---@field w_neg_20 boolean? # gpui preset
+---@field w_24 boolean? # gpui preset
+---@field w_neg_24 boolean? # gpui preset
+---@field w_32 boolean? # gpui preset
+---@field w_neg_32 boolean? # gpui preset
+---@field w_40 boolean? # gpui preset
+---@field w_neg_40 boolean? # gpui preset
+---@field w_48 boolean? # gpui preset
+---@field w_neg_48 boolean? # gpui preset
+---@field w_56 boolean? # gpui preset
+---@field w_neg_56 boolean? # gpui preset
+---@field w_64 boolean? # gpui preset
+---@field w_neg_64 boolean? # gpui preset
+---@field w_72 boolean? # gpui preset
+---@field w_neg_72 boolean? # gpui preset
+---@field w_80 boolean? # gpui preset
+---@field w_neg_80 boolean? # gpui preset
+---@field w_96 boolean? # gpui preset
+---@field w_neg_96 boolean? # gpui preset
+---@field w_112 boolean? # gpui preset
+---@field w_neg_112 boolean? # gpui preset
+---@field w_128 boolean? # gpui preset
+---@field w_neg_128 boolean? # gpui preset
+---@field w_auto boolean? # gpui preset
+---@field w_px boolean? # gpui preset
+---@field w_neg_px boolean? # gpui preset
+---@field w_full boolean? # gpui preset
+---@field w_neg_full boolean? # gpui preset
+---@field w_1_2 boolean? # gpui preset
+---@field w_neg_1_2 boolean? # gpui preset
+---@field w_1_3 boolean? # gpui preset
+---@field w_neg_1_3 boolean? # gpui preset
+---@field w_2_3 boolean? # gpui preset
+---@field w_neg_2_3 boolean? # gpui preset
+---@field w_1_4 boolean? # gpui preset
+---@field w_neg_1_4 boolean? # gpui preset
+---@field w_2_4 boolean? # gpui preset
+---@field w_neg_2_4 boolean? # gpui preset
+---@field w_3_4 boolean? # gpui preset
+---@field w_neg_3_4 boolean? # gpui preset
+---@field w_1_5 boolean? # gpui preset
+---@field w_neg_1_5 boolean? # gpui preset
+---@field w_2_5 boolean? # gpui preset
+---@field w_neg_2_5 boolean? # gpui preset
+---@field w_3_5 boolean? # gpui preset
+---@field w_neg_3_5 boolean? # gpui preset
+---@field w_4_5 boolean? # gpui preset
+---@field w_neg_4_5 boolean? # gpui preset
+---@field w_1_6 boolean? # gpui preset
+---@field w_neg_1_6 boolean? # gpui preset
+---@field w_5_6 boolean? # gpui preset
+---@field w_neg_5_6 boolean? # gpui preset
+---@field w_1_12 boolean? # gpui preset
+---@field w_neg_1_12 boolean? # gpui preset
+---@field h_0 boolean? # gpui preset
+---@field h_neg_0 boolean? # gpui preset
+---@field h_0p5 boolean? # gpui preset
+---@field h_neg_0p5 boolean? # gpui preset
+---@field h_1 boolean? # gpui preset
+---@field h_neg_1 boolean? # gpui preset
+---@field h_1p5 boolean? # gpui preset
+---@field h_neg_1p5 boolean? # gpui preset
+---@field h_2 boolean? # gpui preset
+---@field h_neg_2 boolean? # gpui preset
+---@field h_2p5 boolean? # gpui preset
+---@field h_neg_2p5 boolean? # gpui preset
+---@field h_3 boolean? # gpui preset
+---@field h_neg_3 boolean? # gpui preset
+---@field h_3p5 boolean? # gpui preset
+---@field h_neg_3p5 boolean? # gpui preset
+---@field h_4 boolean? # gpui preset
+---@field h_neg_4 boolean? # gpui preset
+---@field h_5 boolean? # gpui preset
+---@field h_neg_5 boolean? # gpui preset
+---@field h_6 boolean? # gpui preset
+---@field h_neg_6 boolean? # gpui preset
+---@field h_7 boolean? # gpui preset
+---@field h_neg_7 boolean? # gpui preset
+---@field h_8 boolean? # gpui preset
+---@field h_neg_8 boolean? # gpui preset
+---@field h_9 boolean? # gpui preset
+---@field h_neg_9 boolean? # gpui preset
+---@field h_10 boolean? # gpui preset
+---@field h_neg_10 boolean? # gpui preset
+---@field h_11 boolean? # gpui preset
+---@field h_neg_11 boolean? # gpui preset
+---@field h_12 boolean? # gpui preset
+---@field h_neg_12 boolean? # gpui preset
+---@field h_16 boolean? # gpui preset
+---@field h_neg_16 boolean? # gpui preset
+---@field h_20 boolean? # gpui preset
+---@field h_neg_20 boolean? # gpui preset
+---@field h_24 boolean? # gpui preset
+---@field h_neg_24 boolean? # gpui preset
+---@field h_32 boolean? # gpui preset
+---@field h_neg_32 boolean? # gpui preset
+---@field h_40 boolean? # gpui preset
+---@field h_neg_40 boolean? # gpui preset
+---@field h_48 boolean? # gpui preset
+---@field h_neg_48 boolean? # gpui preset
+---@field h_56 boolean? # gpui preset
+---@field h_neg_56 boolean? # gpui preset
+---@field h_64 boolean? # gpui preset
+---@field h_neg_64 boolean? # gpui preset
+---@field h_72 boolean? # gpui preset
+---@field h_neg_72 boolean? # gpui preset
+---@field h_80 boolean? # gpui preset
+---@field h_neg_80 boolean? # gpui preset
+---@field h_96 boolean? # gpui preset
+---@field h_neg_96 boolean? # gpui preset
+---@field h_112 boolean? # gpui preset
+---@field h_neg_112 boolean? # gpui preset
+---@field h_128 boolean? # gpui preset
+---@field h_neg_128 boolean? # gpui preset
+---@field h_auto boolean? # gpui preset
+---@field h_px boolean? # gpui preset
+---@field h_neg_px boolean? # gpui preset
+---@field h_full boolean? # gpui preset
+---@field h_neg_full boolean? # gpui preset
+---@field h_1_2 boolean? # gpui preset
+---@field h_neg_1_2 boolean? # gpui preset
+---@field h_1_3 boolean? # gpui preset
+---@field h_neg_1_3 boolean? # gpui preset
+---@field h_2_3 boolean? # gpui preset
+---@field h_neg_2_3 boolean? # gpui preset
+---@field h_1_4 boolean? # gpui preset
+---@field h_neg_1_4 boolean? # gpui preset
+---@field h_2_4 boolean? # gpui preset
+---@field h_neg_2_4 boolean? # gpui preset
+---@field h_3_4 boolean? # gpui preset
+---@field h_neg_3_4 boolean? # gpui preset
+---@field h_1_5 boolean? # gpui preset
+---@field h_neg_1_5 boolean? # gpui preset
+---@field h_2_5 boolean? # gpui preset
+---@field h_neg_2_5 boolean? # gpui preset
+---@field h_3_5 boolean? # gpui preset
+---@field h_neg_3_5 boolean? # gpui preset
+---@field h_4_5 boolean? # gpui preset
+---@field h_neg_4_5 boolean? # gpui preset
+---@field h_1_6 boolean? # gpui preset
+---@field h_neg_1_6 boolean? # gpui preset
+---@field h_5_6 boolean? # gpui preset
+---@field h_neg_5_6 boolean? # gpui preset
+---@field h_1_12 boolean? # gpui preset
+---@field h_neg_1_12 boolean? # gpui preset
+---@field size_0 boolean? # gpui preset
+---@field size_neg_0 boolean? # gpui preset
+---@field size_0p5 boolean? # gpui preset
+---@field size_neg_0p5 boolean? # gpui preset
+---@field size_1 boolean? # gpui preset
+---@field size_neg_1 boolean? # gpui preset
+---@field size_1p5 boolean? # gpui preset
+---@field size_neg_1p5 boolean? # gpui preset
+---@field size_2 boolean? # gpui preset
+---@field size_neg_2 boolean? # gpui preset
+---@field size_2p5 boolean? # gpui preset
+---@field size_neg_2p5 boolean? # gpui preset
+---@field size_3 boolean? # gpui preset
+---@field size_neg_3 boolean? # gpui preset
+---@field size_3p5 boolean? # gpui preset
+---@field size_neg_3p5 boolean? # gpui preset
+---@field size_4 boolean? # gpui preset
+---@field size_neg_4 boolean? # gpui preset
+---@field size_5 boolean? # gpui preset
+---@field size_neg_5 boolean? # gpui preset
+---@field size_6 boolean? # gpui preset
+---@field size_neg_6 boolean? # gpui preset
+---@field size_7 boolean? # gpui preset
+---@field size_neg_7 boolean? # gpui preset
+---@field size_8 boolean? # gpui preset
+---@field size_neg_8 boolean? # gpui preset
+---@field size_9 boolean? # gpui preset
+---@field size_neg_9 boolean? # gpui preset
+---@field size_10 boolean? # gpui preset
+---@field size_neg_10 boolean? # gpui preset
+---@field size_11 boolean? # gpui preset
+---@field size_neg_11 boolean? # gpui preset
+---@field size_12 boolean? # gpui preset
+---@field size_neg_12 boolean? # gpui preset
+---@field size_16 boolean? # gpui preset
+---@field size_neg_16 boolean? # gpui preset
+---@field size_20 boolean? # gpui preset
+---@field size_neg_20 boolean? # gpui preset
+---@field size_24 boolean? # gpui preset
+---@field size_neg_24 boolean? # gpui preset
+---@field size_32 boolean? # gpui preset
+---@field size_neg_32 boolean? # gpui preset
+---@field size_40 boolean? # gpui preset
+---@field size_neg_40 boolean? # gpui preset
+---@field size_48 boolean? # gpui preset
+---@field size_neg_48 boolean? # gpui preset
+---@field size_56 boolean? # gpui preset
+---@field size_neg_56 boolean? # gpui preset
+---@field size_64 boolean? # gpui preset
+---@field size_neg_64 boolean? # gpui preset
+---@field size_72 boolean? # gpui preset
+---@field size_neg_72 boolean? # gpui preset
+---@field size_80 boolean? # gpui preset
+---@field size_neg_80 boolean? # gpui preset
+---@field size_96 boolean? # gpui preset
+---@field size_neg_96 boolean? # gpui preset
+---@field size_112 boolean? # gpui preset
+---@field size_neg_112 boolean? # gpui preset
+---@field size_128 boolean? # gpui preset
+---@field size_neg_128 boolean? # gpui preset
+---@field size_auto boolean? # gpui preset
+---@field size_px boolean? # gpui preset
+---@field size_neg_px boolean? # gpui preset
+---@field size_full boolean? # gpui preset
+---@field size_neg_full boolean? # gpui preset
+---@field size_1_2 boolean? # gpui preset
+---@field size_neg_1_2 boolean? # gpui preset
+---@field size_1_3 boolean? # gpui preset
+---@field size_neg_1_3 boolean? # gpui preset
+---@field size_2_3 boolean? # gpui preset
+---@field size_neg_2_3 boolean? # gpui preset
+---@field size_1_4 boolean? # gpui preset
+---@field size_neg_1_4 boolean? # gpui preset
+---@field size_2_4 boolean? # gpui preset
+---@field size_neg_2_4 boolean? # gpui preset
+---@field size_3_4 boolean? # gpui preset
+---@field size_neg_3_4 boolean? # gpui preset
+---@field size_1_5 boolean? # gpui preset
+---@field size_neg_1_5 boolean? # gpui preset
+---@field size_2_5 boolean? # gpui preset
+---@field size_neg_2_5 boolean? # gpui preset
+---@field size_3_5 boolean? # gpui preset
+---@field size_neg_3_5 boolean? # gpui preset
+---@field size_4_5 boolean? # gpui preset
+---@field size_neg_4_5 boolean? # gpui preset
+---@field size_1_6 boolean? # gpui preset
+---@field size_neg_1_6 boolean? # gpui preset
+---@field size_5_6 boolean? # gpui preset
+---@field size_neg_5_6 boolean? # gpui preset
+---@field size_1_12 boolean? # gpui preset
+---@field size_neg_1_12 boolean? # gpui preset
+---@field min_size_0 boolean? # gpui preset
+---@field min_size_neg_0 boolean? # gpui preset
+---@field min_size_0p5 boolean? # gpui preset
+---@field min_size_neg_0p5 boolean? # gpui preset
+---@field min_size_1 boolean? # gpui preset
+---@field min_size_neg_1 boolean? # gpui preset
+---@field min_size_1p5 boolean? # gpui preset
+---@field min_size_neg_1p5 boolean? # gpui preset
+---@field min_size_2 boolean? # gpui preset
+---@field min_size_neg_2 boolean? # gpui preset
+---@field min_size_2p5 boolean? # gpui preset
+---@field min_size_neg_2p5 boolean? # gpui preset
+---@field min_size_3 boolean? # gpui preset
+---@field min_size_neg_3 boolean? # gpui preset
+---@field min_size_3p5 boolean? # gpui preset
+---@field min_size_neg_3p5 boolean? # gpui preset
+---@field min_size_4 boolean? # gpui preset
+---@field min_size_neg_4 boolean? # gpui preset
+---@field min_size_5 boolean? # gpui preset
+---@field min_size_neg_5 boolean? # gpui preset
+---@field min_size_6 boolean? # gpui preset
+---@field min_size_neg_6 boolean? # gpui preset
+---@field min_size_7 boolean? # gpui preset
+---@field min_size_neg_7 boolean? # gpui preset
+---@field min_size_8 boolean? # gpui preset
+---@field min_size_neg_8 boolean? # gpui preset
+---@field min_size_9 boolean? # gpui preset
+---@field min_size_neg_9 boolean? # gpui preset
+---@field min_size_10 boolean? # gpui preset
+---@field min_size_neg_10 boolean? # gpui preset
+---@field min_size_11 boolean? # gpui preset
+---@field min_size_neg_11 boolean? # gpui preset
+---@field min_size_12 boolean? # gpui preset
+---@field min_size_neg_12 boolean? # gpui preset
+---@field min_size_16 boolean? # gpui preset
+---@field min_size_neg_16 boolean? # gpui preset
+---@field min_size_20 boolean? # gpui preset
+---@field min_size_neg_20 boolean? # gpui preset
+---@field min_size_24 boolean? # gpui preset
+---@field min_size_neg_24 boolean? # gpui preset
+---@field min_size_32 boolean? # gpui preset
+---@field min_size_neg_32 boolean? # gpui preset
+---@field min_size_40 boolean? # gpui preset
+---@field min_size_neg_40 boolean? # gpui preset
+---@field min_size_48 boolean? # gpui preset
+---@field min_size_neg_48 boolean? # gpui preset
+---@field min_size_56 boolean? # gpui preset
+---@field min_size_neg_56 boolean? # gpui preset
+---@field min_size_64 boolean? # gpui preset
+---@field min_size_neg_64 boolean? # gpui preset
+---@field min_size_72 boolean? # gpui preset
+---@field min_size_neg_72 boolean? # gpui preset
+---@field min_size_80 boolean? # gpui preset
+---@field min_size_neg_80 boolean? # gpui preset
+---@field min_size_96 boolean? # gpui preset
+---@field min_size_neg_96 boolean? # gpui preset
+---@field min_size_112 boolean? # gpui preset
+---@field min_size_neg_112 boolean? # gpui preset
+---@field min_size_128 boolean? # gpui preset
+---@field min_size_neg_128 boolean? # gpui preset
+---@field min_size_auto boolean? # gpui preset
+---@field min_size_px boolean? # gpui preset
+---@field min_size_neg_px boolean? # gpui preset
+---@field min_size_full boolean? # gpui preset
+---@field min_size_neg_full boolean? # gpui preset
+---@field min_size_1_2 boolean? # gpui preset
+---@field min_size_neg_1_2 boolean? # gpui preset
+---@field min_size_1_3 boolean? # gpui preset
+---@field min_size_neg_1_3 boolean? # gpui preset
+---@field min_size_2_3 boolean? # gpui preset
+---@field min_size_neg_2_3 boolean? # gpui preset
+---@field min_size_1_4 boolean? # gpui preset
+---@field min_size_neg_1_4 boolean? # gpui preset
+---@field min_size_2_4 boolean? # gpui preset
+---@field min_size_neg_2_4 boolean? # gpui preset
+---@field min_size_3_4 boolean? # gpui preset
+---@field min_size_neg_3_4 boolean? # gpui preset
+---@field min_size_1_5 boolean? # gpui preset
+---@field min_size_neg_1_5 boolean? # gpui preset
+---@field min_size_2_5 boolean? # gpui preset
+---@field min_size_neg_2_5 boolean? # gpui preset
+---@field min_size_3_5 boolean? # gpui preset
+---@field min_size_neg_3_5 boolean? # gpui preset
+---@field min_size_4_5 boolean? # gpui preset
+---@field min_size_neg_4_5 boolean? # gpui preset
+---@field min_size_1_6 boolean? # gpui preset
+---@field min_size_neg_1_6 boolean? # gpui preset
+---@field min_size_5_6 boolean? # gpui preset
+---@field min_size_neg_5_6 boolean? # gpui preset
+---@field min_size_1_12 boolean? # gpui preset
+---@field min_size_neg_1_12 boolean? # gpui preset
+---@field min_w_0 boolean? # gpui preset
+---@field min_w_neg_0 boolean? # gpui preset
+---@field min_w_0p5 boolean? # gpui preset
+---@field min_w_neg_0p5 boolean? # gpui preset
+---@field min_w_1 boolean? # gpui preset
+---@field min_w_neg_1 boolean? # gpui preset
+---@field min_w_1p5 boolean? # gpui preset
+---@field min_w_neg_1p5 boolean? # gpui preset
+---@field min_w_2 boolean? # gpui preset
+---@field min_w_neg_2 boolean? # gpui preset
+---@field min_w_2p5 boolean? # gpui preset
+---@field min_w_neg_2p5 boolean? # gpui preset
+---@field min_w_3 boolean? # gpui preset
+---@field min_w_neg_3 boolean? # gpui preset
+---@field min_w_3p5 boolean? # gpui preset
+---@field min_w_neg_3p5 boolean? # gpui preset
+---@field min_w_4 boolean? # gpui preset
+---@field min_w_neg_4 boolean? # gpui preset
+---@field min_w_5 boolean? # gpui preset
+---@field min_w_neg_5 boolean? # gpui preset
+---@field min_w_6 boolean? # gpui preset
+---@field min_w_neg_6 boolean? # gpui preset
+---@field min_w_7 boolean? # gpui preset
+---@field min_w_neg_7 boolean? # gpui preset
+---@field min_w_8 boolean? # gpui preset
+---@field min_w_neg_8 boolean? # gpui preset
+---@field min_w_9 boolean? # gpui preset
+---@field min_w_neg_9 boolean? # gpui preset
+---@field min_w_10 boolean? # gpui preset
+---@field min_w_neg_10 boolean? # gpui preset
+---@field min_w_11 boolean? # gpui preset
+---@field min_w_neg_11 boolean? # gpui preset
+---@field min_w_12 boolean? # gpui preset
+---@field min_w_neg_12 boolean? # gpui preset
+---@field min_w_16 boolean? # gpui preset
+---@field min_w_neg_16 boolean? # gpui preset
+---@field min_w_20 boolean? # gpui preset
+---@field min_w_neg_20 boolean? # gpui preset
+---@field min_w_24 boolean? # gpui preset
+---@field min_w_neg_24 boolean? # gpui preset
+---@field min_w_32 boolean? # gpui preset
+---@field min_w_neg_32 boolean? # gpui preset
+---@field min_w_40 boolean? # gpui preset
+---@field min_w_neg_40 boolean? # gpui preset
+---@field min_w_48 boolean? # gpui preset
+---@field min_w_neg_48 boolean? # gpui preset
+---@field min_w_56 boolean? # gpui preset
+---@field min_w_neg_56 boolean? # gpui preset
+---@field min_w_64 boolean? # gpui preset
+---@field min_w_neg_64 boolean? # gpui preset
+---@field min_w_72 boolean? # gpui preset
+---@field min_w_neg_72 boolean? # gpui preset
+---@field min_w_80 boolean? # gpui preset
+---@field min_w_neg_80 boolean? # gpui preset
+---@field min_w_96 boolean? # gpui preset
+---@field min_w_neg_96 boolean? # gpui preset
+---@field min_w_112 boolean? # gpui preset
+---@field min_w_neg_112 boolean? # gpui preset
+---@field min_w_128 boolean? # gpui preset
+---@field min_w_neg_128 boolean? # gpui preset
+---@field min_w_auto boolean? # gpui preset
+---@field min_w_px boolean? # gpui preset
+---@field min_w_neg_px boolean? # gpui preset
+---@field min_w_full boolean? # gpui preset
+---@field min_w_neg_full boolean? # gpui preset
+---@field min_w_1_2 boolean? # gpui preset
+---@field min_w_neg_1_2 boolean? # gpui preset
+---@field min_w_1_3 boolean? # gpui preset
+---@field min_w_neg_1_3 boolean? # gpui preset
+---@field min_w_2_3 boolean? # gpui preset
+---@field min_w_neg_2_3 boolean? # gpui preset
+---@field min_w_1_4 boolean? # gpui preset
+---@field min_w_neg_1_4 boolean? # gpui preset
+---@field min_w_2_4 boolean? # gpui preset
+---@field min_w_neg_2_4 boolean? # gpui preset
+---@field min_w_3_4 boolean? # gpui preset
+---@field min_w_neg_3_4 boolean? # gpui preset
+---@field min_w_1_5 boolean? # gpui preset
+---@field min_w_neg_1_5 boolean? # gpui preset
+---@field min_w_2_5 boolean? # gpui preset
+---@field min_w_neg_2_5 boolean? # gpui preset
+---@field min_w_3_5 boolean? # gpui preset
+---@field min_w_neg_3_5 boolean? # gpui preset
+---@field min_w_4_5 boolean? # gpui preset
+---@field min_w_neg_4_5 boolean? # gpui preset
+---@field min_w_1_6 boolean? # gpui preset
+---@field min_w_neg_1_6 boolean? # gpui preset
+---@field min_w_5_6 boolean? # gpui preset
+---@field min_w_neg_5_6 boolean? # gpui preset
+---@field min_w_1_12 boolean? # gpui preset
+---@field min_w_neg_1_12 boolean? # gpui preset
+---@field min_h_0 boolean? # gpui preset
+---@field min_h_neg_0 boolean? # gpui preset
+---@field min_h_0p5 boolean? # gpui preset
+---@field min_h_neg_0p5 boolean? # gpui preset
+---@field min_h_1 boolean? # gpui preset
+---@field min_h_neg_1 boolean? # gpui preset
+---@field min_h_1p5 boolean? # gpui preset
+---@field min_h_neg_1p5 boolean? # gpui preset
+---@field min_h_2 boolean? # gpui preset
+---@field min_h_neg_2 boolean? # gpui preset
+---@field min_h_2p5 boolean? # gpui preset
+---@field min_h_neg_2p5 boolean? # gpui preset
+---@field min_h_3 boolean? # gpui preset
+---@field min_h_neg_3 boolean? # gpui preset
+---@field min_h_3p5 boolean? # gpui preset
+---@field min_h_neg_3p5 boolean? # gpui preset
+---@field min_h_4 boolean? # gpui preset
+---@field min_h_neg_4 boolean? # gpui preset
+---@field min_h_5 boolean? # gpui preset
+---@field min_h_neg_5 boolean? # gpui preset
+---@field min_h_6 boolean? # gpui preset
+---@field min_h_neg_6 boolean? # gpui preset
+---@field min_h_7 boolean? # gpui preset
+---@field min_h_neg_7 boolean? # gpui preset
+---@field min_h_8 boolean? # gpui preset
+---@field min_h_neg_8 boolean? # gpui preset
+---@field min_h_9 boolean? # gpui preset
+---@field min_h_neg_9 boolean? # gpui preset
+---@field min_h_10 boolean? # gpui preset
+---@field min_h_neg_10 boolean? # gpui preset
+---@field min_h_11 boolean? # gpui preset
+---@field min_h_neg_11 boolean? # gpui preset
+---@field min_h_12 boolean? # gpui preset
+---@field min_h_neg_12 boolean? # gpui preset
+---@field min_h_16 boolean? # gpui preset
+---@field min_h_neg_16 boolean? # gpui preset
+---@field min_h_20 boolean? # gpui preset
+---@field min_h_neg_20 boolean? # gpui preset
+---@field min_h_24 boolean? # gpui preset
+---@field min_h_neg_24 boolean? # gpui preset
+---@field min_h_32 boolean? # gpui preset
+---@field min_h_neg_32 boolean? # gpui preset
+---@field min_h_40 boolean? # gpui preset
+---@field min_h_neg_40 boolean? # gpui preset
+---@field min_h_48 boolean? # gpui preset
+---@field min_h_neg_48 boolean? # gpui preset
+---@field min_h_56 boolean? # gpui preset
+---@field min_h_neg_56 boolean? # gpui preset
+---@field min_h_64 boolean? # gpui preset
+---@field min_h_neg_64 boolean? # gpui preset
+---@field min_h_72 boolean? # gpui preset
+---@field min_h_neg_72 boolean? # gpui preset
+---@field min_h_80 boolean? # gpui preset
+---@field min_h_neg_80 boolean? # gpui preset
+---@field min_h_96 boolean? # gpui preset
+---@field min_h_neg_96 boolean? # gpui preset
+---@field min_h_112 boolean? # gpui preset
+---@field min_h_neg_112 boolean? # gpui preset
+---@field min_h_128 boolean? # gpui preset
+---@field min_h_neg_128 boolean? # gpui preset
+---@field min_h_auto boolean? # gpui preset
+---@field min_h_px boolean? # gpui preset
+---@field min_h_neg_px boolean? # gpui preset
+---@field min_h_full boolean? # gpui preset
+---@field min_h_neg_full boolean? # gpui preset
+---@field min_h_1_2 boolean? # gpui preset
+---@field min_h_neg_1_2 boolean? # gpui preset
+---@field min_h_1_3 boolean? # gpui preset
+---@field min_h_neg_1_3 boolean? # gpui preset
+---@field min_h_2_3 boolean? # gpui preset
+---@field min_h_neg_2_3 boolean? # gpui preset
+---@field min_h_1_4 boolean? # gpui preset
+---@field min_h_neg_1_4 boolean? # gpui preset
+---@field min_h_2_4 boolean? # gpui preset
+---@field min_h_neg_2_4 boolean? # gpui preset
+---@field min_h_3_4 boolean? # gpui preset
+---@field min_h_neg_3_4 boolean? # gpui preset
+---@field min_h_1_5 boolean? # gpui preset
+---@field min_h_neg_1_5 boolean? # gpui preset
+---@field min_h_2_5 boolean? # gpui preset
+---@field min_h_neg_2_5 boolean? # gpui preset
+---@field min_h_3_5 boolean? # gpui preset
+---@field min_h_neg_3_5 boolean? # gpui preset
+---@field min_h_4_5 boolean? # gpui preset
+---@field min_h_neg_4_5 boolean? # gpui preset
+---@field min_h_1_6 boolean? # gpui preset
+---@field min_h_neg_1_6 boolean? # gpui preset
+---@field min_h_5_6 boolean? # gpui preset
+---@field min_h_neg_5_6 boolean? # gpui preset
+---@field min_h_1_12 boolean? # gpui preset
+---@field min_h_neg_1_12 boolean? # gpui preset
+---@field max_size_0 boolean? # gpui preset
+---@field max_size_neg_0 boolean? # gpui preset
+---@field max_size_0p5 boolean? # gpui preset
+---@field max_size_neg_0p5 boolean? # gpui preset
+---@field max_size_1 boolean? # gpui preset
+---@field max_size_neg_1 boolean? # gpui preset
+---@field max_size_1p5 boolean? # gpui preset
+---@field max_size_neg_1p5 boolean? # gpui preset
+---@field max_size_2 boolean? # gpui preset
+---@field max_size_neg_2 boolean? # gpui preset
+---@field max_size_2p5 boolean? # gpui preset
+---@field max_size_neg_2p5 boolean? # gpui preset
+---@field max_size_3 boolean? # gpui preset
+---@field max_size_neg_3 boolean? # gpui preset
+---@field max_size_3p5 boolean? # gpui preset
+---@field max_size_neg_3p5 boolean? # gpui preset
+---@field max_size_4 boolean? # gpui preset
+---@field max_size_neg_4 boolean? # gpui preset
+---@field max_size_5 boolean? # gpui preset
+---@field max_size_neg_5 boolean? # gpui preset
+---@field max_size_6 boolean? # gpui preset
+---@field max_size_neg_6 boolean? # gpui preset
+---@field max_size_7 boolean? # gpui preset
+---@field max_size_neg_7 boolean? # gpui preset
+---@field max_size_8 boolean? # gpui preset
+---@field max_size_neg_8 boolean? # gpui preset
+---@field max_size_9 boolean? # gpui preset
+---@field max_size_neg_9 boolean? # gpui preset
+---@field max_size_10 boolean? # gpui preset
+---@field max_size_neg_10 boolean? # gpui preset
+---@field max_size_11 boolean? # gpui preset
+---@field max_size_neg_11 boolean? # gpui preset
+---@field max_size_12 boolean? # gpui preset
+---@field max_size_neg_12 boolean? # gpui preset
+---@field max_size_16 boolean? # gpui preset
+---@field max_size_neg_16 boolean? # gpui preset
+---@field max_size_20 boolean? # gpui preset
+---@field max_size_neg_20 boolean? # gpui preset
+---@field max_size_24 boolean? # gpui preset
+---@field max_size_neg_24 boolean? # gpui preset
+---@field max_size_32 boolean? # gpui preset
+---@field max_size_neg_32 boolean? # gpui preset
+---@field max_size_40 boolean? # gpui preset
+---@field max_size_neg_40 boolean? # gpui preset
+---@field max_size_48 boolean? # gpui preset
+---@field max_size_neg_48 boolean? # gpui preset
+---@field max_size_56 boolean? # gpui preset
+---@field max_size_neg_56 boolean? # gpui preset
+---@field max_size_64 boolean? # gpui preset
+---@field max_size_neg_64 boolean? # gpui preset
+---@field max_size_72 boolean? # gpui preset
+---@field max_size_neg_72 boolean? # gpui preset
+---@field max_size_80 boolean? # gpui preset
+---@field max_size_neg_80 boolean? # gpui preset
+---@field max_size_96 boolean? # gpui preset
+---@field max_size_neg_96 boolean? # gpui preset
+---@field max_size_112 boolean? # gpui preset
+---@field max_size_neg_112 boolean? # gpui preset
+---@field max_size_128 boolean? # gpui preset
+---@field max_size_neg_128 boolean? # gpui preset
+---@field max_size_auto boolean? # gpui preset
+---@field max_size_px boolean? # gpui preset
+---@field max_size_neg_px boolean? # gpui preset
+---@field max_size_full boolean? # gpui preset
+---@field max_size_neg_full boolean? # gpui preset
+---@field max_size_1_2 boolean? # gpui preset
+---@field max_size_neg_1_2 boolean? # gpui preset
+---@field max_size_1_3 boolean? # gpui preset
+---@field max_size_neg_1_3 boolean? # gpui preset
+---@field max_size_2_3 boolean? # gpui preset
+---@field max_size_neg_2_3 boolean? # gpui preset
+---@field max_size_1_4 boolean? # gpui preset
+---@field max_size_neg_1_4 boolean? # gpui preset
+---@field max_size_2_4 boolean? # gpui preset
+---@field max_size_neg_2_4 boolean? # gpui preset
+---@field max_size_3_4 boolean? # gpui preset
+---@field max_size_neg_3_4 boolean? # gpui preset
+---@field max_size_1_5 boolean? # gpui preset
+---@field max_size_neg_1_5 boolean? # gpui preset
+---@field max_size_2_5 boolean? # gpui preset
+---@field max_size_neg_2_5 boolean? # gpui preset
+---@field max_size_3_5 boolean? # gpui preset
+---@field max_size_neg_3_5 boolean? # gpui preset
+---@field max_size_4_5 boolean? # gpui preset
+---@field max_size_neg_4_5 boolean? # gpui preset
+---@field max_size_1_6 boolean? # gpui preset
+---@field max_size_neg_1_6 boolean? # gpui preset
+---@field max_size_5_6 boolean? # gpui preset
+---@field max_size_neg_5_6 boolean? # gpui preset
+---@field max_size_1_12 boolean? # gpui preset
+---@field max_size_neg_1_12 boolean? # gpui preset
+---@field max_w_0 boolean? # gpui preset
+---@field max_w_neg_0 boolean? # gpui preset
+---@field max_w_0p5 boolean? # gpui preset
+---@field max_w_neg_0p5 boolean? # gpui preset
+---@field max_w_1 boolean? # gpui preset
+---@field max_w_neg_1 boolean? # gpui preset
+---@field max_w_1p5 boolean? # gpui preset
+---@field max_w_neg_1p5 boolean? # gpui preset
+---@field max_w_2 boolean? # gpui preset
+---@field max_w_neg_2 boolean? # gpui preset
+---@field max_w_2p5 boolean? # gpui preset
+---@field max_w_neg_2p5 boolean? # gpui preset
+---@field max_w_3 boolean? # gpui preset
+---@field max_w_neg_3 boolean? # gpui preset
+---@field max_w_3p5 boolean? # gpui preset
+---@field max_w_neg_3p5 boolean? # gpui preset
+---@field max_w_4 boolean? # gpui preset
+---@field max_w_neg_4 boolean? # gpui preset
+---@field max_w_5 boolean? # gpui preset
+---@field max_w_neg_5 boolean? # gpui preset
+---@field max_w_6 boolean? # gpui preset
+---@field max_w_neg_6 boolean? # gpui preset
+---@field max_w_7 boolean? # gpui preset
+---@field max_w_neg_7 boolean? # gpui preset
+---@field max_w_8 boolean? # gpui preset
+---@field max_w_neg_8 boolean? # gpui preset
+---@field max_w_9 boolean? # gpui preset
+---@field max_w_neg_9 boolean? # gpui preset
+---@field max_w_10 boolean? # gpui preset
+---@field max_w_neg_10 boolean? # gpui preset
+---@field max_w_11 boolean? # gpui preset
+---@field max_w_neg_11 boolean? # gpui preset
+---@field max_w_12 boolean? # gpui preset
+---@field max_w_neg_12 boolean? # gpui preset
+---@field max_w_16 boolean? # gpui preset
+---@field max_w_neg_16 boolean? # gpui preset
+---@field max_w_20 boolean? # gpui preset
+---@field max_w_neg_20 boolean? # gpui preset
+---@field max_w_24 boolean? # gpui preset
+---@field max_w_neg_24 boolean? # gpui preset
+---@field max_w_32 boolean? # gpui preset
+---@field max_w_neg_32 boolean? # gpui preset
+---@field max_w_40 boolean? # gpui preset
+---@field max_w_neg_40 boolean? # gpui preset
+---@field max_w_48 boolean? # gpui preset
+---@field max_w_neg_48 boolean? # gpui preset
+---@field max_w_56 boolean? # gpui preset
+---@field max_w_neg_56 boolean? # gpui preset
+---@field max_w_64 boolean? # gpui preset
+---@field max_w_neg_64 boolean? # gpui preset
+---@field max_w_72 boolean? # gpui preset
+---@field max_w_neg_72 boolean? # gpui preset
+---@field max_w_80 boolean? # gpui preset
+---@field max_w_neg_80 boolean? # gpui preset
+---@field max_w_96 boolean? # gpui preset
+---@field max_w_neg_96 boolean? # gpui preset
+---@field max_w_112 boolean? # gpui preset
+---@field max_w_neg_112 boolean? # gpui preset
+---@field max_w_128 boolean? # gpui preset
+---@field max_w_neg_128 boolean? # gpui preset
+---@field max_w_auto boolean? # gpui preset
+---@field max_w_px boolean? # gpui preset
+---@field max_w_neg_px boolean? # gpui preset
+---@field max_w_full boolean? # gpui preset
+---@field max_w_neg_full boolean? # gpui preset
+---@field max_w_1_2 boolean? # gpui preset
+---@field max_w_neg_1_2 boolean? # gpui preset
+---@field max_w_1_3 boolean? # gpui preset
+---@field max_w_neg_1_3 boolean? # gpui preset
+---@field max_w_2_3 boolean? # gpui preset
+---@field max_w_neg_2_3 boolean? # gpui preset
+---@field max_w_1_4 boolean? # gpui preset
+---@field max_w_neg_1_4 boolean? # gpui preset
+---@field max_w_2_4 boolean? # gpui preset
+---@field max_w_neg_2_4 boolean? # gpui preset
+---@field max_w_3_4 boolean? # gpui preset
+---@field max_w_neg_3_4 boolean? # gpui preset
+---@field max_w_1_5 boolean? # gpui preset
+---@field max_w_neg_1_5 boolean? # gpui preset
+---@field max_w_2_5 boolean? # gpui preset
+---@field max_w_neg_2_5 boolean? # gpui preset
+---@field max_w_3_5 boolean? # gpui preset
+---@field max_w_neg_3_5 boolean? # gpui preset
+---@field max_w_4_5 boolean? # gpui preset
+---@field max_w_neg_4_5 boolean? # gpui preset
+---@field max_w_1_6 boolean? # gpui preset
+---@field max_w_neg_1_6 boolean? # gpui preset
+---@field max_w_5_6 boolean? # gpui preset
+---@field max_w_neg_5_6 boolean? # gpui preset
+---@field max_w_1_12 boolean? # gpui preset
+---@field max_w_neg_1_12 boolean? # gpui preset
+---@field max_h_0 boolean? # gpui preset
+---@field max_h_neg_0 boolean? # gpui preset
+---@field max_h_0p5 boolean? # gpui preset
+---@field max_h_neg_0p5 boolean? # gpui preset
+---@field max_h_1 boolean? # gpui preset
+---@field max_h_neg_1 boolean? # gpui preset
+---@field max_h_1p5 boolean? # gpui preset
+---@field max_h_neg_1p5 boolean? # gpui preset
+---@field max_h_2 boolean? # gpui preset
+---@field max_h_neg_2 boolean? # gpui preset
+---@field max_h_2p5 boolean? # gpui preset
+---@field max_h_neg_2p5 boolean? # gpui preset
+---@field max_h_3 boolean? # gpui preset
+---@field max_h_neg_3 boolean? # gpui preset
+---@field max_h_3p5 boolean? # gpui preset
+---@field max_h_neg_3p5 boolean? # gpui preset
+---@field max_h_4 boolean? # gpui preset
+---@field max_h_neg_4 boolean? # gpui preset
+---@field max_h_5 boolean? # gpui preset
+---@field max_h_neg_5 boolean? # gpui preset
+---@field max_h_6 boolean? # gpui preset
+---@field max_h_neg_6 boolean? # gpui preset
+---@field max_h_7 boolean? # gpui preset
+---@field max_h_neg_7 boolean? # gpui preset
+---@field max_h_8 boolean? # gpui preset
+---@field max_h_neg_8 boolean? # gpui preset
+---@field max_h_9 boolean? # gpui preset
+---@field max_h_neg_9 boolean? # gpui preset
+---@field max_h_10 boolean? # gpui preset
+---@field max_h_neg_10 boolean? # gpui preset
+---@field max_h_11 boolean? # gpui preset
+---@field max_h_neg_11 boolean? # gpui preset
+---@field max_h_12 boolean? # gpui preset
+---@field max_h_neg_12 boolean? # gpui preset
+---@field max_h_16 boolean? # gpui preset
+---@field max_h_neg_16 boolean? # gpui preset
+---@field max_h_20 boolean? # gpui preset
+---@field max_h_neg_20 boolean? # gpui preset
+---@field max_h_24 boolean? # gpui preset
+---@field max_h_neg_24 boolean? # gpui preset
+---@field max_h_32 boolean? # gpui preset
+---@field max_h_neg_32 boolean? # gpui preset
+---@field max_h_40 boolean? # gpui preset
+---@field max_h_neg_40 boolean? # gpui preset
+---@field max_h_48 boolean? # gpui preset
+---@field max_h_neg_48 boolean? # gpui preset
+---@field max_h_56 boolean? # gpui preset
+---@field max_h_neg_56 boolean? # gpui preset
+---@field max_h_64 boolean? # gpui preset
+---@field max_h_neg_64 boolean? # gpui preset
+---@field max_h_72 boolean? # gpui preset
+---@field max_h_neg_72 boolean? # gpui preset
+---@field max_h_80 boolean? # gpui preset
+---@field max_h_neg_80 boolean? # gpui preset
+---@field max_h_96 boolean? # gpui preset
+---@field max_h_neg_96 boolean? # gpui preset
+---@field max_h_112 boolean? # gpui preset
+---@field max_h_neg_112 boolean? # gpui preset
+---@field max_h_128 boolean? # gpui preset
+---@field max_h_neg_128 boolean? # gpui preset
+---@field max_h_auto boolean? # gpui preset
+---@field max_h_px boolean? # gpui preset
+---@field max_h_neg_px boolean? # gpui preset
+---@field max_h_full boolean? # gpui preset
+---@field max_h_neg_full boolean? # gpui preset
+---@field max_h_1_2 boolean? # gpui preset
+---@field max_h_neg_1_2 boolean? # gpui preset
+---@field max_h_1_3 boolean? # gpui preset
+---@field max_h_neg_1_3 boolean? # gpui preset
+---@field max_h_2_3 boolean? # gpui preset
+---@field max_h_neg_2_3 boolean? # gpui preset
+---@field max_h_1_4 boolean? # gpui preset
+---@field max_h_neg_1_4 boolean? # gpui preset
+---@field max_h_2_4 boolean? # gpui preset
+---@field max_h_neg_2_4 boolean? # gpui preset
+---@field max_h_3_4 boolean? # gpui preset
+---@field max_h_neg_3_4 boolean? # gpui preset
+---@field max_h_1_5 boolean? # gpui preset
+---@field max_h_neg_1_5 boolean? # gpui preset
+---@field max_h_2_5 boolean? # gpui preset
+---@field max_h_neg_2_5 boolean? # gpui preset
+---@field max_h_3_5 boolean? # gpui preset
+---@field max_h_neg_3_5 boolean? # gpui preset
+---@field max_h_4_5 boolean? # gpui preset
+---@field max_h_neg_4_5 boolean? # gpui preset
+---@field max_h_1_6 boolean? # gpui preset
+---@field max_h_neg_1_6 boolean? # gpui preset
+---@field max_h_5_6 boolean? # gpui preset
+---@field max_h_neg_5_6 boolean? # gpui preset
+---@field max_h_1_12 boolean? # gpui preset
+---@field max_h_neg_1_12 boolean? # gpui preset
+---@field gap_0 boolean? # gpui preset
+---@field gap_neg_0 boolean? # gpui preset
+---@field gap_0p5 boolean? # gpui preset
+---@field gap_neg_0p5 boolean? # gpui preset
+---@field gap_1 boolean? # gpui preset
+---@field gap_neg_1 boolean? # gpui preset
+---@field gap_1p5 boolean? # gpui preset
+---@field gap_neg_1p5 boolean? # gpui preset
+---@field gap_2 boolean? # gpui preset
+---@field gap_neg_2 boolean? # gpui preset
+---@field gap_2p5 boolean? # gpui preset
+---@field gap_neg_2p5 boolean? # gpui preset
+---@field gap_3 boolean? # gpui preset
+---@field gap_neg_3 boolean? # gpui preset
+---@field gap_3p5 boolean? # gpui preset
+---@field gap_neg_3p5 boolean? # gpui preset
+---@field gap_4 boolean? # gpui preset
+---@field gap_neg_4 boolean? # gpui preset
+---@field gap_5 boolean? # gpui preset
+---@field gap_neg_5 boolean? # gpui preset
+---@field gap_6 boolean? # gpui preset
+---@field gap_neg_6 boolean? # gpui preset
+---@field gap_7 boolean? # gpui preset
+---@field gap_neg_7 boolean? # gpui preset
+---@field gap_8 boolean? # gpui preset
+---@field gap_neg_8 boolean? # gpui preset
+---@field gap_9 boolean? # gpui preset
+---@field gap_neg_9 boolean? # gpui preset
+---@field gap_10 boolean? # gpui preset
+---@field gap_neg_10 boolean? # gpui preset
+---@field gap_11 boolean? # gpui preset
+---@field gap_neg_11 boolean? # gpui preset
+---@field gap_12 boolean? # gpui preset
+---@field gap_neg_12 boolean? # gpui preset
+---@field gap_16 boolean? # gpui preset
+---@field gap_neg_16 boolean? # gpui preset
+---@field gap_20 boolean? # gpui preset
+---@field gap_neg_20 boolean? # gpui preset
+---@field gap_24 boolean? # gpui preset
+---@field gap_neg_24 boolean? # gpui preset
+---@field gap_32 boolean? # gpui preset
+---@field gap_neg_32 boolean? # gpui preset
+---@field gap_40 boolean? # gpui preset
+---@field gap_neg_40 boolean? # gpui preset
+---@field gap_48 boolean? # gpui preset
+---@field gap_neg_48 boolean? # gpui preset
+---@field gap_56 boolean? # gpui preset
+---@field gap_neg_56 boolean? # gpui preset
+---@field gap_64 boolean? # gpui preset
+---@field gap_neg_64 boolean? # gpui preset
+---@field gap_72 boolean? # gpui preset
+---@field gap_neg_72 boolean? # gpui preset
+---@field gap_80 boolean? # gpui preset
+---@field gap_neg_80 boolean? # gpui preset
+---@field gap_96 boolean? # gpui preset
+---@field gap_neg_96 boolean? # gpui preset
+---@field gap_112 boolean? # gpui preset
+---@field gap_neg_112 boolean? # gpui preset
+---@field gap_128 boolean? # gpui preset
+---@field gap_neg_128 boolean? # gpui preset
+---@field gap_px boolean? # gpui preset
+---@field gap_neg_px boolean? # gpui preset
+---@field gap_full boolean? # gpui preset
+---@field gap_neg_full boolean? # gpui preset
+---@field gap_1_2 boolean? # gpui preset
+---@field gap_neg_1_2 boolean? # gpui preset
+---@field gap_1_3 boolean? # gpui preset
+---@field gap_neg_1_3 boolean? # gpui preset
+---@field gap_2_3 boolean? # gpui preset
+---@field gap_neg_2_3 boolean? # gpui preset
+---@field gap_1_4 boolean? # gpui preset
+---@field gap_neg_1_4 boolean? # gpui preset
+---@field gap_2_4 boolean? # gpui preset
+---@field gap_neg_2_4 boolean? # gpui preset
+---@field gap_3_4 boolean? # gpui preset
+---@field gap_neg_3_4 boolean? # gpui preset
+---@field gap_1_5 boolean? # gpui preset
+---@field gap_neg_1_5 boolean? # gpui preset
+---@field gap_2_5 boolean? # gpui preset
+---@field gap_neg_2_5 boolean? # gpui preset
+---@field gap_3_5 boolean? # gpui preset
+---@field gap_neg_3_5 boolean? # gpui preset
+---@field gap_4_5 boolean? # gpui preset
+---@field gap_neg_4_5 boolean? # gpui preset
+---@field gap_1_6 boolean? # gpui preset
+---@field gap_neg_1_6 boolean? # gpui preset
+---@field gap_5_6 boolean? # gpui preset
+---@field gap_neg_5_6 boolean? # gpui preset
+---@field gap_1_12 boolean? # gpui preset
+---@field gap_neg_1_12 boolean? # gpui preset
+---@field gap_x_0 boolean? # gpui preset
+---@field gap_x_neg_0 boolean? # gpui preset
+---@field gap_x_0p5 boolean? # gpui preset
+---@field gap_x_neg_0p5 boolean? # gpui preset
+---@field gap_x_1 boolean? # gpui preset
+---@field gap_x_neg_1 boolean? # gpui preset
+---@field gap_x_1p5 boolean? # gpui preset
+---@field gap_x_neg_1p5 boolean? # gpui preset
+---@field gap_x_2 boolean? # gpui preset
+---@field gap_x_neg_2 boolean? # gpui preset
+---@field gap_x_2p5 boolean? # gpui preset
+---@field gap_x_neg_2p5 boolean? # gpui preset
+---@field gap_x_3 boolean? # gpui preset
+---@field gap_x_neg_3 boolean? # gpui preset
+---@field gap_x_3p5 boolean? # gpui preset
+---@field gap_x_neg_3p5 boolean? # gpui preset
+---@field gap_x_4 boolean? # gpui preset
+---@field gap_x_neg_4 boolean? # gpui preset
+---@field gap_x_5 boolean? # gpui preset
+---@field gap_x_neg_5 boolean? # gpui preset
+---@field gap_x_6 boolean? # gpui preset
+---@field gap_x_neg_6 boolean? # gpui preset
+---@field gap_x_7 boolean? # gpui preset
+---@field gap_x_neg_7 boolean? # gpui preset
+---@field gap_x_8 boolean? # gpui preset
+---@field gap_x_neg_8 boolean? # gpui preset
+---@field gap_x_9 boolean? # gpui preset
+---@field gap_x_neg_9 boolean? # gpui preset
+---@field gap_x_10 boolean? # gpui preset
+---@field gap_x_neg_10 boolean? # gpui preset
+---@field gap_x_11 boolean? # gpui preset
+---@field gap_x_neg_11 boolean? # gpui preset
+---@field gap_x_12 boolean? # gpui preset
+---@field gap_x_neg_12 boolean? # gpui preset
+---@field gap_x_16 boolean? # gpui preset
+---@field gap_x_neg_16 boolean? # gpui preset
+---@field gap_x_20 boolean? # gpui preset
+---@field gap_x_neg_20 boolean? # gpui preset
+---@field gap_x_24 boolean? # gpui preset
+---@field gap_x_neg_24 boolean? # gpui preset
+---@field gap_x_32 boolean? # gpui preset
+---@field gap_x_neg_32 boolean? # gpui preset
+---@field gap_x_40 boolean? # gpui preset
+---@field gap_x_neg_40 boolean? # gpui preset
+---@field gap_x_48 boolean? # gpui preset
+---@field gap_x_neg_48 boolean? # gpui preset
+---@field gap_x_56 boolean? # gpui preset
+---@field gap_x_neg_56 boolean? # gpui preset
+---@field gap_x_64 boolean? # gpui preset
+---@field gap_x_neg_64 boolean? # gpui preset
+---@field gap_x_72 boolean? # gpui preset
+---@field gap_x_neg_72 boolean? # gpui preset
+---@field gap_x_80 boolean? # gpui preset
+---@field gap_x_neg_80 boolean? # gpui preset
+---@field gap_x_96 boolean? # gpui preset
+---@field gap_x_neg_96 boolean? # gpui preset
+---@field gap_x_112 boolean? # gpui preset
+---@field gap_x_neg_112 boolean? # gpui preset
+---@field gap_x_128 boolean? # gpui preset
+---@field gap_x_neg_128 boolean? # gpui preset
+---@field gap_x_px boolean? # gpui preset
+---@field gap_x_neg_px boolean? # gpui preset
+---@field gap_x_full boolean? # gpui preset
+---@field gap_x_neg_full boolean? # gpui preset
+---@field gap_x_1_2 boolean? # gpui preset
+---@field gap_x_neg_1_2 boolean? # gpui preset
+---@field gap_x_1_3 boolean? # gpui preset
+---@field gap_x_neg_1_3 boolean? # gpui preset
+---@field gap_x_2_3 boolean? # gpui preset
+---@field gap_x_neg_2_3 boolean? # gpui preset
+---@field gap_x_1_4 boolean? # gpui preset
+---@field gap_x_neg_1_4 boolean? # gpui preset
+---@field gap_x_2_4 boolean? # gpui preset
+---@field gap_x_neg_2_4 boolean? # gpui preset
+---@field gap_x_3_4 boolean? # gpui preset
+---@field gap_x_neg_3_4 boolean? # gpui preset
+---@field gap_x_1_5 boolean? # gpui preset
+---@field gap_x_neg_1_5 boolean? # gpui preset
+---@field gap_x_2_5 boolean? # gpui preset
+---@field gap_x_neg_2_5 boolean? # gpui preset
+---@field gap_x_3_5 boolean? # gpui preset
+---@field gap_x_neg_3_5 boolean? # gpui preset
+---@field gap_x_4_5 boolean? # gpui preset
+---@field gap_x_neg_4_5 boolean? # gpui preset
+---@field gap_x_1_6 boolean? # gpui preset
+---@field gap_x_neg_1_6 boolean? # gpui preset
+---@field gap_x_5_6 boolean? # gpui preset
+---@field gap_x_neg_5_6 boolean? # gpui preset
+---@field gap_x_1_12 boolean? # gpui preset
+---@field gap_x_neg_1_12 boolean? # gpui preset
+---@field gap_y_0 boolean? # gpui preset
+---@field gap_y_neg_0 boolean? # gpui preset
+---@field gap_y_0p5 boolean? # gpui preset
+---@field gap_y_neg_0p5 boolean? # gpui preset
+---@field gap_y_1 boolean? # gpui preset
+---@field gap_y_neg_1 boolean? # gpui preset
+---@field gap_y_1p5 boolean? # gpui preset
+---@field gap_y_neg_1p5 boolean? # gpui preset
+---@field gap_y_2 boolean? # gpui preset
+---@field gap_y_neg_2 boolean? # gpui preset
+---@field gap_y_2p5 boolean? # gpui preset
+---@field gap_y_neg_2p5 boolean? # gpui preset
+---@field gap_y_3 boolean? # gpui preset
+---@field gap_y_neg_3 boolean? # gpui preset
+---@field gap_y_3p5 boolean? # gpui preset
+---@field gap_y_neg_3p5 boolean? # gpui preset
+---@field gap_y_4 boolean? # gpui preset
+---@field gap_y_neg_4 boolean? # gpui preset
+---@field gap_y_5 boolean? # gpui preset
+---@field gap_y_neg_5 boolean? # gpui preset
+---@field gap_y_6 boolean? # gpui preset
+---@field gap_y_neg_6 boolean? # gpui preset
+---@field gap_y_7 boolean? # gpui preset
+---@field gap_y_neg_7 boolean? # gpui preset
+---@field gap_y_8 boolean? # gpui preset
+---@field gap_y_neg_8 boolean? # gpui preset
+---@field gap_y_9 boolean? # gpui preset
+---@field gap_y_neg_9 boolean? # gpui preset
+---@field gap_y_10 boolean? # gpui preset
+---@field gap_y_neg_10 boolean? # gpui preset
+---@field gap_y_11 boolean? # gpui preset
+---@field gap_y_neg_11 boolean? # gpui preset
+---@field gap_y_12 boolean? # gpui preset
+---@field gap_y_neg_12 boolean? # gpui preset
+---@field gap_y_16 boolean? # gpui preset
+---@field gap_y_neg_16 boolean? # gpui preset
+---@field gap_y_20 boolean? # gpui preset
+---@field gap_y_neg_20 boolean? # gpui preset
+---@field gap_y_24 boolean? # gpui preset
+---@field gap_y_neg_24 boolean? # gpui preset
+---@field gap_y_32 boolean? # gpui preset
+---@field gap_y_neg_32 boolean? # gpui preset
+---@field gap_y_40 boolean? # gpui preset
+---@field gap_y_neg_40 boolean? # gpui preset
+---@field gap_y_48 boolean? # gpui preset
+---@field gap_y_neg_48 boolean? # gpui preset
+---@field gap_y_56 boolean? # gpui preset
+---@field gap_y_neg_56 boolean? # gpui preset
+---@field gap_y_64 boolean? # gpui preset
+---@field gap_y_neg_64 boolean? # gpui preset
+---@field gap_y_72 boolean? # gpui preset
+---@field gap_y_neg_72 boolean? # gpui preset
+---@field gap_y_80 boolean? # gpui preset
+---@field gap_y_neg_80 boolean? # gpui preset
+---@field gap_y_96 boolean? # gpui preset
+---@field gap_y_neg_96 boolean? # gpui preset
+---@field gap_y_112 boolean? # gpui preset
+---@field gap_y_neg_112 boolean? # gpui preset
+---@field gap_y_128 boolean? # gpui preset
+---@field gap_y_neg_128 boolean? # gpui preset
+---@field gap_y_px boolean? # gpui preset
+---@field gap_y_neg_px boolean? # gpui preset
+---@field gap_y_full boolean? # gpui preset
+---@field gap_y_neg_full boolean? # gpui preset
+---@field gap_y_1_2 boolean? # gpui preset
+---@field gap_y_neg_1_2 boolean? # gpui preset
+---@field gap_y_1_3 boolean? # gpui preset
+---@field gap_y_neg_1_3 boolean? # gpui preset
+---@field gap_y_2_3 boolean? # gpui preset
+---@field gap_y_neg_2_3 boolean? # gpui preset
+---@field gap_y_1_4 boolean? # gpui preset
+---@field gap_y_neg_1_4 boolean? # gpui preset
+---@field gap_y_2_4 boolean? # gpui preset
+---@field gap_y_neg_2_4 boolean? # gpui preset
+---@field gap_y_3_4 boolean? # gpui preset
+---@field gap_y_neg_3_4 boolean? # gpui preset
+---@field gap_y_1_5 boolean? # gpui preset
+---@field gap_y_neg_1_5 boolean? # gpui preset
+---@field gap_y_2_5 boolean? # gpui preset
+---@field gap_y_neg_2_5 boolean? # gpui preset
+---@field gap_y_3_5 boolean? # gpui preset
+---@field gap_y_neg_3_5 boolean? # gpui preset
+---@field gap_y_4_5 boolean? # gpui preset
+---@field gap_y_neg_4_5 boolean? # gpui preset
+---@field gap_y_1_6 boolean? # gpui preset
+---@field gap_y_neg_1_6 boolean? # gpui preset
+---@field gap_y_5_6 boolean? # gpui preset
+---@field gap_y_neg_5_6 boolean? # gpui preset
+---@field gap_y_1_12 boolean? # gpui preset
+---@field gap_y_neg_1_12 boolean? # gpui preset
+---@field m_0 boolean? # gpui preset
+---@field m_neg_0 boolean? # gpui preset
+---@field m_0p5 boolean? # gpui preset
+---@field m_neg_0p5 boolean? # gpui preset
+---@field m_1 boolean? # gpui preset
+---@field m_neg_1 boolean? # gpui preset
+---@field m_1p5 boolean? # gpui preset
+---@field m_neg_1p5 boolean? # gpui preset
+---@field m_2 boolean? # gpui preset
+---@field m_neg_2 boolean? # gpui preset
+---@field m_2p5 boolean? # gpui preset
+---@field m_neg_2p5 boolean? # gpui preset
+---@field m_3 boolean? # gpui preset
+---@field m_neg_3 boolean? # gpui preset
+---@field m_3p5 boolean? # gpui preset
+---@field m_neg_3p5 boolean? # gpui preset
+---@field m_4 boolean? # gpui preset
+---@field m_neg_4 boolean? # gpui preset
+---@field m_5 boolean? # gpui preset
+---@field m_neg_5 boolean? # gpui preset
+---@field m_6 boolean? # gpui preset
+---@field m_neg_6 boolean? # gpui preset
+---@field m_7 boolean? # gpui preset
+---@field m_neg_7 boolean? # gpui preset
+---@field m_8 boolean? # gpui preset
+---@field m_neg_8 boolean? # gpui preset
+---@field m_9 boolean? # gpui preset
+---@field m_neg_9 boolean? # gpui preset
+---@field m_10 boolean? # gpui preset
+---@field m_neg_10 boolean? # gpui preset
+---@field m_11 boolean? # gpui preset
+---@field m_neg_11 boolean? # gpui preset
+---@field m_12 boolean? # gpui preset
+---@field m_neg_12 boolean? # gpui preset
+---@field m_16 boolean? # gpui preset
+---@field m_neg_16 boolean? # gpui preset
+---@field m_20 boolean? # gpui preset
+---@field m_neg_20 boolean? # gpui preset
+---@field m_24 boolean? # gpui preset
+---@field m_neg_24 boolean? # gpui preset
+---@field m_32 boolean? # gpui preset
+---@field m_neg_32 boolean? # gpui preset
+---@field m_40 boolean? # gpui preset
+---@field m_neg_40 boolean? # gpui preset
+---@field m_48 boolean? # gpui preset
+---@field m_neg_48 boolean? # gpui preset
+---@field m_56 boolean? # gpui preset
+---@field m_neg_56 boolean? # gpui preset
+---@field m_64 boolean? # gpui preset
+---@field m_neg_64 boolean? # gpui preset
+---@field m_72 boolean? # gpui preset
+---@field m_neg_72 boolean? # gpui preset
+---@field m_80 boolean? # gpui preset
+---@field m_neg_80 boolean? # gpui preset
+---@field m_96 boolean? # gpui preset
+---@field m_neg_96 boolean? # gpui preset
+---@field m_112 boolean? # gpui preset
+---@field m_neg_112 boolean? # gpui preset
+---@field m_128 boolean? # gpui preset
+---@field m_neg_128 boolean? # gpui preset
+---@field m_auto boolean? # gpui preset
+---@field m_px boolean? # gpui preset
+---@field m_neg_px boolean? # gpui preset
+---@field m_full boolean? # gpui preset
+---@field m_neg_full boolean? # gpui preset
+---@field m_1_2 boolean? # gpui preset
+---@field m_neg_1_2 boolean? # gpui preset
+---@field m_1_3 boolean? # gpui preset
+---@field m_neg_1_3 boolean? # gpui preset
+---@field m_2_3 boolean? # gpui preset
+---@field m_neg_2_3 boolean? # gpui preset
+---@field m_1_4 boolean? # gpui preset
+---@field m_neg_1_4 boolean? # gpui preset
+---@field m_2_4 boolean? # gpui preset
+---@field m_neg_2_4 boolean? # gpui preset
+---@field m_3_4 boolean? # gpui preset
+---@field m_neg_3_4 boolean? # gpui preset
+---@field m_1_5 boolean? # gpui preset
+---@field m_neg_1_5 boolean? # gpui preset
+---@field m_2_5 boolean? # gpui preset
+---@field m_neg_2_5 boolean? # gpui preset
+---@field m_3_5 boolean? # gpui preset
+---@field m_neg_3_5 boolean? # gpui preset
+---@field m_4_5 boolean? # gpui preset
+---@field m_neg_4_5 boolean? # gpui preset
+---@field m_1_6 boolean? # gpui preset
+---@field m_neg_1_6 boolean? # gpui preset
+---@field m_5_6 boolean? # gpui preset
+---@field m_neg_5_6 boolean? # gpui preset
+---@field m_1_12 boolean? # gpui preset
+---@field m_neg_1_12 boolean? # gpui preset
+---@field mt_0 boolean? # gpui preset
+---@field mt_neg_0 boolean? # gpui preset
+---@field mt_0p5 boolean? # gpui preset
+---@field mt_neg_0p5 boolean? # gpui preset
+---@field mt_1 boolean? # gpui preset
+---@field mt_neg_1 boolean? # gpui preset
+---@field mt_1p5 boolean? # gpui preset
+---@field mt_neg_1p5 boolean? # gpui preset
+---@field mt_2 boolean? # gpui preset
+---@field mt_neg_2 boolean? # gpui preset
+---@field mt_2p5 boolean? # gpui preset
+---@field mt_neg_2p5 boolean? # gpui preset
+---@field mt_3 boolean? # gpui preset
+---@field mt_neg_3 boolean? # gpui preset
+---@field mt_3p5 boolean? # gpui preset
+---@field mt_neg_3p5 boolean? # gpui preset
+---@field mt_4 boolean? # gpui preset
+---@field mt_neg_4 boolean? # gpui preset
+---@field mt_5 boolean? # gpui preset
+---@field mt_neg_5 boolean? # gpui preset
+---@field mt_6 boolean? # gpui preset
+---@field mt_neg_6 boolean? # gpui preset
+---@field mt_7 boolean? # gpui preset
+---@field mt_neg_7 boolean? # gpui preset
+---@field mt_8 boolean? # gpui preset
+---@field mt_neg_8 boolean? # gpui preset
+---@field mt_9 boolean? # gpui preset
+---@field mt_neg_9 boolean? # gpui preset
+---@field mt_10 boolean? # gpui preset
+---@field mt_neg_10 boolean? # gpui preset
+---@field mt_11 boolean? # gpui preset
+---@field mt_neg_11 boolean? # gpui preset
+---@field mt_12 boolean? # gpui preset
+---@field mt_neg_12 boolean? # gpui preset
+---@field mt_16 boolean? # gpui preset
+---@field mt_neg_16 boolean? # gpui preset
+---@field mt_20 boolean? # gpui preset
+---@field mt_neg_20 boolean? # gpui preset
+---@field mt_24 boolean? # gpui preset
+---@field mt_neg_24 boolean? # gpui preset
+---@field mt_32 boolean? # gpui preset
+---@field mt_neg_32 boolean? # gpui preset
+---@field mt_40 boolean? # gpui preset
+---@field mt_neg_40 boolean? # gpui preset
+---@field mt_48 boolean? # gpui preset
+---@field mt_neg_48 boolean? # gpui preset
+---@field mt_56 boolean? # gpui preset
+---@field mt_neg_56 boolean? # gpui preset
+---@field mt_64 boolean? # gpui preset
+---@field mt_neg_64 boolean? # gpui preset
+---@field mt_72 boolean? # gpui preset
+---@field mt_neg_72 boolean? # gpui preset
+---@field mt_80 boolean? # gpui preset
+---@field mt_neg_80 boolean? # gpui preset
+---@field mt_96 boolean? # gpui preset
+---@field mt_neg_96 boolean? # gpui preset
+---@field mt_112 boolean? # gpui preset
+---@field mt_neg_112 boolean? # gpui preset
+---@field mt_128 boolean? # gpui preset
+---@field mt_neg_128 boolean? # gpui preset
+---@field mt_auto boolean? # gpui preset
+---@field mt_px boolean? # gpui preset
+---@field mt_neg_px boolean? # gpui preset
+---@field mt_full boolean? # gpui preset
+---@field mt_neg_full boolean? # gpui preset
+---@field mt_1_2 boolean? # gpui preset
+---@field mt_neg_1_2 boolean? # gpui preset
+---@field mt_1_3 boolean? # gpui preset
+---@field mt_neg_1_3 boolean? # gpui preset
+---@field mt_2_3 boolean? # gpui preset
+---@field mt_neg_2_3 boolean? # gpui preset
+---@field mt_1_4 boolean? # gpui preset
+---@field mt_neg_1_4 boolean? # gpui preset
+---@field mt_2_4 boolean? # gpui preset
+---@field mt_neg_2_4 boolean? # gpui preset
+---@field mt_3_4 boolean? # gpui preset
+---@field mt_neg_3_4 boolean? # gpui preset
+---@field mt_1_5 boolean? # gpui preset
+---@field mt_neg_1_5 boolean? # gpui preset
+---@field mt_2_5 boolean? # gpui preset
+---@field mt_neg_2_5 boolean? # gpui preset
+---@field mt_3_5 boolean? # gpui preset
+---@field mt_neg_3_5 boolean? # gpui preset
+---@field mt_4_5 boolean? # gpui preset
+---@field mt_neg_4_5 boolean? # gpui preset
+---@field mt_1_6 boolean? # gpui preset
+---@field mt_neg_1_6 boolean? # gpui preset
+---@field mt_5_6 boolean? # gpui preset
+---@field mt_neg_5_6 boolean? # gpui preset
+---@field mt_1_12 boolean? # gpui preset
+---@field mt_neg_1_12 boolean? # gpui preset
+---@field mb_0 boolean? # gpui preset
+---@field mb_neg_0 boolean? # gpui preset
+---@field mb_0p5 boolean? # gpui preset
+---@field mb_neg_0p5 boolean? # gpui preset
+---@field mb_1 boolean? # gpui preset
+---@field mb_neg_1 boolean? # gpui preset
+---@field mb_1p5 boolean? # gpui preset
+---@field mb_neg_1p5 boolean? # gpui preset
+---@field mb_2 boolean? # gpui preset
+---@field mb_neg_2 boolean? # gpui preset
+---@field mb_2p5 boolean? # gpui preset
+---@field mb_neg_2p5 boolean? # gpui preset
+---@field mb_3 boolean? # gpui preset
+---@field mb_neg_3 boolean? # gpui preset
+---@field mb_3p5 boolean? # gpui preset
+---@field mb_neg_3p5 boolean? # gpui preset
+---@field mb_4 boolean? # gpui preset
+---@field mb_neg_4 boolean? # gpui preset
+---@field mb_5 boolean? # gpui preset
+---@field mb_neg_5 boolean? # gpui preset
+---@field mb_6 boolean? # gpui preset
+---@field mb_neg_6 boolean? # gpui preset
+---@field mb_7 boolean? # gpui preset
+---@field mb_neg_7 boolean? # gpui preset
+---@field mb_8 boolean? # gpui preset
+---@field mb_neg_8 boolean? # gpui preset
+---@field mb_9 boolean? # gpui preset
+---@field mb_neg_9 boolean? # gpui preset
+---@field mb_10 boolean? # gpui preset
+---@field mb_neg_10 boolean? # gpui preset
+---@field mb_11 boolean? # gpui preset
+---@field mb_neg_11 boolean? # gpui preset
+---@field mb_12 boolean? # gpui preset
+---@field mb_neg_12 boolean? # gpui preset
+---@field mb_16 boolean? # gpui preset
+---@field mb_neg_16 boolean? # gpui preset
+---@field mb_20 boolean? # gpui preset
+---@field mb_neg_20 boolean? # gpui preset
+---@field mb_24 boolean? # gpui preset
+---@field mb_neg_24 boolean? # gpui preset
+---@field mb_32 boolean? # gpui preset
+---@field mb_neg_32 boolean? # gpui preset
+---@field mb_40 boolean? # gpui preset
+---@field mb_neg_40 boolean? # gpui preset
+---@field mb_48 boolean? # gpui preset
+---@field mb_neg_48 boolean? # gpui preset
+---@field mb_56 boolean? # gpui preset
+---@field mb_neg_56 boolean? # gpui preset
+---@field mb_64 boolean? # gpui preset
+---@field mb_neg_64 boolean? # gpui preset
+---@field mb_72 boolean? # gpui preset
+---@field mb_neg_72 boolean? # gpui preset
+---@field mb_80 boolean? # gpui preset
+---@field mb_neg_80 boolean? # gpui preset
+---@field mb_96 boolean? # gpui preset
+---@field mb_neg_96 boolean? # gpui preset
+---@field mb_112 boolean? # gpui preset
+---@field mb_neg_112 boolean? # gpui preset
+---@field mb_128 boolean? # gpui preset
+---@field mb_neg_128 boolean? # gpui preset
+---@field mb_auto boolean? # gpui preset
+---@field mb_px boolean? # gpui preset
+---@field mb_neg_px boolean? # gpui preset
+---@field mb_full boolean? # gpui preset
+---@field mb_neg_full boolean? # gpui preset
+---@field mb_1_2 boolean? # gpui preset
+---@field mb_neg_1_2 boolean? # gpui preset
+---@field mb_1_3 boolean? # gpui preset
+---@field mb_neg_1_3 boolean? # gpui preset
+---@field mb_2_3 boolean? # gpui preset
+---@field mb_neg_2_3 boolean? # gpui preset
+---@field mb_1_4 boolean? # gpui preset
+---@field mb_neg_1_4 boolean? # gpui preset
+---@field mb_2_4 boolean? # gpui preset
+---@field mb_neg_2_4 boolean? # gpui preset
+---@field mb_3_4 boolean? # gpui preset
+---@field mb_neg_3_4 boolean? # gpui preset
+---@field mb_1_5 boolean? # gpui preset
+---@field mb_neg_1_5 boolean? # gpui preset
+---@field mb_2_5 boolean? # gpui preset
+---@field mb_neg_2_5 boolean? # gpui preset
+---@field mb_3_5 boolean? # gpui preset
+---@field mb_neg_3_5 boolean? # gpui preset
+---@field mb_4_5 boolean? # gpui preset
+---@field mb_neg_4_5 boolean? # gpui preset
+---@field mb_1_6 boolean? # gpui preset
+---@field mb_neg_1_6 boolean? # gpui preset
+---@field mb_5_6 boolean? # gpui preset
+---@field mb_neg_5_6 boolean? # gpui preset
+---@field mb_1_12 boolean? # gpui preset
+---@field mb_neg_1_12 boolean? # gpui preset
+---@field my_0 boolean? # gpui preset
+---@field my_neg_0 boolean? # gpui preset
+---@field my_0p5 boolean? # gpui preset
+---@field my_neg_0p5 boolean? # gpui preset
+---@field my_1 boolean? # gpui preset
+---@field my_neg_1 boolean? # gpui preset
+---@field my_1p5 boolean? # gpui preset
+---@field my_neg_1p5 boolean? # gpui preset
+---@field my_2 boolean? # gpui preset
+---@field my_neg_2 boolean? # gpui preset
+---@field my_2p5 boolean? # gpui preset
+---@field my_neg_2p5 boolean? # gpui preset
+---@field my_3 boolean? # gpui preset
+---@field my_neg_3 boolean? # gpui preset
+---@field my_3p5 boolean? # gpui preset
+---@field my_neg_3p5 boolean? # gpui preset
+---@field my_4 boolean? # gpui preset
+---@field my_neg_4 boolean? # gpui preset
+---@field my_5 boolean? # gpui preset
+---@field my_neg_5 boolean? # gpui preset
+---@field my_6 boolean? # gpui preset
+---@field my_neg_6 boolean? # gpui preset
+---@field my_7 boolean? # gpui preset
+---@field my_neg_7 boolean? # gpui preset
+---@field my_8 boolean? # gpui preset
+---@field my_neg_8 boolean? # gpui preset
+---@field my_9 boolean? # gpui preset
+---@field my_neg_9 boolean? # gpui preset
+---@field my_10 boolean? # gpui preset
+---@field my_neg_10 boolean? # gpui preset
+---@field my_11 boolean? # gpui preset
+---@field my_neg_11 boolean? # gpui preset
+---@field my_12 boolean? # gpui preset
+---@field my_neg_12 boolean? # gpui preset
+---@field my_16 boolean? # gpui preset
+---@field my_neg_16 boolean? # gpui preset
+---@field my_20 boolean? # gpui preset
+---@field my_neg_20 boolean? # gpui preset
+---@field my_24 boolean? # gpui preset
+---@field my_neg_24 boolean? # gpui preset
+---@field my_32 boolean? # gpui preset
+---@field my_neg_32 boolean? # gpui preset
+---@field my_40 boolean? # gpui preset
+---@field my_neg_40 boolean? # gpui preset
+---@field my_48 boolean? # gpui preset
+---@field my_neg_48 boolean? # gpui preset
+---@field my_56 boolean? # gpui preset
+---@field my_neg_56 boolean? # gpui preset
+---@field my_64 boolean? # gpui preset
+---@field my_neg_64 boolean? # gpui preset
+---@field my_72 boolean? # gpui preset
+---@field my_neg_72 boolean? # gpui preset
+---@field my_80 boolean? # gpui preset
+---@field my_neg_80 boolean? # gpui preset
+---@field my_96 boolean? # gpui preset
+---@field my_neg_96 boolean? # gpui preset
+---@field my_112 boolean? # gpui preset
+---@field my_neg_112 boolean? # gpui preset
+---@field my_128 boolean? # gpui preset
+---@field my_neg_128 boolean? # gpui preset
+---@field my_auto boolean? # gpui preset
+---@field my_px boolean? # gpui preset
+---@field my_neg_px boolean? # gpui preset
+---@field my_full boolean? # gpui preset
+---@field my_neg_full boolean? # gpui preset
+---@field my_1_2 boolean? # gpui preset
+---@field my_neg_1_2 boolean? # gpui preset
+---@field my_1_3 boolean? # gpui preset
+---@field my_neg_1_3 boolean? # gpui preset
+---@field my_2_3 boolean? # gpui preset
+---@field my_neg_2_3 boolean? # gpui preset
+---@field my_1_4 boolean? # gpui preset
+---@field my_neg_1_4 boolean? # gpui preset
+---@field my_2_4 boolean? # gpui preset
+---@field my_neg_2_4 boolean? # gpui preset
+---@field my_3_4 boolean? # gpui preset
+---@field my_neg_3_4 boolean? # gpui preset
+---@field my_1_5 boolean? # gpui preset
+---@field my_neg_1_5 boolean? # gpui preset
+---@field my_2_5 boolean? # gpui preset
+---@field my_neg_2_5 boolean? # gpui preset
+---@field my_3_5 boolean? # gpui preset
+---@field my_neg_3_5 boolean? # gpui preset
+---@field my_4_5 boolean? # gpui preset
+---@field my_neg_4_5 boolean? # gpui preset
+---@field my_1_6 boolean? # gpui preset
+---@field my_neg_1_6 boolean? # gpui preset
+---@field my_5_6 boolean? # gpui preset
+---@field my_neg_5_6 boolean? # gpui preset
+---@field my_1_12 boolean? # gpui preset
+---@field my_neg_1_12 boolean? # gpui preset
+---@field mx_0 boolean? # gpui preset
+---@field mx_neg_0 boolean? # gpui preset
+---@field mx_0p5 boolean? # gpui preset
+---@field mx_neg_0p5 boolean? # gpui preset
+---@field mx_1 boolean? # gpui preset
+---@field mx_neg_1 boolean? # gpui preset
+---@field mx_1p5 boolean? # gpui preset
+---@field mx_neg_1p5 boolean? # gpui preset
+---@field mx_2 boolean? # gpui preset
+---@field mx_neg_2 boolean? # gpui preset
+---@field mx_2p5 boolean? # gpui preset
+---@field mx_neg_2p5 boolean? # gpui preset
+---@field mx_3 boolean? # gpui preset
+---@field mx_neg_3 boolean? # gpui preset
+---@field mx_3p5 boolean? # gpui preset
+---@field mx_neg_3p5 boolean? # gpui preset
+---@field mx_4 boolean? # gpui preset
+---@field mx_neg_4 boolean? # gpui preset
+---@field mx_5 boolean? # gpui preset
+---@field mx_neg_5 boolean? # gpui preset
+---@field mx_6 boolean? # gpui preset
+---@field mx_neg_6 boolean? # gpui preset
+---@field mx_7 boolean? # gpui preset
+---@field mx_neg_7 boolean? # gpui preset
+---@field mx_8 boolean? # gpui preset
+---@field mx_neg_8 boolean? # gpui preset
+---@field mx_9 boolean? # gpui preset
+---@field mx_neg_9 boolean? # gpui preset
+---@field mx_10 boolean? # gpui preset
+---@field mx_neg_10 boolean? # gpui preset
+---@field mx_11 boolean? # gpui preset
+---@field mx_neg_11 boolean? # gpui preset
+---@field mx_12 boolean? # gpui preset
+---@field mx_neg_12 boolean? # gpui preset
+---@field mx_16 boolean? # gpui preset
+---@field mx_neg_16 boolean? # gpui preset
+---@field mx_20 boolean? # gpui preset
+---@field mx_neg_20 boolean? # gpui preset
+---@field mx_24 boolean? # gpui preset
+---@field mx_neg_24 boolean? # gpui preset
+---@field mx_32 boolean? # gpui preset
+---@field mx_neg_32 boolean? # gpui preset
+---@field mx_40 boolean? # gpui preset
+---@field mx_neg_40 boolean? # gpui preset
+---@field mx_48 boolean? # gpui preset
+---@field mx_neg_48 boolean? # gpui preset
+---@field mx_56 boolean? # gpui preset
+---@field mx_neg_56 boolean? # gpui preset
+---@field mx_64 boolean? # gpui preset
+---@field mx_neg_64 boolean? # gpui preset
+---@field mx_72 boolean? # gpui preset
+---@field mx_neg_72 boolean? # gpui preset
+---@field mx_80 boolean? # gpui preset
+---@field mx_neg_80 boolean? # gpui preset
+---@field mx_96 boolean? # gpui preset
+---@field mx_neg_96 boolean? # gpui preset
+---@field mx_112 boolean? # gpui preset
+---@field mx_neg_112 boolean? # gpui preset
+---@field mx_128 boolean? # gpui preset
+---@field mx_neg_128 boolean? # gpui preset
+---@field mx_auto boolean? # gpui preset
+---@field mx_px boolean? # gpui preset
+---@field mx_neg_px boolean? # gpui preset
+---@field mx_full boolean? # gpui preset
+---@field mx_neg_full boolean? # gpui preset
+---@field mx_1_2 boolean? # gpui preset
+---@field mx_neg_1_2 boolean? # gpui preset
+---@field mx_1_3 boolean? # gpui preset
+---@field mx_neg_1_3 boolean? # gpui preset
+---@field mx_2_3 boolean? # gpui preset
+---@field mx_neg_2_3 boolean? # gpui preset
+---@field mx_1_4 boolean? # gpui preset
+---@field mx_neg_1_4 boolean? # gpui preset
+---@field mx_2_4 boolean? # gpui preset
+---@field mx_neg_2_4 boolean? # gpui preset
+---@field mx_3_4 boolean? # gpui preset
+---@field mx_neg_3_4 boolean? # gpui preset
+---@field mx_1_5 boolean? # gpui preset
+---@field mx_neg_1_5 boolean? # gpui preset
+---@field mx_2_5 boolean? # gpui preset
+---@field mx_neg_2_5 boolean? # gpui preset
+---@field mx_3_5 boolean? # gpui preset
+---@field mx_neg_3_5 boolean? # gpui preset
+---@field mx_4_5 boolean? # gpui preset
+---@field mx_neg_4_5 boolean? # gpui preset
+---@field mx_1_6 boolean? # gpui preset
+---@field mx_neg_1_6 boolean? # gpui preset
+---@field mx_5_6 boolean? # gpui preset
+---@field mx_neg_5_6 boolean? # gpui preset
+---@field mx_1_12 boolean? # gpui preset
+---@field mx_neg_1_12 boolean? # gpui preset
+---@field ml_0 boolean? # gpui preset
+---@field ml_neg_0 boolean? # gpui preset
+---@field ml_0p5 boolean? # gpui preset
+---@field ml_neg_0p5 boolean? # gpui preset
+---@field ml_1 boolean? # gpui preset
+---@field ml_neg_1 boolean? # gpui preset
+---@field ml_1p5 boolean? # gpui preset
+---@field ml_neg_1p5 boolean? # gpui preset
+---@field ml_2 boolean? # gpui preset
+---@field ml_neg_2 boolean? # gpui preset
+---@field ml_2p5 boolean? # gpui preset
+---@field ml_neg_2p5 boolean? # gpui preset
+---@field ml_3 boolean? # gpui preset
+---@field ml_neg_3 boolean? # gpui preset
+---@field ml_3p5 boolean? # gpui preset
+---@field ml_neg_3p5 boolean? # gpui preset
+---@field ml_4 boolean? # gpui preset
+---@field ml_neg_4 boolean? # gpui preset
+---@field ml_5 boolean? # gpui preset
+---@field ml_neg_5 boolean? # gpui preset
+---@field ml_6 boolean? # gpui preset
+---@field ml_neg_6 boolean? # gpui preset
+---@field ml_7 boolean? # gpui preset
+---@field ml_neg_7 boolean? # gpui preset
+---@field ml_8 boolean? # gpui preset
+---@field ml_neg_8 boolean? # gpui preset
+---@field ml_9 boolean? # gpui preset
+---@field ml_neg_9 boolean? # gpui preset
+---@field ml_10 boolean? # gpui preset
+---@field ml_neg_10 boolean? # gpui preset
+---@field ml_11 boolean? # gpui preset
+---@field ml_neg_11 boolean? # gpui preset
+---@field ml_12 boolean? # gpui preset
+---@field ml_neg_12 boolean? # gpui preset
+---@field ml_16 boolean? # gpui preset
+---@field ml_neg_16 boolean? # gpui preset
+---@field ml_20 boolean? # gpui preset
+---@field ml_neg_20 boolean? # gpui preset
+---@field ml_24 boolean? # gpui preset
+---@field ml_neg_24 boolean? # gpui preset
+---@field ml_32 boolean? # gpui preset
+---@field ml_neg_32 boolean? # gpui preset
+---@field ml_40 boolean? # gpui preset
+---@field ml_neg_40 boolean? # gpui preset
+---@field ml_48 boolean? # gpui preset
+---@field ml_neg_48 boolean? # gpui preset
+---@field ml_56 boolean? # gpui preset
+---@field ml_neg_56 boolean? # gpui preset
+---@field ml_64 boolean? # gpui preset
+---@field ml_neg_64 boolean? # gpui preset
+---@field ml_72 boolean? # gpui preset
+---@field ml_neg_72 boolean? # gpui preset
+---@field ml_80 boolean? # gpui preset
+---@field ml_neg_80 boolean? # gpui preset
+---@field ml_96 boolean? # gpui preset
+---@field ml_neg_96 boolean? # gpui preset
+---@field ml_112 boolean? # gpui preset
+---@field ml_neg_112 boolean? # gpui preset
+---@field ml_128 boolean? # gpui preset
+---@field ml_neg_128 boolean? # gpui preset
+---@field ml_auto boolean? # gpui preset
+---@field ml_px boolean? # gpui preset
+---@field ml_neg_px boolean? # gpui preset
+---@field ml_full boolean? # gpui preset
+---@field ml_neg_full boolean? # gpui preset
+---@field ml_1_2 boolean? # gpui preset
+---@field ml_neg_1_2 boolean? # gpui preset
+---@field ml_1_3 boolean? # gpui preset
+---@field ml_neg_1_3 boolean? # gpui preset
+---@field ml_2_3 boolean? # gpui preset
+---@field ml_neg_2_3 boolean? # gpui preset
+---@field ml_1_4 boolean? # gpui preset
+---@field ml_neg_1_4 boolean? # gpui preset
+---@field ml_2_4 boolean? # gpui preset
+---@field ml_neg_2_4 boolean? # gpui preset
+---@field ml_3_4 boolean? # gpui preset
+---@field ml_neg_3_4 boolean? # gpui preset
+---@field ml_1_5 boolean? # gpui preset
+---@field ml_neg_1_5 boolean? # gpui preset
+---@field ml_2_5 boolean? # gpui preset
+---@field ml_neg_2_5 boolean? # gpui preset
+---@field ml_3_5 boolean? # gpui preset
+---@field ml_neg_3_5 boolean? # gpui preset
+---@field ml_4_5 boolean? # gpui preset
+---@field ml_neg_4_5 boolean? # gpui preset
+---@field ml_1_6 boolean? # gpui preset
+---@field ml_neg_1_6 boolean? # gpui preset
+---@field ml_5_6 boolean? # gpui preset
+---@field ml_neg_5_6 boolean? # gpui preset
+---@field ml_1_12 boolean? # gpui preset
+---@field ml_neg_1_12 boolean? # gpui preset
+---@field mr_0 boolean? # gpui preset
+---@field mr_neg_0 boolean? # gpui preset
+---@field mr_0p5 boolean? # gpui preset
+---@field mr_neg_0p5 boolean? # gpui preset
+---@field mr_1 boolean? # gpui preset
+---@field mr_neg_1 boolean? # gpui preset
+---@field mr_1p5 boolean? # gpui preset
+---@field mr_neg_1p5 boolean? # gpui preset
+---@field mr_2 boolean? # gpui preset
+---@field mr_neg_2 boolean? # gpui preset
+---@field mr_2p5 boolean? # gpui preset
+---@field mr_neg_2p5 boolean? # gpui preset
+---@field mr_3 boolean? # gpui preset
+---@field mr_neg_3 boolean? # gpui preset
+---@field mr_3p5 boolean? # gpui preset
+---@field mr_neg_3p5 boolean? # gpui preset
+---@field mr_4 boolean? # gpui preset
+---@field mr_neg_4 boolean? # gpui preset
+---@field mr_5 boolean? # gpui preset
+---@field mr_neg_5 boolean? # gpui preset
+---@field mr_6 boolean? # gpui preset
+---@field mr_neg_6 boolean? # gpui preset
+---@field mr_7 boolean? # gpui preset
+---@field mr_neg_7 boolean? # gpui preset
+---@field mr_8 boolean? # gpui preset
+---@field mr_neg_8 boolean? # gpui preset
+---@field mr_9 boolean? # gpui preset
+---@field mr_neg_9 boolean? # gpui preset
+---@field mr_10 boolean? # gpui preset
+---@field mr_neg_10 boolean? # gpui preset
+---@field mr_11 boolean? # gpui preset
+---@field mr_neg_11 boolean? # gpui preset
+---@field mr_12 boolean? # gpui preset
+---@field mr_neg_12 boolean? # gpui preset
+---@field mr_16 boolean? # gpui preset
+---@field mr_neg_16 boolean? # gpui preset
+---@field mr_20 boolean? # gpui preset
+---@field mr_neg_20 boolean? # gpui preset
+---@field mr_24 boolean? # gpui preset
+---@field mr_neg_24 boolean? # gpui preset
+---@field mr_32 boolean? # gpui preset
+---@field mr_neg_32 boolean? # gpui preset
+---@field mr_40 boolean? # gpui preset
+---@field mr_neg_40 boolean? # gpui preset
+---@field mr_48 boolean? # gpui preset
+---@field mr_neg_48 boolean? # gpui preset
+---@field mr_56 boolean? # gpui preset
+---@field mr_neg_56 boolean? # gpui preset
+---@field mr_64 boolean? # gpui preset
+---@field mr_neg_64 boolean? # gpui preset
+---@field mr_72 boolean? # gpui preset
+---@field mr_neg_72 boolean? # gpui preset
+---@field mr_80 boolean? # gpui preset
+---@field mr_neg_80 boolean? # gpui preset
+---@field mr_96 boolean? # gpui preset
+---@field mr_neg_96 boolean? # gpui preset
+---@field mr_112 boolean? # gpui preset
+---@field mr_neg_112 boolean? # gpui preset
+---@field mr_128 boolean? # gpui preset
+---@field mr_neg_128 boolean? # gpui preset
+---@field mr_auto boolean? # gpui preset
+---@field mr_px boolean? # gpui preset
+---@field mr_neg_px boolean? # gpui preset
+---@field mr_full boolean? # gpui preset
+---@field mr_neg_full boolean? # gpui preset
+---@field mr_1_2 boolean? # gpui preset
+---@field mr_neg_1_2 boolean? # gpui preset
+---@field mr_1_3 boolean? # gpui preset
+---@field mr_neg_1_3 boolean? # gpui preset
+---@field mr_2_3 boolean? # gpui preset
+---@field mr_neg_2_3 boolean? # gpui preset
+---@field mr_1_4 boolean? # gpui preset
+---@field mr_neg_1_4 boolean? # gpui preset
+---@field mr_2_4 boolean? # gpui preset
+---@field mr_neg_2_4 boolean? # gpui preset
+---@field mr_3_4 boolean? # gpui preset
+---@field mr_neg_3_4 boolean? # gpui preset
+---@field mr_1_5 boolean? # gpui preset
+---@field mr_neg_1_5 boolean? # gpui preset
+---@field mr_2_5 boolean? # gpui preset
+---@field mr_neg_2_5 boolean? # gpui preset
+---@field mr_3_5 boolean? # gpui preset
+---@field mr_neg_3_5 boolean? # gpui preset
+---@field mr_4_5 boolean? # gpui preset
+---@field mr_neg_4_5 boolean? # gpui preset
+---@field mr_1_6 boolean? # gpui preset
+---@field mr_neg_1_6 boolean? # gpui preset
+---@field mr_5_6 boolean? # gpui preset
+---@field mr_neg_5_6 boolean? # gpui preset
+---@field mr_1_12 boolean? # gpui preset
+---@field mr_neg_1_12 boolean? # gpui preset
+---@field p_0 boolean? # gpui preset
+---@field p_neg_0 boolean? # gpui preset
+---@field p_0p5 boolean? # gpui preset
+---@field p_neg_0p5 boolean? # gpui preset
+---@field p_1 boolean? # gpui preset
+---@field p_neg_1 boolean? # gpui preset
+---@field p_1p5 boolean? # gpui preset
+---@field p_neg_1p5 boolean? # gpui preset
+---@field p_2 boolean? # gpui preset
+---@field p_neg_2 boolean? # gpui preset
+---@field p_2p5 boolean? # gpui preset
+---@field p_neg_2p5 boolean? # gpui preset
+---@field p_3 boolean? # gpui preset
+---@field p_neg_3 boolean? # gpui preset
+---@field p_3p5 boolean? # gpui preset
+---@field p_neg_3p5 boolean? # gpui preset
+---@field p_4 boolean? # gpui preset
+---@field p_neg_4 boolean? # gpui preset
+---@field p_5 boolean? # gpui preset
+---@field p_neg_5 boolean? # gpui preset
+---@field p_6 boolean? # gpui preset
+---@field p_neg_6 boolean? # gpui preset
+---@field p_7 boolean? # gpui preset
+---@field p_neg_7 boolean? # gpui preset
+---@field p_8 boolean? # gpui preset
+---@field p_neg_8 boolean? # gpui preset
+---@field p_9 boolean? # gpui preset
+---@field p_neg_9 boolean? # gpui preset
+---@field p_10 boolean? # gpui preset
+---@field p_neg_10 boolean? # gpui preset
+---@field p_11 boolean? # gpui preset
+---@field p_neg_11 boolean? # gpui preset
+---@field p_12 boolean? # gpui preset
+---@field p_neg_12 boolean? # gpui preset
+---@field p_16 boolean? # gpui preset
+---@field p_neg_16 boolean? # gpui preset
+---@field p_20 boolean? # gpui preset
+---@field p_neg_20 boolean? # gpui preset
+---@field p_24 boolean? # gpui preset
+---@field p_neg_24 boolean? # gpui preset
+---@field p_32 boolean? # gpui preset
+---@field p_neg_32 boolean? # gpui preset
+---@field p_40 boolean? # gpui preset
+---@field p_neg_40 boolean? # gpui preset
+---@field p_48 boolean? # gpui preset
+---@field p_neg_48 boolean? # gpui preset
+---@field p_56 boolean? # gpui preset
+---@field p_neg_56 boolean? # gpui preset
+---@field p_64 boolean? # gpui preset
+---@field p_neg_64 boolean? # gpui preset
+---@field p_72 boolean? # gpui preset
+---@field p_neg_72 boolean? # gpui preset
+---@field p_80 boolean? # gpui preset
+---@field p_neg_80 boolean? # gpui preset
+---@field p_96 boolean? # gpui preset
+---@field p_neg_96 boolean? # gpui preset
+---@field p_112 boolean? # gpui preset
+---@field p_neg_112 boolean? # gpui preset
+---@field p_128 boolean? # gpui preset
+---@field p_neg_128 boolean? # gpui preset
+---@field p_px boolean? # gpui preset
+---@field p_neg_px boolean? # gpui preset
+---@field p_full boolean? # gpui preset
+---@field p_neg_full boolean? # gpui preset
+---@field p_1_2 boolean? # gpui preset
+---@field p_neg_1_2 boolean? # gpui preset
+---@field p_1_3 boolean? # gpui preset
+---@field p_neg_1_3 boolean? # gpui preset
+---@field p_2_3 boolean? # gpui preset
+---@field p_neg_2_3 boolean? # gpui preset
+---@field p_1_4 boolean? # gpui preset
+---@field p_neg_1_4 boolean? # gpui preset
+---@field p_2_4 boolean? # gpui preset
+---@field p_neg_2_4 boolean? # gpui preset
+---@field p_3_4 boolean? # gpui preset
+---@field p_neg_3_4 boolean? # gpui preset
+---@field p_1_5 boolean? # gpui preset
+---@field p_neg_1_5 boolean? # gpui preset
+---@field p_2_5 boolean? # gpui preset
+---@field p_neg_2_5 boolean? # gpui preset
+---@field p_3_5 boolean? # gpui preset
+---@field p_neg_3_5 boolean? # gpui preset
+---@field p_4_5 boolean? # gpui preset
+---@field p_neg_4_5 boolean? # gpui preset
+---@field p_1_6 boolean? # gpui preset
+---@field p_neg_1_6 boolean? # gpui preset
+---@field p_5_6 boolean? # gpui preset
+---@field p_neg_5_6 boolean? # gpui preset
+---@field p_1_12 boolean? # gpui preset
+---@field p_neg_1_12 boolean? # gpui preset
+---@field pt_0 boolean? # gpui preset
+---@field pt_neg_0 boolean? # gpui preset
+---@field pt_0p5 boolean? # gpui preset
+---@field pt_neg_0p5 boolean? # gpui preset
+---@field pt_1 boolean? # gpui preset
+---@field pt_neg_1 boolean? # gpui preset
+---@field pt_1p5 boolean? # gpui preset
+---@field pt_neg_1p5 boolean? # gpui preset
+---@field pt_2 boolean? # gpui preset
+---@field pt_neg_2 boolean? # gpui preset
+---@field pt_2p5 boolean? # gpui preset
+---@field pt_neg_2p5 boolean? # gpui preset
+---@field pt_3 boolean? # gpui preset
+---@field pt_neg_3 boolean? # gpui preset
+---@field pt_3p5 boolean? # gpui preset
+---@field pt_neg_3p5 boolean? # gpui preset
+---@field pt_4 boolean? # gpui preset
+---@field pt_neg_4 boolean? # gpui preset
+---@field pt_5 boolean? # gpui preset
+---@field pt_neg_5 boolean? # gpui preset
+---@field pt_6 boolean? # gpui preset
+---@field pt_neg_6 boolean? # gpui preset
+---@field pt_7 boolean? # gpui preset
+---@field pt_neg_7 boolean? # gpui preset
+---@field pt_8 boolean? # gpui preset
+---@field pt_neg_8 boolean? # gpui preset
+---@field pt_9 boolean? # gpui preset
+---@field pt_neg_9 boolean? # gpui preset
+---@field pt_10 boolean? # gpui preset
+---@field pt_neg_10 boolean? # gpui preset
+---@field pt_11 boolean? # gpui preset
+---@field pt_neg_11 boolean? # gpui preset
+---@field pt_12 boolean? # gpui preset
+---@field pt_neg_12 boolean? # gpui preset
+---@field pt_16 boolean? # gpui preset
+---@field pt_neg_16 boolean? # gpui preset
+---@field pt_20 boolean? # gpui preset
+---@field pt_neg_20 boolean? # gpui preset
+---@field pt_24 boolean? # gpui preset
+---@field pt_neg_24 boolean? # gpui preset
+---@field pt_32 boolean? # gpui preset
+---@field pt_neg_32 boolean? # gpui preset
+---@field pt_40 boolean? # gpui preset
+---@field pt_neg_40 boolean? # gpui preset
+---@field pt_48 boolean? # gpui preset
+---@field pt_neg_48 boolean? # gpui preset
+---@field pt_56 boolean? # gpui preset
+---@field pt_neg_56 boolean? # gpui preset
+---@field pt_64 boolean? # gpui preset
+---@field pt_neg_64 boolean? # gpui preset
+---@field pt_72 boolean? # gpui preset
+---@field pt_neg_72 boolean? # gpui preset
+---@field pt_80 boolean? # gpui preset
+---@field pt_neg_80 boolean? # gpui preset
+---@field pt_96 boolean? # gpui preset
+---@field pt_neg_96 boolean? # gpui preset
+---@field pt_112 boolean? # gpui preset
+---@field pt_neg_112 boolean? # gpui preset
+---@field pt_128 boolean? # gpui preset
+---@field pt_neg_128 boolean? # gpui preset
+---@field pt_px boolean? # gpui preset
+---@field pt_neg_px boolean? # gpui preset
+---@field pt_full boolean? # gpui preset
+---@field pt_neg_full boolean? # gpui preset
+---@field pt_1_2 boolean? # gpui preset
+---@field pt_neg_1_2 boolean? # gpui preset
+---@field pt_1_3 boolean? # gpui preset
+---@field pt_neg_1_3 boolean? # gpui preset
+---@field pt_2_3 boolean? # gpui preset
+---@field pt_neg_2_3 boolean? # gpui preset
+---@field pt_1_4 boolean? # gpui preset
+---@field pt_neg_1_4 boolean? # gpui preset
+---@field pt_2_4 boolean? # gpui preset
+---@field pt_neg_2_4 boolean? # gpui preset
+---@field pt_3_4 boolean? # gpui preset
+---@field pt_neg_3_4 boolean? # gpui preset
+---@field pt_1_5 boolean? # gpui preset
+---@field pt_neg_1_5 boolean? # gpui preset
+---@field pt_2_5 boolean? # gpui preset
+---@field pt_neg_2_5 boolean? # gpui preset
+---@field pt_3_5 boolean? # gpui preset
+---@field pt_neg_3_5 boolean? # gpui preset
+---@field pt_4_5 boolean? # gpui preset
+---@field pt_neg_4_5 boolean? # gpui preset
+---@field pt_1_6 boolean? # gpui preset
+---@field pt_neg_1_6 boolean? # gpui preset
+---@field pt_5_6 boolean? # gpui preset
+---@field pt_neg_5_6 boolean? # gpui preset
+---@field pt_1_12 boolean? # gpui preset
+---@field pt_neg_1_12 boolean? # gpui preset
+---@field pb_0 boolean? # gpui preset
+---@field pb_neg_0 boolean? # gpui preset
+---@field pb_0p5 boolean? # gpui preset
+---@field pb_neg_0p5 boolean? # gpui preset
+---@field pb_1 boolean? # gpui preset
+---@field pb_neg_1 boolean? # gpui preset
+---@field pb_1p5 boolean? # gpui preset
+---@field pb_neg_1p5 boolean? # gpui preset
+---@field pb_2 boolean? # gpui preset
+---@field pb_neg_2 boolean? # gpui preset
+---@field pb_2p5 boolean? # gpui preset
+---@field pb_neg_2p5 boolean? # gpui preset
+---@field pb_3 boolean? # gpui preset
+---@field pb_neg_3 boolean? # gpui preset
+---@field pb_3p5 boolean? # gpui preset
+---@field pb_neg_3p5 boolean? # gpui preset
+---@field pb_4 boolean? # gpui preset
+---@field pb_neg_4 boolean? # gpui preset
+---@field pb_5 boolean? # gpui preset
+---@field pb_neg_5 boolean? # gpui preset
+---@field pb_6 boolean? # gpui preset
+---@field pb_neg_6 boolean? # gpui preset
+---@field pb_7 boolean? # gpui preset
+---@field pb_neg_7 boolean? # gpui preset
+---@field pb_8 boolean? # gpui preset
+---@field pb_neg_8 boolean? # gpui preset
+---@field pb_9 boolean? # gpui preset
+---@field pb_neg_9 boolean? # gpui preset
+---@field pb_10 boolean? # gpui preset
+---@field pb_neg_10 boolean? # gpui preset
+---@field pb_11 boolean? # gpui preset
+---@field pb_neg_11 boolean? # gpui preset
+---@field pb_12 boolean? # gpui preset
+---@field pb_neg_12 boolean? # gpui preset
+---@field pb_16 boolean? # gpui preset
+---@field pb_neg_16 boolean? # gpui preset
+---@field pb_20 boolean? # gpui preset
+---@field pb_neg_20 boolean? # gpui preset
+---@field pb_24 boolean? # gpui preset
+---@field pb_neg_24 boolean? # gpui preset
+---@field pb_32 boolean? # gpui preset
+---@field pb_neg_32 boolean? # gpui preset
+---@field pb_40 boolean? # gpui preset
+---@field pb_neg_40 boolean? # gpui preset
+---@field pb_48 boolean? # gpui preset
+---@field pb_neg_48 boolean? # gpui preset
+---@field pb_56 boolean? # gpui preset
+---@field pb_neg_56 boolean? # gpui preset
+---@field pb_64 boolean? # gpui preset
+---@field pb_neg_64 boolean? # gpui preset
+---@field pb_72 boolean? # gpui preset
+---@field pb_neg_72 boolean? # gpui preset
+---@field pb_80 boolean? # gpui preset
+---@field pb_neg_80 boolean? # gpui preset
+---@field pb_96 boolean? # gpui preset
+---@field pb_neg_96 boolean? # gpui preset
+---@field pb_112 boolean? # gpui preset
+---@field pb_neg_112 boolean? # gpui preset
+---@field pb_128 boolean? # gpui preset
+---@field pb_neg_128 boolean? # gpui preset
+---@field pb_px boolean? # gpui preset
+---@field pb_neg_px boolean? # gpui preset
+---@field pb_full boolean? # gpui preset
+---@field pb_neg_full boolean? # gpui preset
+---@field pb_1_2 boolean? # gpui preset
+---@field pb_neg_1_2 boolean? # gpui preset
+---@field pb_1_3 boolean? # gpui preset
+---@field pb_neg_1_3 boolean? # gpui preset
+---@field pb_2_3 boolean? # gpui preset
+---@field pb_neg_2_3 boolean? # gpui preset
+---@field pb_1_4 boolean? # gpui preset
+---@field pb_neg_1_4 boolean? # gpui preset
+---@field pb_2_4 boolean? # gpui preset
+---@field pb_neg_2_4 boolean? # gpui preset
+---@field pb_3_4 boolean? # gpui preset
+---@field pb_neg_3_4 boolean? # gpui preset
+---@field pb_1_5 boolean? # gpui preset
+---@field pb_neg_1_5 boolean? # gpui preset
+---@field pb_2_5 boolean? # gpui preset
+---@field pb_neg_2_5 boolean? # gpui preset
+---@field pb_3_5 boolean? # gpui preset
+---@field pb_neg_3_5 boolean? # gpui preset
+---@field pb_4_5 boolean? # gpui preset
+---@field pb_neg_4_5 boolean? # gpui preset
+---@field pb_1_6 boolean? # gpui preset
+---@field pb_neg_1_6 boolean? # gpui preset
+---@field pb_5_6 boolean? # gpui preset
+---@field pb_neg_5_6 boolean? # gpui preset
+---@field pb_1_12 boolean? # gpui preset
+---@field pb_neg_1_12 boolean? # gpui preset
+---@field px_0 boolean? # gpui preset
+---@field px_neg_0 boolean? # gpui preset
+---@field px_0p5 boolean? # gpui preset
+---@field px_neg_0p5 boolean? # gpui preset
+---@field px_1 boolean? # gpui preset
+---@field px_neg_1 boolean? # gpui preset
+---@field px_1p5 boolean? # gpui preset
+---@field px_neg_1p5 boolean? # gpui preset
+---@field px_2 boolean? # gpui preset
+---@field px_neg_2 boolean? # gpui preset
+---@field px_2p5 boolean? # gpui preset
+---@field px_neg_2p5 boolean? # gpui preset
+---@field px_3 boolean? # gpui preset
+---@field px_neg_3 boolean? # gpui preset
+---@field px_3p5 boolean? # gpui preset
+---@field px_neg_3p5 boolean? # gpui preset
+---@field px_4 boolean? # gpui preset
+---@field px_neg_4 boolean? # gpui preset
+---@field px_5 boolean? # gpui preset
+---@field px_neg_5 boolean? # gpui preset
+---@field px_6 boolean? # gpui preset
+---@field px_neg_6 boolean? # gpui preset
+---@field px_7 boolean? # gpui preset
+---@field px_neg_7 boolean? # gpui preset
+---@field px_8 boolean? # gpui preset
+---@field px_neg_8 boolean? # gpui preset
+---@field px_9 boolean? # gpui preset
+---@field px_neg_9 boolean? # gpui preset
+---@field px_10 boolean? # gpui preset
+---@field px_neg_10 boolean? # gpui preset
+---@field px_11 boolean? # gpui preset
+---@field px_neg_11 boolean? # gpui preset
+---@field px_12 boolean? # gpui preset
+---@field px_neg_12 boolean? # gpui preset
+---@field px_16 boolean? # gpui preset
+---@field px_neg_16 boolean? # gpui preset
+---@field px_20 boolean? # gpui preset
+---@field px_neg_20 boolean? # gpui preset
+---@field px_24 boolean? # gpui preset
+---@field px_neg_24 boolean? # gpui preset
+---@field px_32 boolean? # gpui preset
+---@field px_neg_32 boolean? # gpui preset
+---@field px_40 boolean? # gpui preset
+---@field px_neg_40 boolean? # gpui preset
+---@field px_48 boolean? # gpui preset
+---@field px_neg_48 boolean? # gpui preset
+---@field px_56 boolean? # gpui preset
+---@field px_neg_56 boolean? # gpui preset
+---@field px_64 boolean? # gpui preset
+---@field px_neg_64 boolean? # gpui preset
+---@field px_72 boolean? # gpui preset
+---@field px_neg_72 boolean? # gpui preset
+---@field px_80 boolean? # gpui preset
+---@field px_neg_80 boolean? # gpui preset
+---@field px_96 boolean? # gpui preset
+---@field px_neg_96 boolean? # gpui preset
+---@field px_112 boolean? # gpui preset
+---@field px_neg_112 boolean? # gpui preset
+---@field px_128 boolean? # gpui preset
+---@field px_neg_128 boolean? # gpui preset
+---@field px_px boolean? # gpui preset
+---@field px_neg_px boolean? # gpui preset
+---@field px_full boolean? # gpui preset
+---@field px_neg_full boolean? # gpui preset
+---@field px_1_2 boolean? # gpui preset
+---@field px_neg_1_2 boolean? # gpui preset
+---@field px_1_3 boolean? # gpui preset
+---@field px_neg_1_3 boolean? # gpui preset
+---@field px_2_3 boolean? # gpui preset
+---@field px_neg_2_3 boolean? # gpui preset
+---@field px_1_4 boolean? # gpui preset
+---@field px_neg_1_4 boolean? # gpui preset
+---@field px_2_4 boolean? # gpui preset
+---@field px_neg_2_4 boolean? # gpui preset
+---@field px_3_4 boolean? # gpui preset
+---@field px_neg_3_4 boolean? # gpui preset
+---@field px_1_5 boolean? # gpui preset
+---@field px_neg_1_5 boolean? # gpui preset
+---@field px_2_5 boolean? # gpui preset
+---@field px_neg_2_5 boolean? # gpui preset
+---@field px_3_5 boolean? # gpui preset
+---@field px_neg_3_5 boolean? # gpui preset
+---@field px_4_5 boolean? # gpui preset
+---@field px_neg_4_5 boolean? # gpui preset
+---@field px_1_6 boolean? # gpui preset
+---@field px_neg_1_6 boolean? # gpui preset
+---@field px_5_6 boolean? # gpui preset
+---@field px_neg_5_6 boolean? # gpui preset
+---@field px_1_12 boolean? # gpui preset
+---@field px_neg_1_12 boolean? # gpui preset
+---@field py_0 boolean? # gpui preset
+---@field py_neg_0 boolean? # gpui preset
+---@field py_0p5 boolean? # gpui preset
+---@field py_neg_0p5 boolean? # gpui preset
+---@field py_1 boolean? # gpui preset
+---@field py_neg_1 boolean? # gpui preset
+---@field py_1p5 boolean? # gpui preset
+---@field py_neg_1p5 boolean? # gpui preset
+---@field py_2 boolean? # gpui preset
+---@field py_neg_2 boolean? # gpui preset
+---@field py_2p5 boolean? # gpui preset
+---@field py_neg_2p5 boolean? # gpui preset
+---@field py_3 boolean? # gpui preset
+---@field py_neg_3 boolean? # gpui preset
+---@field py_3p5 boolean? # gpui preset
+---@field py_neg_3p5 boolean? # gpui preset
+---@field py_4 boolean? # gpui preset
+---@field py_neg_4 boolean? # gpui preset
+---@field py_5 boolean? # gpui preset
+---@field py_neg_5 boolean? # gpui preset
+---@field py_6 boolean? # gpui preset
+---@field py_neg_6 boolean? # gpui preset
+---@field py_7 boolean? # gpui preset
+---@field py_neg_7 boolean? # gpui preset
+---@field py_8 boolean? # gpui preset
+---@field py_neg_8 boolean? # gpui preset
+---@field py_9 boolean? # gpui preset
+---@field py_neg_9 boolean? # gpui preset
+---@field py_10 boolean? # gpui preset
+---@field py_neg_10 boolean? # gpui preset
+---@field py_11 boolean? # gpui preset
+---@field py_neg_11 boolean? # gpui preset
+---@field py_12 boolean? # gpui preset
+---@field py_neg_12 boolean? # gpui preset
+---@field py_16 boolean? # gpui preset
+---@field py_neg_16 boolean? # gpui preset
+---@field py_20 boolean? # gpui preset
+---@field py_neg_20 boolean? # gpui preset
+---@field py_24 boolean? # gpui preset
+---@field py_neg_24 boolean? # gpui preset
+---@field py_32 boolean? # gpui preset
+---@field py_neg_32 boolean? # gpui preset
+---@field py_40 boolean? # gpui preset
+---@field py_neg_40 boolean? # gpui preset
+---@field py_48 boolean? # gpui preset
+---@field py_neg_48 boolean? # gpui preset
+---@field py_56 boolean? # gpui preset
+---@field py_neg_56 boolean? # gpui preset
+---@field py_64 boolean? # gpui preset
+---@field py_neg_64 boolean? # gpui preset
+---@field py_72 boolean? # gpui preset
+---@field py_neg_72 boolean? # gpui preset
+---@field py_80 boolean? # gpui preset
+---@field py_neg_80 boolean? # gpui preset
+---@field py_96 boolean? # gpui preset
+---@field py_neg_96 boolean? # gpui preset
+---@field py_112 boolean? # gpui preset
+---@field py_neg_112 boolean? # gpui preset
+---@field py_128 boolean? # gpui preset
+---@field py_neg_128 boolean? # gpui preset
+---@field py_px boolean? # gpui preset
+---@field py_neg_px boolean? # gpui preset
+---@field py_full boolean? # gpui preset
+---@field py_neg_full boolean? # gpui preset
+---@field py_1_2 boolean? # gpui preset
+---@field py_neg_1_2 boolean? # gpui preset
+---@field py_1_3 boolean? # gpui preset
+---@field py_neg_1_3 boolean? # gpui preset
+---@field py_2_3 boolean? # gpui preset
+---@field py_neg_2_3 boolean? # gpui preset
+---@field py_1_4 boolean? # gpui preset
+---@field py_neg_1_4 boolean? # gpui preset
+---@field py_2_4 boolean? # gpui preset
+---@field py_neg_2_4 boolean? # gpui preset
+---@field py_3_4 boolean? # gpui preset
+---@field py_neg_3_4 boolean? # gpui preset
+---@field py_1_5 boolean? # gpui preset
+---@field py_neg_1_5 boolean? # gpui preset
+---@field py_2_5 boolean? # gpui preset
+---@field py_neg_2_5 boolean? # gpui preset
+---@field py_3_5 boolean? # gpui preset
+---@field py_neg_3_5 boolean? # gpui preset
+---@field py_4_5 boolean? # gpui preset
+---@field py_neg_4_5 boolean? # gpui preset
+---@field py_1_6 boolean? # gpui preset
+---@field py_neg_1_6 boolean? # gpui preset
+---@field py_5_6 boolean? # gpui preset
+---@field py_neg_5_6 boolean? # gpui preset
+---@field py_1_12 boolean? # gpui preset
+---@field py_neg_1_12 boolean? # gpui preset
+---@field pl_0 boolean? # gpui preset
+---@field pl_neg_0 boolean? # gpui preset
+---@field pl_0p5 boolean? # gpui preset
+---@field pl_neg_0p5 boolean? # gpui preset
+---@field pl_1 boolean? # gpui preset
+---@field pl_neg_1 boolean? # gpui preset
+---@field pl_1p5 boolean? # gpui preset
+---@field pl_neg_1p5 boolean? # gpui preset
+---@field pl_2 boolean? # gpui preset
+---@field pl_neg_2 boolean? # gpui preset
+---@field pl_2p5 boolean? # gpui preset
+---@field pl_neg_2p5 boolean? # gpui preset
+---@field pl_3 boolean? # gpui preset
+---@field pl_neg_3 boolean? # gpui preset
+---@field pl_3p5 boolean? # gpui preset
+---@field pl_neg_3p5 boolean? # gpui preset
+---@field pl_4 boolean? # gpui preset
+---@field pl_neg_4 boolean? # gpui preset
+---@field pl_5 boolean? # gpui preset
+---@field pl_neg_5 boolean? # gpui preset
+---@field pl_6 boolean? # gpui preset
+---@field pl_neg_6 boolean? # gpui preset
+---@field pl_7 boolean? # gpui preset
+---@field pl_neg_7 boolean? # gpui preset
+---@field pl_8 boolean? # gpui preset
+---@field pl_neg_8 boolean? # gpui preset
+---@field pl_9 boolean? # gpui preset
+---@field pl_neg_9 boolean? # gpui preset
+---@field pl_10 boolean? # gpui preset
+---@field pl_neg_10 boolean? # gpui preset
+---@field pl_11 boolean? # gpui preset
+---@field pl_neg_11 boolean? # gpui preset
+---@field pl_12 boolean? # gpui preset
+---@field pl_neg_12 boolean? # gpui preset
+---@field pl_16 boolean? # gpui preset
+---@field pl_neg_16 boolean? # gpui preset
+---@field pl_20 boolean? # gpui preset
+---@field pl_neg_20 boolean? # gpui preset
+---@field pl_24 boolean? # gpui preset
+---@field pl_neg_24 boolean? # gpui preset
+---@field pl_32 boolean? # gpui preset
+---@field pl_neg_32 boolean? # gpui preset
+---@field pl_40 boolean? # gpui preset
+---@field pl_neg_40 boolean? # gpui preset
+---@field pl_48 boolean? # gpui preset
+---@field pl_neg_48 boolean? # gpui preset
+---@field pl_56 boolean? # gpui preset
+---@field pl_neg_56 boolean? # gpui preset
+---@field pl_64 boolean? # gpui preset
+---@field pl_neg_64 boolean? # gpui preset
+---@field pl_72 boolean? # gpui preset
+---@field pl_neg_72 boolean? # gpui preset
+---@field pl_80 boolean? # gpui preset
+---@field pl_neg_80 boolean? # gpui preset
+---@field pl_96 boolean? # gpui preset
+---@field pl_neg_96 boolean? # gpui preset
+---@field pl_112 boolean? # gpui preset
+---@field pl_neg_112 boolean? # gpui preset
+---@field pl_128 boolean? # gpui preset
+---@field pl_neg_128 boolean? # gpui preset
+---@field pl_px boolean? # gpui preset
+---@field pl_neg_px boolean? # gpui preset
+---@field pl_full boolean? # gpui preset
+---@field pl_neg_full boolean? # gpui preset
+---@field pl_1_2 boolean? # gpui preset
+---@field pl_neg_1_2 boolean? # gpui preset
+---@field pl_1_3 boolean? # gpui preset
+---@field pl_neg_1_3 boolean? # gpui preset
+---@field pl_2_3 boolean? # gpui preset
+---@field pl_neg_2_3 boolean? # gpui preset
+---@field pl_1_4 boolean? # gpui preset
+---@field pl_neg_1_4 boolean? # gpui preset
+---@field pl_2_4 boolean? # gpui preset
+---@field pl_neg_2_4 boolean? # gpui preset
+---@field pl_3_4 boolean? # gpui preset
+---@field pl_neg_3_4 boolean? # gpui preset
+---@field pl_1_5 boolean? # gpui preset
+---@field pl_neg_1_5 boolean? # gpui preset
+---@field pl_2_5 boolean? # gpui preset
+---@field pl_neg_2_5 boolean? # gpui preset
+---@field pl_3_5 boolean? # gpui preset
+---@field pl_neg_3_5 boolean? # gpui preset
+---@field pl_4_5 boolean? # gpui preset
+---@field pl_neg_4_5 boolean? # gpui preset
+---@field pl_1_6 boolean? # gpui preset
+---@field pl_neg_1_6 boolean? # gpui preset
+---@field pl_5_6 boolean? # gpui preset
+---@field pl_neg_5_6 boolean? # gpui preset
+---@field pl_1_12 boolean? # gpui preset
+---@field pl_neg_1_12 boolean? # gpui preset
+---@field pr_0 boolean? # gpui preset
+---@field pr_neg_0 boolean? # gpui preset
+---@field pr_0p5 boolean? # gpui preset
+---@field pr_neg_0p5 boolean? # gpui preset
+---@field pr_1 boolean? # gpui preset
+---@field pr_neg_1 boolean? # gpui preset
+---@field pr_1p5 boolean? # gpui preset
+---@field pr_neg_1p5 boolean? # gpui preset
+---@field pr_2 boolean? # gpui preset
+---@field pr_neg_2 boolean? # gpui preset
+---@field pr_2p5 boolean? # gpui preset
+---@field pr_neg_2p5 boolean? # gpui preset
+---@field pr_3 boolean? # gpui preset
+---@field pr_neg_3 boolean? # gpui preset
+---@field pr_3p5 boolean? # gpui preset
+---@field pr_neg_3p5 boolean? # gpui preset
+---@field pr_4 boolean? # gpui preset
+---@field pr_neg_4 boolean? # gpui preset
+---@field pr_5 boolean? # gpui preset
+---@field pr_neg_5 boolean? # gpui preset
+---@field pr_6 boolean? # gpui preset
+---@field pr_neg_6 boolean? # gpui preset
+---@field pr_7 boolean? # gpui preset
+---@field pr_neg_7 boolean? # gpui preset
+---@field pr_8 boolean? # gpui preset
+---@field pr_neg_8 boolean? # gpui preset
+---@field pr_9 boolean? # gpui preset
+---@field pr_neg_9 boolean? # gpui preset
+---@field pr_10 boolean? # gpui preset
+---@field pr_neg_10 boolean? # gpui preset
+---@field pr_11 boolean? # gpui preset
+---@field pr_neg_11 boolean? # gpui preset
+---@field pr_12 boolean? # gpui preset
+---@field pr_neg_12 boolean? # gpui preset
+---@field pr_16 boolean? # gpui preset
+---@field pr_neg_16 boolean? # gpui preset
+---@field pr_20 boolean? # gpui preset
+---@field pr_neg_20 boolean? # gpui preset
+---@field pr_24 boolean? # gpui preset
+---@field pr_neg_24 boolean? # gpui preset
+---@field pr_32 boolean? # gpui preset
+---@field pr_neg_32 boolean? # gpui preset
+---@field pr_40 boolean? # gpui preset
+---@field pr_neg_40 boolean? # gpui preset
+---@field pr_48 boolean? # gpui preset
+---@field pr_neg_48 boolean? # gpui preset
+---@field pr_56 boolean? # gpui preset
+---@field pr_neg_56 boolean? # gpui preset
+---@field pr_64 boolean? # gpui preset
+---@field pr_neg_64 boolean? # gpui preset
+---@field pr_72 boolean? # gpui preset
+---@field pr_neg_72 boolean? # gpui preset
+---@field pr_80 boolean? # gpui preset
+---@field pr_neg_80 boolean? # gpui preset
+---@field pr_96 boolean? # gpui preset
+---@field pr_neg_96 boolean? # gpui preset
+---@field pr_112 boolean? # gpui preset
+---@field pr_neg_112 boolean? # gpui preset
+---@field pr_128 boolean? # gpui preset
+---@field pr_neg_128 boolean? # gpui preset
+---@field pr_px boolean? # gpui preset
+---@field pr_neg_px boolean? # gpui preset
+---@field pr_full boolean? # gpui preset
+---@field pr_neg_full boolean? # gpui preset
+---@field pr_1_2 boolean? # gpui preset
+---@field pr_neg_1_2 boolean? # gpui preset
+---@field pr_1_3 boolean? # gpui preset
+---@field pr_neg_1_3 boolean? # gpui preset
+---@field pr_2_3 boolean? # gpui preset
+---@field pr_neg_2_3 boolean? # gpui preset
+---@field pr_1_4 boolean? # gpui preset
+---@field pr_neg_1_4 boolean? # gpui preset
+---@field pr_2_4 boolean? # gpui preset
+---@field pr_neg_2_4 boolean? # gpui preset
+---@field pr_3_4 boolean? # gpui preset
+---@field pr_neg_3_4 boolean? # gpui preset
+---@field pr_1_5 boolean? # gpui preset
+---@field pr_neg_1_5 boolean? # gpui preset
+---@field pr_2_5 boolean? # gpui preset
+---@field pr_neg_2_5 boolean? # gpui preset
+---@field pr_3_5 boolean? # gpui preset
+---@field pr_neg_3_5 boolean? # gpui preset
+---@field pr_4_5 boolean? # gpui preset
+---@field pr_neg_4_5 boolean? # gpui preset
+---@field pr_1_6 boolean? # gpui preset
+---@field pr_neg_1_6 boolean? # gpui preset
+---@field pr_5_6 boolean? # gpui preset
+---@field pr_neg_5_6 boolean? # gpui preset
+---@field pr_1_12 boolean? # gpui preset
+---@field pr_neg_1_12 boolean? # gpui preset
+---@field inset_0 boolean? # gpui preset
+---@field inset_neg_0 boolean? # gpui preset
+---@field inset_0p5 boolean? # gpui preset
+---@field inset_neg_0p5 boolean? # gpui preset
+---@field inset_1 boolean? # gpui preset
+---@field inset_neg_1 boolean? # gpui preset
+---@field inset_1p5 boolean? # gpui preset
+---@field inset_neg_1p5 boolean? # gpui preset
+---@field inset_2 boolean? # gpui preset
+---@field inset_neg_2 boolean? # gpui preset
+---@field inset_2p5 boolean? # gpui preset
+---@field inset_neg_2p5 boolean? # gpui preset
+---@field inset_3 boolean? # gpui preset
+---@field inset_neg_3 boolean? # gpui preset
+---@field inset_3p5 boolean? # gpui preset
+---@field inset_neg_3p5 boolean? # gpui preset
+---@field inset_4 boolean? # gpui preset
+---@field inset_neg_4 boolean? # gpui preset
+---@field inset_5 boolean? # gpui preset
+---@field inset_neg_5 boolean? # gpui preset
+---@field inset_6 boolean? # gpui preset
+---@field inset_neg_6 boolean? # gpui preset
+---@field inset_7 boolean? # gpui preset
+---@field inset_neg_7 boolean? # gpui preset
+---@field inset_8 boolean? # gpui preset
+---@field inset_neg_8 boolean? # gpui preset
+---@field inset_9 boolean? # gpui preset
+---@field inset_neg_9 boolean? # gpui preset
+---@field inset_10 boolean? # gpui preset
+---@field inset_neg_10 boolean? # gpui preset
+---@field inset_11 boolean? # gpui preset
+---@field inset_neg_11 boolean? # gpui preset
+---@field inset_12 boolean? # gpui preset
+---@field inset_neg_12 boolean? # gpui preset
+---@field inset_16 boolean? # gpui preset
+---@field inset_neg_16 boolean? # gpui preset
+---@field inset_20 boolean? # gpui preset
+---@field inset_neg_20 boolean? # gpui preset
+---@field inset_24 boolean? # gpui preset
+---@field inset_neg_24 boolean? # gpui preset
+---@field inset_32 boolean? # gpui preset
+---@field inset_neg_32 boolean? # gpui preset
+---@field inset_40 boolean? # gpui preset
+---@field inset_neg_40 boolean? # gpui preset
+---@field inset_48 boolean? # gpui preset
+---@field inset_neg_48 boolean? # gpui preset
+---@field inset_56 boolean? # gpui preset
+---@field inset_neg_56 boolean? # gpui preset
+---@field inset_64 boolean? # gpui preset
+---@field inset_neg_64 boolean? # gpui preset
+---@field inset_72 boolean? # gpui preset
+---@field inset_neg_72 boolean? # gpui preset
+---@field inset_80 boolean? # gpui preset
+---@field inset_neg_80 boolean? # gpui preset
+---@field inset_96 boolean? # gpui preset
+---@field inset_neg_96 boolean? # gpui preset
+---@field inset_112 boolean? # gpui preset
+---@field inset_neg_112 boolean? # gpui preset
+---@field inset_128 boolean? # gpui preset
+---@field inset_neg_128 boolean? # gpui preset
+---@field inset_auto boolean? # gpui preset
+---@field inset_px boolean? # gpui preset
+---@field inset_neg_px boolean? # gpui preset
+---@field inset_full boolean? # gpui preset
+---@field inset_neg_full boolean? # gpui preset
+---@field inset_1_2 boolean? # gpui preset
+---@field inset_neg_1_2 boolean? # gpui preset
+---@field inset_1_3 boolean? # gpui preset
+---@field inset_neg_1_3 boolean? # gpui preset
+---@field inset_2_3 boolean? # gpui preset
+---@field inset_neg_2_3 boolean? # gpui preset
+---@field inset_1_4 boolean? # gpui preset
+---@field inset_neg_1_4 boolean? # gpui preset
+---@field inset_2_4 boolean? # gpui preset
+---@field inset_neg_2_4 boolean? # gpui preset
+---@field inset_3_4 boolean? # gpui preset
+---@field inset_neg_3_4 boolean? # gpui preset
+---@field inset_1_5 boolean? # gpui preset
+---@field inset_neg_1_5 boolean? # gpui preset
+---@field inset_2_5 boolean? # gpui preset
+---@field inset_neg_2_5 boolean? # gpui preset
+---@field inset_3_5 boolean? # gpui preset
+---@field inset_neg_3_5 boolean? # gpui preset
+---@field inset_4_5 boolean? # gpui preset
+---@field inset_neg_4_5 boolean? # gpui preset
+---@field inset_1_6 boolean? # gpui preset
+---@field inset_neg_1_6 boolean? # gpui preset
+---@field inset_5_6 boolean? # gpui preset
+---@field inset_neg_5_6 boolean? # gpui preset
+---@field inset_1_12 boolean? # gpui preset
+---@field inset_neg_1_12 boolean? # gpui preset
+---@field top_0 boolean? # gpui preset
+---@field top_neg_0 boolean? # gpui preset
+---@field top_0p5 boolean? # gpui preset
+---@field top_neg_0p5 boolean? # gpui preset
+---@field top_1 boolean? # gpui preset
+---@field top_neg_1 boolean? # gpui preset
+---@field top_1p5 boolean? # gpui preset
+---@field top_neg_1p5 boolean? # gpui preset
+---@field top_2 boolean? # gpui preset
+---@field top_neg_2 boolean? # gpui preset
+---@field top_2p5 boolean? # gpui preset
+---@field top_neg_2p5 boolean? # gpui preset
+---@field top_3 boolean? # gpui preset
+---@field top_neg_3 boolean? # gpui preset
+---@field top_3p5 boolean? # gpui preset
+---@field top_neg_3p5 boolean? # gpui preset
+---@field top_4 boolean? # gpui preset
+---@field top_neg_4 boolean? # gpui preset
+---@field top_5 boolean? # gpui preset
+---@field top_neg_5 boolean? # gpui preset
+---@field top_6 boolean? # gpui preset
+---@field top_neg_6 boolean? # gpui preset
+---@field top_7 boolean? # gpui preset
+---@field top_neg_7 boolean? # gpui preset
+---@field top_8 boolean? # gpui preset
+---@field top_neg_8 boolean? # gpui preset
+---@field top_9 boolean? # gpui preset
+---@field top_neg_9 boolean? # gpui preset
+---@field top_10 boolean? # gpui preset
+---@field top_neg_10 boolean? # gpui preset
+---@field top_11 boolean? # gpui preset
+---@field top_neg_11 boolean? # gpui preset
+---@field top_12 boolean? # gpui preset
+---@field top_neg_12 boolean? # gpui preset
+---@field top_16 boolean? # gpui preset
+---@field top_neg_16 boolean? # gpui preset
+---@field top_20 boolean? # gpui preset
+---@field top_neg_20 boolean? # gpui preset
+---@field top_24 boolean? # gpui preset
+---@field top_neg_24 boolean? # gpui preset
+---@field top_32 boolean? # gpui preset
+---@field top_neg_32 boolean? # gpui preset
+---@field top_40 boolean? # gpui preset
+---@field top_neg_40 boolean? # gpui preset
+---@field top_48 boolean? # gpui preset
+---@field top_neg_48 boolean? # gpui preset
+---@field top_56 boolean? # gpui preset
+---@field top_neg_56 boolean? # gpui preset
+---@field top_64 boolean? # gpui preset
+---@field top_neg_64 boolean? # gpui preset
+---@field top_72 boolean? # gpui preset
+---@field top_neg_72 boolean? # gpui preset
+---@field top_80 boolean? # gpui preset
+---@field top_neg_80 boolean? # gpui preset
+---@field top_96 boolean? # gpui preset
+---@field top_neg_96 boolean? # gpui preset
+---@field top_112 boolean? # gpui preset
+---@field top_neg_112 boolean? # gpui preset
+---@field top_128 boolean? # gpui preset
+---@field top_neg_128 boolean? # gpui preset
+---@field top_auto boolean? # gpui preset
+---@field top_px boolean? # gpui preset
+---@field top_neg_px boolean? # gpui preset
+---@field top_full boolean? # gpui preset
+---@field top_neg_full boolean? # gpui preset
+---@field top_1_2 boolean? # gpui preset
+---@field top_neg_1_2 boolean? # gpui preset
+---@field top_1_3 boolean? # gpui preset
+---@field top_neg_1_3 boolean? # gpui preset
+---@field top_2_3 boolean? # gpui preset
+---@field top_neg_2_3 boolean? # gpui preset
+---@field top_1_4 boolean? # gpui preset
+---@field top_neg_1_4 boolean? # gpui preset
+---@field top_2_4 boolean? # gpui preset
+---@field top_neg_2_4 boolean? # gpui preset
+---@field top_3_4 boolean? # gpui preset
+---@field top_neg_3_4 boolean? # gpui preset
+---@field top_1_5 boolean? # gpui preset
+---@field top_neg_1_5 boolean? # gpui preset
+---@field top_2_5 boolean? # gpui preset
+---@field top_neg_2_5 boolean? # gpui preset
+---@field top_3_5 boolean? # gpui preset
+---@field top_neg_3_5 boolean? # gpui preset
+---@field top_4_5 boolean? # gpui preset
+---@field top_neg_4_5 boolean? # gpui preset
+---@field top_1_6 boolean? # gpui preset
+---@field top_neg_1_6 boolean? # gpui preset
+---@field top_5_6 boolean? # gpui preset
+---@field top_neg_5_6 boolean? # gpui preset
+---@field top_1_12 boolean? # gpui preset
+---@field top_neg_1_12 boolean? # gpui preset
+---@field bottom_0 boolean? # gpui preset
+---@field bottom_neg_0 boolean? # gpui preset
+---@field bottom_0p5 boolean? # gpui preset
+---@field bottom_neg_0p5 boolean? # gpui preset
+---@field bottom_1 boolean? # gpui preset
+---@field bottom_neg_1 boolean? # gpui preset
+---@field bottom_1p5 boolean? # gpui preset
+---@field bottom_neg_1p5 boolean? # gpui preset
+---@field bottom_2 boolean? # gpui preset
+---@field bottom_neg_2 boolean? # gpui preset
+---@field bottom_2p5 boolean? # gpui preset
+---@field bottom_neg_2p5 boolean? # gpui preset
+---@field bottom_3 boolean? # gpui preset
+---@field bottom_neg_3 boolean? # gpui preset
+---@field bottom_3p5 boolean? # gpui preset
+---@field bottom_neg_3p5 boolean? # gpui preset
+---@field bottom_4 boolean? # gpui preset
+---@field bottom_neg_4 boolean? # gpui preset
+---@field bottom_5 boolean? # gpui preset
+---@field bottom_neg_5 boolean? # gpui preset
+---@field bottom_6 boolean? # gpui preset
+---@field bottom_neg_6 boolean? # gpui preset
+---@field bottom_7 boolean? # gpui preset
+---@field bottom_neg_7 boolean? # gpui preset
+---@field bottom_8 boolean? # gpui preset
+---@field bottom_neg_8 boolean? # gpui preset
+---@field bottom_9 boolean? # gpui preset
+---@field bottom_neg_9 boolean? # gpui preset
+---@field bottom_10 boolean? # gpui preset
+---@field bottom_neg_10 boolean? # gpui preset
+---@field bottom_11 boolean? # gpui preset
+---@field bottom_neg_11 boolean? # gpui preset
+---@field bottom_12 boolean? # gpui preset
+---@field bottom_neg_12 boolean? # gpui preset
+---@field bottom_16 boolean? # gpui preset
+---@field bottom_neg_16 boolean? # gpui preset
+---@field bottom_20 boolean? # gpui preset
+---@field bottom_neg_20 boolean? # gpui preset
+---@field bottom_24 boolean? # gpui preset
+---@field bottom_neg_24 boolean? # gpui preset
+---@field bottom_32 boolean? # gpui preset
+---@field bottom_neg_32 boolean? # gpui preset
+---@field bottom_40 boolean? # gpui preset
+---@field bottom_neg_40 boolean? # gpui preset
+---@field bottom_48 boolean? # gpui preset
+---@field bottom_neg_48 boolean? # gpui preset
+---@field bottom_56 boolean? # gpui preset
+---@field bottom_neg_56 boolean? # gpui preset
+---@field bottom_64 boolean? # gpui preset
+---@field bottom_neg_64 boolean? # gpui preset
+---@field bottom_72 boolean? # gpui preset
+---@field bottom_neg_72 boolean? # gpui preset
+---@field bottom_80 boolean? # gpui preset
+---@field bottom_neg_80 boolean? # gpui preset
+---@field bottom_96 boolean? # gpui preset
+---@field bottom_neg_96 boolean? # gpui preset
+---@field bottom_112 boolean? # gpui preset
+---@field bottom_neg_112 boolean? # gpui preset
+---@field bottom_128 boolean? # gpui preset
+---@field bottom_neg_128 boolean? # gpui preset
+---@field bottom_auto boolean? # gpui preset
+---@field bottom_px boolean? # gpui preset
+---@field bottom_neg_px boolean? # gpui preset
+---@field bottom_full boolean? # gpui preset
+---@field bottom_neg_full boolean? # gpui preset
+---@field bottom_1_2 boolean? # gpui preset
+---@field bottom_neg_1_2 boolean? # gpui preset
+---@field bottom_1_3 boolean? # gpui preset
+---@field bottom_neg_1_3 boolean? # gpui preset
+---@field bottom_2_3 boolean? # gpui preset
+---@field bottom_neg_2_3 boolean? # gpui preset
+---@field bottom_1_4 boolean? # gpui preset
+---@field bottom_neg_1_4 boolean? # gpui preset
+---@field bottom_2_4 boolean? # gpui preset
+---@field bottom_neg_2_4 boolean? # gpui preset
+---@field bottom_3_4 boolean? # gpui preset
+---@field bottom_neg_3_4 boolean? # gpui preset
+---@field bottom_1_5 boolean? # gpui preset
+---@field bottom_neg_1_5 boolean? # gpui preset
+---@field bottom_2_5 boolean? # gpui preset
+---@field bottom_neg_2_5 boolean? # gpui preset
+---@field bottom_3_5 boolean? # gpui preset
+---@field bottom_neg_3_5 boolean? # gpui preset
+---@field bottom_4_5 boolean? # gpui preset
+---@field bottom_neg_4_5 boolean? # gpui preset
+---@field bottom_1_6 boolean? # gpui preset
+---@field bottom_neg_1_6 boolean? # gpui preset
+---@field bottom_5_6 boolean? # gpui preset
+---@field bottom_neg_5_6 boolean? # gpui preset
+---@field bottom_1_12 boolean? # gpui preset
+---@field bottom_neg_1_12 boolean? # gpui preset
+---@field left_0 boolean? # gpui preset
+---@field left_neg_0 boolean? # gpui preset
+---@field left_0p5 boolean? # gpui preset
+---@field left_neg_0p5 boolean? # gpui preset
+---@field left_1 boolean? # gpui preset
+---@field left_neg_1 boolean? # gpui preset
+---@field left_1p5 boolean? # gpui preset
+---@field left_neg_1p5 boolean? # gpui preset
+---@field left_2 boolean? # gpui preset
+---@field left_neg_2 boolean? # gpui preset
+---@field left_2p5 boolean? # gpui preset
+---@field left_neg_2p5 boolean? # gpui preset
+---@field left_3 boolean? # gpui preset
+---@field left_neg_3 boolean? # gpui preset
+---@field left_3p5 boolean? # gpui preset
+---@field left_neg_3p5 boolean? # gpui preset
+---@field left_4 boolean? # gpui preset
+---@field left_neg_4 boolean? # gpui preset
+---@field left_5 boolean? # gpui preset
+---@field left_neg_5 boolean? # gpui preset
+---@field left_6 boolean? # gpui preset
+---@field left_neg_6 boolean? # gpui preset
+---@field left_7 boolean? # gpui preset
+---@field left_neg_7 boolean? # gpui preset
+---@field left_8 boolean? # gpui preset
+---@field left_neg_8 boolean? # gpui preset
+---@field left_9 boolean? # gpui preset
+---@field left_neg_9 boolean? # gpui preset
+---@field left_10 boolean? # gpui preset
+---@field left_neg_10 boolean? # gpui preset
+---@field left_11 boolean? # gpui preset
+---@field left_neg_11 boolean? # gpui preset
+---@field left_12 boolean? # gpui preset
+---@field left_neg_12 boolean? # gpui preset
+---@field left_16 boolean? # gpui preset
+---@field left_neg_16 boolean? # gpui preset
+---@field left_20 boolean? # gpui preset
+---@field left_neg_20 boolean? # gpui preset
+---@field left_24 boolean? # gpui preset
+---@field left_neg_24 boolean? # gpui preset
+---@field left_32 boolean? # gpui preset
+---@field left_neg_32 boolean? # gpui preset
+---@field left_40 boolean? # gpui preset
+---@field left_neg_40 boolean? # gpui preset
+---@field left_48 boolean? # gpui preset
+---@field left_neg_48 boolean? # gpui preset
+---@field left_56 boolean? # gpui preset
+---@field left_neg_56 boolean? # gpui preset
+---@field left_64 boolean? # gpui preset
+---@field left_neg_64 boolean? # gpui preset
+---@field left_72 boolean? # gpui preset
+---@field left_neg_72 boolean? # gpui preset
+---@field left_80 boolean? # gpui preset
+---@field left_neg_80 boolean? # gpui preset
+---@field left_96 boolean? # gpui preset
+---@field left_neg_96 boolean? # gpui preset
+---@field left_112 boolean? # gpui preset
+---@field left_neg_112 boolean? # gpui preset
+---@field left_128 boolean? # gpui preset
+---@field left_neg_128 boolean? # gpui preset
+---@field left_auto boolean? # gpui preset
+---@field left_px boolean? # gpui preset
+---@field left_neg_px boolean? # gpui preset
+---@field left_full boolean? # gpui preset
+---@field left_neg_full boolean? # gpui preset
+---@field left_1_2 boolean? # gpui preset
+---@field left_neg_1_2 boolean? # gpui preset
+---@field left_1_3 boolean? # gpui preset
+---@field left_neg_1_3 boolean? # gpui preset
+---@field left_2_3 boolean? # gpui preset
+---@field left_neg_2_3 boolean? # gpui preset
+---@field left_1_4 boolean? # gpui preset
+---@field left_neg_1_4 boolean? # gpui preset
+---@field left_2_4 boolean? # gpui preset
+---@field left_neg_2_4 boolean? # gpui preset
+---@field left_3_4 boolean? # gpui preset
+---@field left_neg_3_4 boolean? # gpui preset
+---@field left_1_5 boolean? # gpui preset
+---@field left_neg_1_5 boolean? # gpui preset
+---@field left_2_5 boolean? # gpui preset
+---@field left_neg_2_5 boolean? # gpui preset
+---@field left_3_5 boolean? # gpui preset
+---@field left_neg_3_5 boolean? # gpui preset
+---@field left_4_5 boolean? # gpui preset
+---@field left_neg_4_5 boolean? # gpui preset
+---@field left_1_6 boolean? # gpui preset
+---@field left_neg_1_6 boolean? # gpui preset
+---@field left_5_6 boolean? # gpui preset
+---@field left_neg_5_6 boolean? # gpui preset
+---@field left_1_12 boolean? # gpui preset
+---@field left_neg_1_12 boolean? # gpui preset
+---@field right_0 boolean? # gpui preset
+---@field right_neg_0 boolean? # gpui preset
+---@field right_0p5 boolean? # gpui preset
+---@field right_neg_0p5 boolean? # gpui preset
+---@field right_1 boolean? # gpui preset
+---@field right_neg_1 boolean? # gpui preset
+---@field right_1p5 boolean? # gpui preset
+---@field right_neg_1p5 boolean? # gpui preset
+---@field right_2 boolean? # gpui preset
+---@field right_neg_2 boolean? # gpui preset
+---@field right_2p5 boolean? # gpui preset
+---@field right_neg_2p5 boolean? # gpui preset
+---@field right_3 boolean? # gpui preset
+---@field right_neg_3 boolean? # gpui preset
+---@field right_3p5 boolean? # gpui preset
+---@field right_neg_3p5 boolean? # gpui preset
+---@field right_4 boolean? # gpui preset
+---@field right_neg_4 boolean? # gpui preset
+---@field right_5 boolean? # gpui preset
+---@field right_neg_5 boolean? # gpui preset
+---@field right_6 boolean? # gpui preset
+---@field right_neg_6 boolean? # gpui preset
+---@field right_7 boolean? # gpui preset
+---@field right_neg_7 boolean? # gpui preset
+---@field right_8 boolean? # gpui preset
+---@field right_neg_8 boolean? # gpui preset
+---@field right_9 boolean? # gpui preset
+---@field right_neg_9 boolean? # gpui preset
+---@field right_10 boolean? # gpui preset
+---@field right_neg_10 boolean? # gpui preset
+---@field right_11 boolean? # gpui preset
+---@field right_neg_11 boolean? # gpui preset
+---@field right_12 boolean? # gpui preset
+---@field right_neg_12 boolean? # gpui preset
+---@field right_16 boolean? # gpui preset
+---@field right_neg_16 boolean? # gpui preset
+---@field right_20 boolean? # gpui preset
+---@field right_neg_20 boolean? # gpui preset
+---@field right_24 boolean? # gpui preset
+---@field right_neg_24 boolean? # gpui preset
+---@field right_32 boolean? # gpui preset
+---@field right_neg_32 boolean? # gpui preset
+---@field right_40 boolean? # gpui preset
+---@field right_neg_40 boolean? # gpui preset
+---@field right_48 boolean? # gpui preset
+---@field right_neg_48 boolean? # gpui preset
+---@field right_56 boolean? # gpui preset
+---@field right_neg_56 boolean? # gpui preset
+---@field right_64 boolean? # gpui preset
+---@field right_neg_64 boolean? # gpui preset
+---@field right_72 boolean? # gpui preset
+---@field right_neg_72 boolean? # gpui preset
+---@field right_80 boolean? # gpui preset
+---@field right_neg_80 boolean? # gpui preset
+---@field right_96 boolean? # gpui preset
+---@field right_neg_96 boolean? # gpui preset
+---@field right_112 boolean? # gpui preset
+---@field right_neg_112 boolean? # gpui preset
+---@field right_128 boolean? # gpui preset
+---@field right_neg_128 boolean? # gpui preset
+---@field right_auto boolean? # gpui preset
+---@field right_px boolean? # gpui preset
+---@field right_neg_px boolean? # gpui preset
+---@field right_full boolean? # gpui preset
+---@field right_neg_full boolean? # gpui preset
+---@field right_1_2 boolean? # gpui preset
+---@field right_neg_1_2 boolean? # gpui preset
+---@field right_1_3 boolean? # gpui preset
+---@field right_neg_1_3 boolean? # gpui preset
+---@field right_2_3 boolean? # gpui preset
+---@field right_neg_2_3 boolean? # gpui preset
+---@field right_1_4 boolean? # gpui preset
+---@field right_neg_1_4 boolean? # gpui preset
+---@field right_2_4 boolean? # gpui preset
+---@field right_neg_2_4 boolean? # gpui preset
+---@field right_3_4 boolean? # gpui preset
+---@field right_neg_3_4 boolean? # gpui preset
+---@field right_1_5 boolean? # gpui preset
+---@field right_neg_1_5 boolean? # gpui preset
+---@field right_2_5 boolean? # gpui preset
+---@field right_neg_2_5 boolean? # gpui preset
+---@field right_3_5 boolean? # gpui preset
+---@field right_neg_3_5 boolean? # gpui preset
+---@field right_4_5 boolean? # gpui preset
+---@field right_neg_4_5 boolean? # gpui preset
+---@field right_1_6 boolean? # gpui preset
+---@field right_neg_1_6 boolean? # gpui preset
+---@field right_5_6 boolean? # gpui preset
+---@field right_neg_5_6 boolean? # gpui preset
+---@field right_1_12 boolean? # gpui preset
+---@field right_neg_1_12 boolean? # gpui preset
+---@field rounded_none boolean? # gpui preset
+---@field rounded_xs boolean? # gpui preset
+---@field rounded_sm boolean? # gpui preset
+---@field rounded_md boolean? # gpui preset
+---@field rounded_lg boolean? # gpui preset
+---@field rounded_xl boolean? # gpui preset
+---@field rounded_2xl boolean? # gpui preset
+---@field rounded_3xl boolean? # gpui preset
+---@field rounded_full boolean? # gpui preset
+---@field rounded_t_none boolean? # gpui preset
+---@field rounded_t_xs boolean? # gpui preset
+---@field rounded_t_sm boolean? # gpui preset
+---@field rounded_t_md boolean? # gpui preset
+---@field rounded_t_lg boolean? # gpui preset
+---@field rounded_t_xl boolean? # gpui preset
+---@field rounded_t_2xl boolean? # gpui preset
+---@field rounded_t_3xl boolean? # gpui preset
+---@field rounded_t_full boolean? # gpui preset
+---@field rounded_b_none boolean? # gpui preset
+---@field rounded_b_xs boolean? # gpui preset
+---@field rounded_b_sm boolean? # gpui preset
+---@field rounded_b_md boolean? # gpui preset
+---@field rounded_b_lg boolean? # gpui preset
+---@field rounded_b_xl boolean? # gpui preset
+---@field rounded_b_2xl boolean? # gpui preset
+---@field rounded_b_3xl boolean? # gpui preset
+---@field rounded_b_full boolean? # gpui preset
+---@field rounded_r_none boolean? # gpui preset
+---@field rounded_r_xs boolean? # gpui preset
+---@field rounded_r_sm boolean? # gpui preset
+---@field rounded_r_md boolean? # gpui preset
+---@field rounded_r_lg boolean? # gpui preset
+---@field rounded_r_xl boolean? # gpui preset
+---@field rounded_r_2xl boolean? # gpui preset
+---@field rounded_r_3xl boolean? # gpui preset
+---@field rounded_r_full boolean? # gpui preset
+---@field rounded_l_none boolean? # gpui preset
+---@field rounded_l_xs boolean? # gpui preset
+---@field rounded_l_sm boolean? # gpui preset
+---@field rounded_l_md boolean? # gpui preset
+---@field rounded_l_lg boolean? # gpui preset
+---@field rounded_l_xl boolean? # gpui preset
+---@field rounded_l_2xl boolean? # gpui preset
+---@field rounded_l_3xl boolean? # gpui preset
+---@field rounded_l_full boolean? # gpui preset
+---@field rounded_tl_none boolean? # gpui preset
+---@field rounded_tl_xs boolean? # gpui preset
+---@field rounded_tl_sm boolean? # gpui preset
+---@field rounded_tl_md boolean? # gpui preset
+---@field rounded_tl_lg boolean? # gpui preset
+---@field rounded_tl_xl boolean? # gpui preset
+---@field rounded_tl_2xl boolean? # gpui preset
+---@field rounded_tl_3xl boolean? # gpui preset
+---@field rounded_tl_full boolean? # gpui preset
+---@field rounded_tr_none boolean? # gpui preset
+---@field rounded_tr_xs boolean? # gpui preset
+---@field rounded_tr_sm boolean? # gpui preset
+---@field rounded_tr_md boolean? # gpui preset
+---@field rounded_tr_lg boolean? # gpui preset
+---@field rounded_tr_xl boolean? # gpui preset
+---@field rounded_tr_2xl boolean? # gpui preset
+---@field rounded_tr_3xl boolean? # gpui preset
+---@field rounded_tr_full boolean? # gpui preset
+---@field rounded_bl_none boolean? # gpui preset
+---@field rounded_bl_xs boolean? # gpui preset
+---@field rounded_bl_sm boolean? # gpui preset
+---@field rounded_bl_md boolean? # gpui preset
+---@field rounded_bl_lg boolean? # gpui preset
+---@field rounded_bl_xl boolean? # gpui preset
+---@field rounded_bl_2xl boolean? # gpui preset
+---@field rounded_bl_3xl boolean? # gpui preset
+---@field rounded_bl_full boolean? # gpui preset
+---@field rounded_br_none boolean? # gpui preset
+---@field rounded_br_xs boolean? # gpui preset
+---@field rounded_br_sm boolean? # gpui preset
+---@field rounded_br_md boolean? # gpui preset
+---@field rounded_br_lg boolean? # gpui preset
+---@field rounded_br_xl boolean? # gpui preset
+---@field rounded_br_2xl boolean? # gpui preset
+---@field rounded_br_3xl boolean? # gpui preset
+---@field rounded_br_full boolean? # gpui preset
+---@field border_0 boolean? # gpui preset
+---@field border_1 boolean? # gpui preset
+---@field border_2 boolean? # gpui preset
+---@field border_3 boolean? # gpui preset
+---@field border_4 boolean? # gpui preset
+---@field border_5 boolean? # gpui preset
+---@field border_6 boolean? # gpui preset
+---@field border_7 boolean? # gpui preset
+---@field border_8 boolean? # gpui preset
+---@field border_9 boolean? # gpui preset
+---@field border_10 boolean? # gpui preset
+---@field border_11 boolean? # gpui preset
+---@field border_12 boolean? # gpui preset
+---@field border_16 boolean? # gpui preset
+---@field border_20 boolean? # gpui preset
+---@field border_24 boolean? # gpui preset
+---@field border_32 boolean? # gpui preset
+---@field border_t_0 boolean? # gpui preset
+---@field border_t_1 boolean? # gpui preset
+---@field border_t_2 boolean? # gpui preset
+---@field border_t_3 boolean? # gpui preset
+---@field border_t_4 boolean? # gpui preset
+---@field border_t_5 boolean? # gpui preset
+---@field border_t_6 boolean? # gpui preset
+---@field border_t_7 boolean? # gpui preset
+---@field border_t_8 boolean? # gpui preset
+---@field border_t_9 boolean? # gpui preset
+---@field border_t_10 boolean? # gpui preset
+---@field border_t_11 boolean? # gpui preset
+---@field border_t_12 boolean? # gpui preset
+---@field border_t_16 boolean? # gpui preset
+---@field border_t_20 boolean? # gpui preset
+---@field border_t_24 boolean? # gpui preset
+---@field border_t_32 boolean? # gpui preset
+---@field border_b_0 boolean? # gpui preset
+---@field border_b_1 boolean? # gpui preset
+---@field border_b_2 boolean? # gpui preset
+---@field border_b_3 boolean? # gpui preset
+---@field border_b_4 boolean? # gpui preset
+---@field border_b_5 boolean? # gpui preset
+---@field border_b_6 boolean? # gpui preset
+---@field border_b_7 boolean? # gpui preset
+---@field border_b_8 boolean? # gpui preset
+---@field border_b_9 boolean? # gpui preset
+---@field border_b_10 boolean? # gpui preset
+---@field border_b_11 boolean? # gpui preset
+---@field border_b_12 boolean? # gpui preset
+---@field border_b_16 boolean? # gpui preset
+---@field border_b_20 boolean? # gpui preset
+---@field border_b_24 boolean? # gpui preset
+---@field border_b_32 boolean? # gpui preset
+---@field border_r_0 boolean? # gpui preset
+---@field border_r_1 boolean? # gpui preset
+---@field border_r_2 boolean? # gpui preset
+---@field border_r_3 boolean? # gpui preset
+---@field border_r_4 boolean? # gpui preset
+---@field border_r_5 boolean? # gpui preset
+---@field border_r_6 boolean? # gpui preset
+---@field border_r_7 boolean? # gpui preset
+---@field border_r_8 boolean? # gpui preset
+---@field border_r_9 boolean? # gpui preset
+---@field border_r_10 boolean? # gpui preset
+---@field border_r_11 boolean? # gpui preset
+---@field border_r_12 boolean? # gpui preset
+---@field border_r_16 boolean? # gpui preset
+---@field border_r_20 boolean? # gpui preset
+---@field border_r_24 boolean? # gpui preset
+---@field border_r_32 boolean? # gpui preset
+---@field border_l_0 boolean? # gpui preset
+---@field border_l_1 boolean? # gpui preset
+---@field border_l_2 boolean? # gpui preset
+---@field border_l_3 boolean? # gpui preset
+---@field border_l_4 boolean? # gpui preset
+---@field border_l_5 boolean? # gpui preset
+---@field border_l_6 boolean? # gpui preset
+---@field border_l_7 boolean? # gpui preset
+---@field border_l_8 boolean? # gpui preset
+---@field border_l_9 boolean? # gpui preset
+---@field border_l_10 boolean? # gpui preset
+---@field border_l_11 boolean? # gpui preset
+---@field border_l_12 boolean? # gpui preset
+---@field border_l_16 boolean? # gpui preset
+---@field border_l_20 boolean? # gpui preset
+---@field border_l_24 boolean? # gpui preset
+---@field border_l_32 boolean? # gpui preset
+---@field border_x_0 boolean? # gpui preset
+---@field border_x_1 boolean? # gpui preset
+---@field border_x_2 boolean? # gpui preset
+---@field border_x_3 boolean? # gpui preset
+---@field border_x_4 boolean? # gpui preset
+---@field border_x_5 boolean? # gpui preset
+---@field border_x_6 boolean? # gpui preset
+---@field border_x_7 boolean? # gpui preset
+---@field border_x_8 boolean? # gpui preset
+---@field border_x_9 boolean? # gpui preset
+---@field border_x_10 boolean? # gpui preset
+---@field border_x_11 boolean? # gpui preset
+---@field border_x_12 boolean? # gpui preset
+---@field border_x_16 boolean? # gpui preset
+---@field border_x_20 boolean? # gpui preset
+---@field border_x_24 boolean? # gpui preset
+---@field border_x_32 boolean? # gpui preset
+---@field border_y_0 boolean? # gpui preset
+---@field border_y_1 boolean? # gpui preset
+---@field border_y_2 boolean? # gpui preset
+---@field border_y_3 boolean? # gpui preset
+---@field border_y_4 boolean? # gpui preset
+---@field border_y_5 boolean? # gpui preset
+---@field border_y_6 boolean? # gpui preset
+---@field border_y_7 boolean? # gpui preset
+---@field border_y_8 boolean? # gpui preset
+---@field border_y_9 boolean? # gpui preset
+---@field border_y_10 boolean? # gpui preset
+---@field border_y_11 boolean? # gpui preset
+---@field border_y_12 boolean? # gpui preset
+---@field border_y_16 boolean? # gpui preset
+---@field border_y_20 boolean? # gpui preset
+---@field border_y_24 boolean? # gpui preset
+---@field border_y_32 boolean? # gpui preset
+-- END GENERATED gpui.StyleBase
+
+-- ===========================================================================
+-- Events
+-- ===========================================================================
+
+---Passed to `on_click`.
+---@class gpui.ClickEvent
+---@field x number
+---@field y number
+---@field click_count integer
+
+---Passed to a user command's function.
+---@class gpui.CommandEvent
+---@field name string The command name.
+---@field args string The argument string.
+---@field fargs string[] `args` split on whitespace.
+
+-- ===========================================================================
+-- Elements
+-- ===========================================================================
+
+---An immutable element description built by `gpui.ui.*`. Render returns one.
+---@class gpui.Element
+
+---@alias gpui.Child gpui.Element|string|false|nil
+
+---Options shared by every element.
+---@class gpui.ElementOpts
+---@field style gpui.Style?
+---@field on_click fun(ev: gpui.ClickEvent)? The window re-renders afterwards.
+---An id (string or integer). `*_scroll` and `active` give one automatically;
+---pass one to keep the scroll offset stable when the tree changes shape.
+---@field id string|integer?
+
+---@class gpui.ImgOpts: gpui.ElementOpts
+---A file path, or a URL containing `://`. A relative path is resolved against
+---the app's root.
+---@field src string
+---@field object_fit ("contain"|"cover"|"fill"|"scale_down"|"none")? Default `"contain"`.
+---@field grayscale boolean?
+
+---@class gpui.SvgOpts: gpui.ElementOpts
+---An SVG path, drawn in the element's `text_color`. Give the element a size.
+---@field path string
+
+---Highlight keys for a text run (gpui's `HighlightStyle`).
+---@class gpui.TextRunStyle
+---@field color gpui.Color?
+---@field background_color gpui.Color?
+---@field font_weight gpui.FontWeight?
+---@field font_style ("normal"|"italic"|"oblique")?
+---@field italic boolean?
+---@field underline (boolean|gpui.Color)?
+---@field strikethrough (boolean|gpui.Color)?
+---@field fade_out number? 0 to 1.
+
+---A text run: `{ "text", color = 0xa6e3a1, font_weight = "bold" }`.
+---@alias gpui.TextRun string|(gpui.TextRunStyle|{ [1]: string })
+
+-- ===========================================================================
+-- gpui.api
+-- ===========================================================================
+
+---@class gpui.OpenWindowOpts
+---Called on every render of the window; returns the element tree.
+---@field render fun(win: gpui.WindowId): gpui.Element|string
+---@field title string? Default `"LuaGPUI"`.
+---@field width number? Default 800.
+---@field height number? Default 600.
+
+---@class gpui.UserCommandOpts
+---@field desc string?
+---@field force boolean? Default `true`; `false` makes redefining an error.
+
+---@class gpui.CommandInfo
+---@field name string
+---@field desc string?
+
+---Low-level functions implemented in Rust (like `vim.api`).
+---@class gpui.api
+gpui.api = {}
+
+---Opens a window once the current chunk or callback returns.
+---@param opts gpui.OpenWindowOpts
+---@return gpui.WindowId
+function gpui.api.open_window(opts) end
+
+---Re-renders a window. Only needed from code gpui doesn't call back.
+---@param win gpui.WindowId
+function gpui.api.notify(win) end
+
+---Quits the app.
+function gpui.api.quit() end
+
+---The runtime path, in search order.
+---@return string[]
+function gpui.api.list_runtime_paths() end
+
+---Registers a command. `name` starts with an uppercase letter.
+---@param name string
+---@param fn fun(ev: gpui.CommandEvent): any
+---@param opts gpui.UserCommandOpts?
+function gpui.api.create_user_command(name, fn, opts) end
+
+---Runs a command and returns what its function returns.
+---@param name string
+---@param args (string|string[])?
+---@return any
+function gpui.api.exec_command(name, args) end
+
+---Removes a command.
+---@param name string
+function gpui.api.del_user_command(name) end
+
+---The registered commands.
+---@return table<string, gpui.CommandInfo>
+function gpui.api.get_commands() end
+
+-- ===========================================================================
+-- gpui.ui
+-- ===========================================================================
+
+---Element constructors.
+---@class gpui.ui
+gpui.ui = {}
+
+---Builds a `div`. `false`/`nil` children are skipped, so
+---`cond and gpui.ui.div(...)` works. A string child is text.
+---@param opts gpui.ElementOpts?
+---@param children (gpui.Child|gpui.Child[])?
+---@return gpui.Element
+function gpui.ui.div(opts, children) end
+
+---Styled text. Text keys in `opts.style` are the defaults for every run.
+---@param content string|gpui.TextRun[]
+---@param opts gpui.ElementOpts?
+---@return gpui.Element
+function gpui.ui.text(content, opts) end
+
+---An image.
+---@param opts gpui.ImgOpts
+---@return gpui.Element
+function gpui.ui.img(opts) end
+
+---An SVG icon.
+---@param opts gpui.SvgOpts
+---@return gpui.Element
+function gpui.ui.svg(opts) end
+
+-- ===========================================================================
+-- Scheduling, timers
+-- ===========================================================================
+
+---Runs `fn` on the next turn of the main loop.
+---@param fn fun()
+function gpui.schedule(fn) end
+
+---Runs `fn` after `ms` milliseconds.
+---@param fn fun()
+---@param ms integer
+function gpui.defer_fn(fn, ms) end
+
+---@class gpui.uv
+gpui.uv = {}
+
+---A timer handle, as in luv.
+---@class gpui.Timer
+local Timer = {}
+
+---Creates a timer. A started timer keeps running even when nothing
+---references it, so stop or close it.
+---@return gpui.Timer
+function gpui.uv.new_timer() end
+
+---Starts the timer: fires after `timeout` ms, then every `repeat_ms`
+---(0 fires once). Starting a started timer replaces its schedule.
+---@param timeout integer
+---@param repeat_ms integer
+---@param fn fun()
+function Timer:start(timeout, repeat_ms, fn) end
+
+---Stops the timer; `start` can be called again.
+function Timer:stop() end
+
+---Stops the timer for good; `start` is then an error.
+function Timer:close() end
+
+---True while started (a fired one-shot is inactive).
+---@return boolean
+function Timer:is_active() end
+
+---True after `close`.
+---@return boolean
+function Timer:is_closing() end
+
+-- ===========================================================================
+-- gpui.system
+-- ===========================================================================
+
+---What a process left behind.
+---@class gpui.SystemResult
+---@field code integer Exit status (0 if a signal killed it; 124 after a timeout).
+---@field signal integer Signal number (0 if none).
+---@field stdout string? `nil` when streamed or discarded.
+---@field stderr string? `nil` when streamed or discarded.
+
+---@class gpui.SystemOpts
+---@field cwd string?
+---@field env table<string, string>? Added to the environment.
+---@field clear_env boolean? The process gets only `env`.
+---`\r\n` becomes `\n` in the output.
+---@field text boolean?
+---A string written to the process's stdin (else stdin is empty).
+---@field stdin string?
+---`true` (default) collects into the result, `false` discards; a function is
+---called on the main thread for every chunk, and with `data = nil` at the end.
+---@field stdout (boolean|fun(err: string?, data: string?))?
+---@field stderr (boolean|fun(err: string?, data: string?))?
+---Milliseconds; then the process is killed and `code` is 124.
+---@field timeout integer?
+
+---A running process.
+---@class gpui.SystemObj
+---@field pid integer
+local SystemObj = {}
+
+---Kills the process (SIGKILL, the only signal supported).
+---@param signal (9|"sigkill"|"SIGKILL")?
+function SystemObj:kill(signal) end
+
+---The result. If the process is still running this works only inside
+---`gpui.async.run` (it yields); after `timeout` ms the process is killed.
+---@param timeout integer?
+---@return gpui.SystemResult
+function SystemObj:wait(timeout) end
+
+---Runs a process off the main thread, like `vim.system`. `cmd` is a list;
+---there is no shell (use `{ "sh", "-c", "..." }`). `on_exit` runs on the main
+---thread.
+---@param cmd string[]
+---@param opts gpui.SystemOpts?
+---@param on_exit fun(result: gpui.SystemResult)?
+---@return gpui.SystemObj
+function gpui.system(cmd, opts, on_exit) end
+
+-- ===========================================================================
+-- gpui.async
+-- ===========================================================================
+
+---Coroutine helpers. `sleep`, `system` and `await` work only inside
+---`gpui.async.run`.
+---@class gpui.async
+gpui.async = {}
+
+---Runs `fn(...)` as a coroutine, right away until its first wait.
+---@param fn fun(...)
+---@param ... any
+function gpui.async.run(fn, ...) end
+
+---Waits `ms` milliseconds.
+---@param ms integer
+function gpui.async.sleep(ms) end
+
+---`gpui.system`, waiting for the exit.
+---@param cmd string[]
+---@param opts gpui.SystemOpts?
+---@return gpui.SystemResult
+function gpui.async.system(cmd, opts) end
+
+---Calls `start(resume)` and waits until `resume(...)` is called, then returns
+---its arguments. Wraps any callback API.
+---@param start fun(resume: fun(...))
+---@return any ...
+function gpui.async.await(start) end
+
+---True inside a `gpui.async.run` coroutine.
+---@return boolean
+function gpui.async.running() end
