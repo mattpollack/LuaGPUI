@@ -264,6 +264,9 @@ gpui.api.exec_command("Hello", "Lua")   -- from Lua; Rust uses runtime.run_comma
 An error in the main script exits with status 1. An error in `render` is shown
 in the window, and the app keeps running.
 
+A Rust panic and a fatal LuaJIT error print a message before the process ends.
+Closing the last window, `gpui.api.quit()` and `os.exit` end it without one.
+
 ## Components
 
 A window has one `render` function, and it runs again after every change. A

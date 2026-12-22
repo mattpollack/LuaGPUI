@@ -11,7 +11,7 @@
 //!   API calls that need the app (`open_window`, `notify`, `quit`, `schedule`,
 //!   `defer_fn`) push a [`Command`] onto a queue, and every place where gpui
 //!   calls into Lua drains the queue right after the Lua call returns
-//!   ([`Runtime::flush`]). This keeps the binding free of `unsafe` and of
+//!   ([`Runtime::flush`]). This keeps the queue free of `unsafe` and of
 //!   re-entrancy hazards (Lua can't mutate the app while gpui is mid-update).
 //! * Each window's root view is a gpui `Entity<LuaView>` holding the window's
 //!   Lua `render` function; components in it have one of their own (see
@@ -155,6 +155,7 @@ impl Runtime {
     /// [`crate::Host`] instead.
     pub fn new(root: Option<&Path>) -> mlua::Result<Self> {
         let lua = Lua::new();
+        print_lua_panics(&lua)?;
         let shared: SharedRef = Rc::default();
         lua.set_app_data(shared.clone());
         crate::api::install(&lua)?;
@@ -398,7 +399,7 @@ impl Runtime {
             if let Err(e) = task.await {
                 let failed = shared.borrow_mut().opening.remove(&id);
                 drop(failed);
-                eprintln!("luagpui: failed to open window: {e:#}");
+                print_err!("luagpui: failed to open window: {e:#}");
             }
         })
         .detach();
@@ -406,9 +407,54 @@ impl Runtime {
     }
 }
 
+/// `eprintln!`, except that it doesn't panic if stderr can't be written, e.g.
+/// because it is a pipe that nobody reads any more. gpui calls us from system
+/// callbacks, where a panic aborts the app, here without a word.
+macro_rules! print_err {
+    ($($arg:tt)*) => {{
+        // Tests want the captured output.
+        #[cfg(test)]
+        eprintln!($($arg)*);
+        #[cfg(not(test))]
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), $($arg)*);
+        }
+    }};
+}
+pub(crate) use print_err;
+
+/// LuaJIT calls `exit(1)` on an error that no protected call can catch, such
+/// as running out of memory in the wrong place. The app would vanish silently:
+/// mlua sets no panic function, unlike LuaJIT's `luaL_newstate`. This does.
+fn print_lua_panics(lua: &Lua) -> mlua::Result<()> {
+    unsafe extern "C-unwind" fn panic(state: *mut mlua::lua_State) -> std::ffi::c_int {
+        // SAFETY: Lua passes its state with the error message on top. Reading
+        // it converts and allocates nothing if it is a string.
+        let message = unsafe {
+            if mlua::ffi::lua_type(state, -1) == mlua::ffi::LUA_TSTRING {
+                let text = mlua::ffi::lua_tolstring(state, -1, std::ptr::null_mut());
+                std::ffi::CStr::from_ptr(text).to_string_lossy()
+            } else {
+                "(no message)".into()
+            }
+        };
+        print_err!("luagpui: fatal Lua error outside a protected call, exiting: {message}");
+        0
+    }
+    // SAFETY: `lua_atpanic` only stores the function: it raises no error, and
+    // the state isn't kept.
+    unsafe {
+        lua.exec_raw((), |state| {
+            mlua::ffi::lua_atpanic(state, panic);
+        })
+    }
+}
+
 /// Prints a Lua error (message + traceback, which mlua includes) to stderr.
+/// Never panics, even if stderr is closed.
 pub fn report_error(context: &str, err: &mlua::Error) {
-    eprintln!("luagpui: error in {context}:\n{err}\n");
+    print_err!("luagpui: error in {context}:\n{err}\n");
     #[cfg(test)]
     REPORTED.with(|r| r.borrow_mut().push(format!("{context}: {err}")));
 }
