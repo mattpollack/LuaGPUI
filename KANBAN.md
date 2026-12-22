@@ -30,12 +30,6 @@ the block is lifted.
 ## In Progress
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
   Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload.
-- [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
-  Worker luagpui-mouse-keyboard-f-4da6: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
-
-## Review
-
-## Done
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
