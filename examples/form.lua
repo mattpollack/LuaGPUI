@@ -84,7 +84,7 @@ local function render()
   children[#children + 1] = gpui.ui.div({ style = { flex = true, gap = 2, items_center = true } }, {
     button("Clear", { id = "clear", tab_index = 2, on_click = clear }),
     button("Send", { id = "send", tab_index = 1, on_click = send },
-      { bg = 0x89b4fa, text_color = 0x1e1e2e }),
+      { bg = 0x89b4fa, border_color = 0x89b4fa, text_color = 0x1e1e2e }),
     button("?", { id = "help", tab_stop = false, on_click = function() show_help = not show_help end }),
     gpui.ui.text(status, { style = { ml = 2, flex_1 = true, min_w = 0, text_sm = true, text_color = 0xa6adc8 } }),
   })

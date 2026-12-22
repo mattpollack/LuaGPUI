@@ -5,17 +5,22 @@ local state = require("files.state")
 
 --- Completes a path of a directory. `path` is all that was typed of it, and may
 --- contain spaces; the completions replace only `arglead`, its last word.
+--- Like the list, it ignores case, both to match and to sort.
 local function complete_dir(path, arglead)
   local parent = path:match("^.*/") or ""
-  local start = path:sub(#parent + 1)
+  local start = path:sub(#parent + 1):lower()
   local found = {}
   for _, entry in ipairs(gpui.fs.readdir_sync(gpui.fs.abspath(parent, state.data.dir), { follow = true }) or {}) do
     local hidden = entry.name:sub(1, 1) == "." and start:sub(1, 1) ~= "."
-    if entry.type == "directory" and not hidden and entry.name:sub(1, #start) == start then
+    if entry.type == "directory" and not hidden and entry.name:sub(1, #start):lower() == start then
       found[#found + 1] = (parent .. entry.name .. "/"):sub(#path - #arglead + 1)
     end
   end
-  table.sort(found)
+  table.sort(found, function(a, b)
+    local a_lower, b_lower = a:lower(), b:lower()
+    if a_lower ~= b_lower then return a_lower < b_lower end
+    return a < b
+  end)
   return found
 end
 

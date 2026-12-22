@@ -7,6 +7,7 @@ local listing = require("files.listing")
 local theme = require("files.theme")
 
 local MAX_LINES, MAX_BYTES, MAX_COLUMNS = 200, 64 * 1024, 500
+local BACKING = 0x9399a8   -- behind images: both black and white drawings show on it
 local DELAY = 60   -- ms, so that holding "j" doesn't read a file per row
 
 --- The first lines of `data`, ready to show, and whether there is more.
@@ -53,12 +54,12 @@ end
 local function image_body(self, props)
   return gpui.ui.div({ style = { flex_1 = true, min_h = 0, p = 4 } }, {
     gpui.ui.img({
-      src = props.path, object_fit = "scale_down", style = { size_full = true },
+      src = props.path, object_fit = "scale_down", style = { size_full = true, bg = BACKING },
       on_error = function(ev) self.problem = ev.message end,
       -- Not an image, whatever its name says, or gone since the last refresh.
       fallback = gpui.ui.div({
         style = { size_full = true, flex = true, flex_col = true, gap = 3, items_center = true,
-                  justify_center = true, text_center = true, text_color = theme.muted },
+                  justify_center = true, text_center = true, text_color = theme.muted, bg = theme.panel },
       }, {
         listing.icon(props.entry, "72px"),
         gpui.ui.text("This image can't be shown", { style = { text_color = theme.text } }),
