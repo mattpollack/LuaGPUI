@@ -22,22 +22,23 @@ the block is lifted.
 
 ## Backlog
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-- [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
-  Next: brief ready (mouse handlers, focus, gpui.keymap.set); waiting for a free session slot (global limit 10).
 - [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
 - [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
 - [ ] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
 - [ ] **T-014** Example Lua apps: counter, todo list, file browser
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
+  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
-- [ ] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
-  Worker luagpui-async-timers-and-ba86: gpui.uv timers, gpui.system (vim.system-like), gpui.async coroutines.
+- [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
+  Worker: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
 
 ## Review
 
 ## Done
+- [x] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
+  gpui.uv.new_timer, gpui.system (vim.system-like, std threads → main thread via channel), gpui.async.run/sleep/system/await; all Lua windows re-render after async callbacks. Merged 2026-12-22.
 - [x] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
   Nearly all Styled keys + gpui shorthand names (p_4, rounded_tl_md), hover/active, gpui.ui.text/img/svg, examples/styles.lua. Lead fixed img/svg root under Host at merge. Merged 2026-12-22.
 - [x] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
