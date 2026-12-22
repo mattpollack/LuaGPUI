@@ -35,17 +35,6 @@ local function run_sequence()
   end)
 end
 
-local function button(label, on_click)
-  return gpui.ui.div({
-    style = {
-      px = 4, py = 2, rounded_md = true, cursor_pointer = true,
-      bg = 0x89b4fa, text_color = 0x1e1e2e,
-      hover = { bg = 0xb4befe },
-    },
-    on_click = on_click,
-  }, { label })
-end
-
 gpui.api.open_window({
   title = "Async",
   width = 560,
@@ -54,13 +43,12 @@ gpui.api.open_window({
     return gpui.ui.div({
       style = {
         flex = true, flex_col = true, gap = 4, size = "full", p = 6,
-        bg = 0x1e1e2e, text_color = 0xcdd6f4,
       },
     }, {
       gpui.ui.text(now, { style = { text_3xl = true, font_family = "Menlo" } }),
       gpui.ui.div({ style = { flex = true, gap = 2 } }, {
-        button("Run uname -a", run_uname),
-        button("Run a coroutine", run_sequence),
+        gpui.ui.button({ label = "Run uname -a", on_click = run_uname }),
+        gpui.ui.button({ label = "Run a coroutine", on_click = run_sequence }),
       }),
       gpui.ui.text(uname, { style = { text_sm = true, font_family = "Menlo" } }),
       gpui.ui.text(table.concat(steps, " → "), { style = { text_sm = true } }),

@@ -45,57 +45,40 @@ end
 
 local function field_row(index, field)
   local id = field.id
-  local message = errors[id] or (focused == id and field.hint) or ""
-  return gpui.ui.div({ style = { flex = true, flex_col = true, gap = 1 } }, {
-    gpui.ui.text(field.label, { style = { font_weight = "semibold",
-      text_color = focused == id and 0x89b4fa or 0xcdd6f4 } }),
-    gpui.ui.input({
-      id = id, value = form[id], placeholder = field.placeholder,
-      multiline = field.multiline, rows = field.multiline and 4 or nil,
-      style = { px = 3, py = 1.5, rounded_md = true, bg = 0x313244, border_1 = true,
-                border_color = errors[id] and 0xf38ba8 or 0x45475a, focus = { border_color = 0x89b4fa } },
-      on_change = function(ev) form[id], errors[id] = ev.value, nil end,
-      on_submit = function()
-        if field.multiline then send() else gpui.api.focus(win, fields[index + 1].id) end
-      end,
-      on_focus = function() focused = id end,
-      on_blur = function(ev)
-        focused = nil
-        if ev.value ~= "" then errors[id] = field.check(ev.value) end
-      end,
-    }),
-    gpui.ui.div({ style = { h = "18px", text_sm = true, text_color = errors[id] and 0xf38ba8 or 0x7f849c } },
-      { message }),
+  return gpui.ui.text_field({
+    id = id, label = field.label, value = form[id], placeholder = field.placeholder,
+    multiline = field.multiline, rows = field.multiline and 4 or nil,
+    -- A space keeps the place of the line below the field.
+    error = errors[id], hint = focused == id and field.hint or " ",
+    on_change = function(ev) form[id], errors[id] = ev.value, nil end,
+    on_submit = function()
+      if field.multiline then send() else gpui.api.focus(win, fields[index + 1].id) end
+    end,
+    on_focus = function() focused = id end,
+    on_blur = function(ev)
+      focused = nil
+      if ev.value ~= "" then errors[id] = field.check(ev.value) end
+    end,
   })
-end
-
-local function button(label, opts, style)
-  local base = { px = 4, py = 1.5, rounded_md = true, cursor_pointer = true, bg = 0x45475a,
-                 border_1 = true, border_color = 0x45475a, hover = { opacity = 0.85 },
-                 focus = { border_color = 0xf5e0dc } }
-  for key, value in pairs(style or {}) do base[key] = value end
-  opts.style, opts.focusable = base, true
-  return gpui.ui.div(opts, { label })
 end
 
 local function render()
   local children = {}
   for index, field in ipairs(fields) do children[index] = field_row(index, field) end
   children[#children + 1] = gpui.ui.div({ style = { flex = true, gap = 2, items_center = true } }, {
-    button("Clear", { id = "clear", tab_index = 2, on_click = clear }),
-    button("Send", { id = "send", tab_index = 1, on_click = send },
-      { bg = 0x89b4fa, border_color = 0x89b4fa, text_color = 0x1e1e2e }),
-    button("?", { id = "help", tab_stop = false, on_click = function() show_help = not show_help end }),
-    gpui.ui.text(status, { style = { ml = 2, flex_1 = true, min_w = 0, text_sm = true, text_color = 0xa6adc8 } }),
+    gpui.ui.button({ id = "clear", label = "Clear", tab_index = 2, on_click = clear }),
+    gpui.ui.button({ id = "send", label = "Send", variant = "primary", tab_index = 1, on_click = send }),
+    gpui.ui.button({ id = "help", label = "?", variant = "ghost", tab_stop = false, tooltip = "Keys",
+                     on_click = function() show_help = not show_help end }),
+    gpui.ui.text(status, { style = { ml = 2, flex_1 = true, min_w = 0, text_sm = true, text_color = "@muted" } }),
   })
   children[#children + 1] = show_help and gpui.ui.text(
     "tab: next field. enter: next field, or a new line in the notes. cmd-enter: send. cmd-z: undo.",
-    { style = { text_sm = true, text_color = 0xa6adc8 } })
+    { style = { text_sm = true, text_color = "@muted" } })
   return gpui.ui.div({
-    style = { flex = true, flex_col = true, gap = 2, p = 5, size_full = true,
-              bg = 0x1e1e2e, text_color = 0xcdd6f4 },
+    style = { flex = true, flex_col = true, gap = 2, p = 5, size_full = true },
   }, children)
 end
 
-win = gpui.api.open_window({ title = "Form", width = 460, height = 520, render = render })
+win = gpui.api.open_window({ title = "Form", width = 460, height = 500, render = render })
 clear()

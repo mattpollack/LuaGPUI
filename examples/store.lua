@@ -37,23 +37,22 @@ end
 
 -- Views.
 
-local function button(label, on_click)
-  return gpui.ui.div({
-    style = { px = 3, py = 1, rounded_md = true, cursor_pointer = true,
-              bg = 0x89b4fa, text_color = 0x1e1e2e, active = { opacity = 0.8 } },
-    on_click = function()
-      on_click()
-      return false    -- the store re-renders what depends on it
-    end,
-  }, { label })
+local function button(opts)
+  local on_click = opts.on_click
+  opts.on_click = function()
+    on_click()
+    return false    -- the store re-renders what depends on it
+  end
+  return gpui.ui.button(opts)
 end
 
 local function box(self, children)
   self.renders = (self.renders or 0) + 1
   children[#children + 1] = gpui.ui.text("rendered " .. self.renders .. "x",
-    { style = { text_sm = true, text_color = 0x7f849c } })
+    { style = { text_sm = true, text_color = "@muted" } })
   return gpui.ui.div({
-    style = { flex = true, items_center = true, gap = 3, p = 3, rounded_md = true, bg = 0x313244 },
+    style = { flex = true, items_center = true, gap = 3, p = 3, rounded_md = true,
+              bg = "@surface", border_1 = true, border_color = "@border" },
   }, children)
 end
 
@@ -62,11 +61,12 @@ local Products = gpui.component({
   render = function(self)    -- reads `cart`
     local rows = {}
     for i, product in ipairs(PRODUCTS) do
+      local in_cart = (shop.cart[product.name] or 0) > 0
       rows[i] = gpui.ui.div({ style = { flex = true, items_center = true, gap = 2 } }, {
         gpui.ui.text(product.name .. ", " .. product.price .. " €", { style = { w = 24 } }),
-        button("-", function() add(product.name, -1) end),
+        button({ label = "−", size = "sm", disabled = not in_cart, on_click = function() add(product.name, -1) end }),
         gpui.ui.text(tostring(shop.cart[product.name] or 0), { style = { w = 6, text_center = true } }),
-        button("+", function() add(product.name, 1) end),
+        button({ label = "+", size = "sm", on_click = function() add(product.name, 1) end }),
       })
     end
     return box(self, { gpui.ui.div({ style = { flex = true, flex_col = true, gap = 2 } }, rows) })
@@ -89,26 +89,31 @@ local Discount = gpui.component({
   name = "Discount",
   render = function(self)    -- reads `discount`
     return box(self, {
-      button(shop.discount and "Remove 10% off" or "10% off", function() shop.discount = not shop.discount end),
+      gpui.ui.switch({ label = "10% off", checked = shop.discount, on_change = function(on)
+        shop.discount = on
+        return false
+      end }),
     })
   end,
 })
 
 local Status = gpui.component({
   name = "Status",
-  render = function(self)    -- reads `status`
-    return box(self, { button("Order", order), shop.status })
+  render = function(self)    -- reads `status` and `ordering`
+    return box(self, {
+      button({ label = "Order", variant = "primary", disabled = shop.ordering, on_click = order }),
+      shop.status,
+    })
   end,
 })
 
 gpui.api.open_window({
   title = "Store",
   width = 460,
-  height = 380,
+  height = 400,
   render = function()
     return gpui.ui.div({
-      style = { flex = true, flex_col = true, gap = 2, p = 4, size = "full",
-                bg = 0x1e1e2e, text_color = 0xcdd6f4 },
+      style = { flex = true, flex_col = true, gap = 2, p = 4, size = "full" },
     }, { Products(), Total(), Discount(), Status() })
   end,
 })

@@ -28,12 +28,6 @@ local styles = {
   title = gpui.style({ text_sm = true, font_weight = "semibold", text_color = "@muted" }),
   row = gpui.style({ flex = true, flex_wrap = true, gap = 2, items_center = true }),
   panel = gpui.style({ p = 3, rounded_lg = true, bg = "@surface", border_1 = true, border_color = "@border" }),
-  button = gpui.style({ px = 3, py = 1, rounded_md = true, cursor = "pointer", border_1 = true,
-                        border_color = "@border", bg = "@control",
-                        hover = { bg = "@control_hover" }, active = { bg = "@control_active" },
-                        focus = { border_color = "@focus" } }),
-  primary = gpui.style({ bg = "@accent", border_color = "@accent", text_color = "@on_accent",
-                         hover = { bg = "@accent_hover" }, active = { opacity = 0.8 } }),
 }
 
 local function section(title, children)
@@ -44,17 +38,15 @@ local function section(title, children)
 end
 
 local function button(id, label, selected, on_click)
-  return ui.div({
-    id = id, focusable = true, on_click = on_click,
-    style = { styles.button, selected and styles.primary },
-  }, { label })
+  return ui.button({ id = id, label = label, size = "sm", variant = selected and "primary" or "default",
+                     on_click = on_click })
 end
 
 -- What each color is for. `on`: the color of text that goes on it.
 local COLORS = {
   { "Surfaces", { "background", "surface", "error_surface", "border", "text_selection", "on_accent" } },
   { "Rows and controls", { "hover", "selected", "control", "control_hover", "control_active" } },
-  { "Fills", { "accent", "accent_hover", "focus", "error", "warning", "success" }, on = "@on_accent" },
+  { "Fills", { "accent", "accent_hover", "focus", "error", "error_hover", "control_border", "warning", "success" }, on = "@on_accent" },
   { "Text", { "text", "muted", "accent", "error", "warning", "success", "brand" }, text = true },
 }
 
@@ -85,17 +77,9 @@ local function samples()
   return ui.div({ style = { flex = true, gap = 3 } }, {
     ui.div({ style = { styles.panel, flex_1 = true, flex = true, flex_col = true, gap = 1, text_sm = true } }, rows),
     ui.div({ style = { styles.panel, flex_1 = true, flex = true, flex_col = true, gap = 2, text_sm = true } }, {
-      ui.input({
-        id = "input", value = draft, placeholder = "A placeholder",
-        style = { px = 2, py = 1, rounded_md = true, bg = "@background", border_1 = true,
-                  border_color = "@border", focus = { border_color = "@focus" } },
-        on_change = function(ev) draft = ev.value end,
-      }),
-      ui.input({
-        id = "empty", placeholder = "A placeholder",
-        style = { px = 2, py = 1, rounded_md = true, bg = "@background", border_1 = true,
-                  border_color = "@border", focus = { border_color = "@focus" } },
-      }),
+      ui.text_field({ id = "input", value = draft, placeholder = "A placeholder",
+                      on_change = function(ev) draft = ev.value end }),
+      ui.text_field({ id = "empty", placeholder = "A placeholder" }),
       ui.text({
         "Runs: ", { "saved", color = "@success" }, ", ", { "late", color = "@warning" }, ", ",
         { "failed", color = "@error", underline = "@error" }, ", ",

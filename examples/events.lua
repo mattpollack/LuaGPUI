@@ -24,13 +24,13 @@ local function log_key(text)
 end
 
 local function panel(style, children)
-  local base = { p = 3, rounded_md = true, bg = 0x313244, border_1 = true, border_color = 0x45475a }
+  local base = { p = 3, rounded_md = true, bg = "@surface", border_1 = true, border_color = "@border" }
   for k, v in pairs(style) do base[k] = v end
   return { style = base }, children
 end
 
 local function mouse_box()
-  local opts, children = panel({ h = "110px", hover = { bg = 0x3b3d52 } }, {
+  local opts, children = panel({ h = "110px", hover = { bg = "@hover" } }, {
     mouse.hovered and ("mouse at %d, %d"):format(mouse.x, mouse.y) or "move the mouse here",
     "last button: " .. mouse.last,
     ("scrolled: %d px"):format(mouse.scroll),
@@ -49,7 +49,7 @@ local function mouse_box()
 end
 
 local function key_box(id)
-  local opts, children = panel({ flex_1 = true, focus = { border_color = 0x89b4fa } },
+  local opts, children = panel({ flex_1 = true, focus = { border_color = "@focus" } },
     { "key box '" .. id .. "'" })
   opts.id = id
   opts.focusable = true
@@ -63,7 +63,7 @@ end
 
 local function drag_row()
   -- text_sm: the element under the mouse is not in the window's tree, so it inherits nothing.
-  local card = { px = 3, py = 2, rounded_md = true, bg = 0xf9e2af, text_color = 0x1e1e2e, text_sm = true }
+  local card = { px = 3, py = 2, rounded_md = true, bg = "@warning", text_color = "@on_accent", text_sm = true }
   local opts, children = panel({ flex_1 = true }, { dropped })
   opts.on_drop = function(ev) dropped = "got the " .. ev.value.name end
   return gpui.ui.div({ style = { flex = true, gap = 3, items_center = true } }, {
@@ -84,15 +84,14 @@ local win = gpui.api.open_window({
   render = function()
     return gpui.ui.div({
       style = {
-        flex = true, flex_col = true, gap = 3, p = 4, size = "full",
-        bg = 0x1e1e2e, text_color = 0xcdd6f4, text_sm = true,
+        flex = true, flex_col = true, gap = 3, p = 4, size = "full", text_sm = true,
       },
     }, {
       mouse_box(),
       gpui.ui.div({ style = { flex = true, gap = 3 } }, { key_box("one"), key_box("two") }),
       gpui.ui.div({ style = { h = "130px" } }, { #keys > 0 and table.concat(keys, "\n") or "no keys yet" }),
       drag_row(),
-      show_help and gpui.ui.div(panel({ bg = 0x45475a }, {
+      show_help and gpui.ui.div(panel({ bg = "@control" }, {
         "cmd-k: toggle this panel",
         "ctrl-k ctrl-c: clear the key log",
         "f2 / f3: focus a key box; escape in a key box: unfocus",
