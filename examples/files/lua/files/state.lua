@@ -141,6 +141,7 @@ end
 
 function M.toggle_hidden()
   S.hidden = not S.hidden
+  gpui.menu.update("hidden", { checked = S.hidden })
   refilter(selected_name())
 end
 
