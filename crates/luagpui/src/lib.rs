@@ -12,13 +12,16 @@ pub mod command;
 pub mod component;
 pub mod element;
 mod events;
+mod focus;
 pub mod fs;
 mod fs_path;
+mod history;
 pub mod host;
 mod image;
 pub mod input;
 pub mod keymap;
 pub mod list;
+mod overlay;
 pub mod plugin;
 pub mod reload;
 pub mod runtime;
@@ -26,6 +29,7 @@ pub mod store;
 pub mod style;
 pub mod system;
 mod text;
+mod text_layout;
 pub mod timer;
 pub mod view;
 pub mod watch;
@@ -39,11 +43,17 @@ mod event_tests;
 #[cfg(test)]
 mod example_tests;
 #[cfg(test)]
+mod focus_tests;
+#[cfg(test)]
 mod fs_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod input_tests;
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

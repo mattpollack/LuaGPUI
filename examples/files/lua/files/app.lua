@@ -51,13 +51,7 @@ end
 
 local function status_bar(s)
   local left
-  if s.prompt then
-    left = gpui.ui.input({
-      id = "prompt", placeholder = "Command, e.g. Cd ~/Documents",
-      style = { theme.input, flex_1 = true },
-      on_submit = function(ev) state.run_command(ev.value) end,
-    })
-  elseif s.error then
+  if s.error then
     left = gpui.ui.text(s.error, { style = { theme.line, text_color = theme.error } })
   else
     local text = ("%d of %d entries"):format(#s.shown, #s.entries)

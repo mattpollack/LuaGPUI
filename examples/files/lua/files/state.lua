@@ -19,7 +19,6 @@ if not S then
     hidden = false,    -- show dotfiles
     loading = nil,     -- the path being read
     error = nil,       -- shown in the status bar
-    prompt = false,    -- the ":" command line is open
     request = 0,       -- counts reads, so that only the latest one counts
   })
   gpui.g.files = S
@@ -132,31 +131,12 @@ function M.focus_filter()
 end
 
 function M.focus_list()
-  S.prompt = false
   gpui.api.focus(S.win, "root")
 end
 
-function M.open_prompt()
-  S.prompt, S.error = true, nil
-  gpui.api.focus(S.win, "prompt")
-end
-
---- Escape: closes the command line, or clears the filter.
-function M.escape()
-  if not S.prompt then M.set_filter("") end
+function M.clear_filter()
+  M.set_filter("")
   M.focus_list()
-end
-
---- Runs a command line such as "Cd ~/Documents".
-function M.run_command(line)
-  M.focus_list()
-  local name, args = line:match("^[%s:]*(%S+)%s*(.-)%s*$")
-  if not name then return end
-  if not gpui.api.get_commands()[name] then
-    S.error = "Not a command: " .. name
-    return
-  end
-  gpui.api.exec_command(name, args)
 end
 
 return M

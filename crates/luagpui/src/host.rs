@@ -44,6 +44,7 @@ pub struct Host {
     setup: Vec<Setup>,
     watch: bool,
     args: Vec<String>,
+    image_cache_bytes: Option<u64>,
 }
 
 impl Host {
@@ -128,11 +129,22 @@ impl Host {
         self
     }
 
+    /// Limits the decoded pictures `gpui.ui.img` keeps in memory, in bytes
+    /// (width × height × 4). The default is 256 MB. Lua can change it with
+    /// `gpui.api.set_image_cache`. See [`crate::image`].
+    pub fn image_cache_bytes(mut self, bytes: u64) -> Self {
+        self.image_cache_bytes = Some(bytes);
+        self
+    }
+
     /// Creates the Lua state with the `gpui` global, the runtime path and the
     /// host's modules and functions. Runs no Lua files: see
     /// [`attach`](Self::attach) for that.
     pub fn build(self) -> mlua::Result<Runtime> {
         let rt = Runtime::new(None)?;
+        if let Some(bytes) = self.image_cache_bytes {
+            rt.shared.borrow_mut().images.set_max_bytes(bytes);
+        }
         let mut paths = Vec::new();
         if let Some(dir) = self.init_path().as_deref().and_then(Path::parent) {
             paths.push(dir.to_path_buf());

@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -57,6 +57,7 @@ cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on
 cargo run -p luagpui-cli -- examples/store.lua      # components that share a store
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
+cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur, a multi-line input
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
@@ -69,7 +70,8 @@ cargo bench -p luagpui-bench                       # what Lua costs: see docs/pe
 **A complete app.** `examples/files/` is a file browser in plain Lua, laid out
 like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
 and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
-one). It lists directories with `gpui.fs` in a virtualized list, previews text
+one in the built-in [command line](#command-line-and-pickers), or `cmd-shift-p` for
+the palette). It lists directories with `gpui.fs` in a virtualized list, previews text
 and images, uses components for the panes and rows, and keeps its
 state in a [store](#shared-state) in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
@@ -108,16 +110,20 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
 | `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `fallback`, `loading`, `on_error` (see [Images](#images)), the [element options](#events). |
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
-| `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
+| `gpui.ui.input(opts?) -> element` | A text field, of one or more lines. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
+| `gpui.ui.select(items, opts, on_choice)` | Lets the user pick an item, like `vim.ui.select`. See [Command line and pickers](#command-line-and-pickers). |
+| `gpui.ui.input_prompt(opts, on_confirm)` | Asks for a line of text, like `vim.ui.input`. |
+| `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
+| `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.style(style) -> style` | A style that is checked and converted once, to share between elements. See [Shared styles](#shared-styles). |
 | `gpui.store(initial?) -> store` | Shared state that re-renders what reads it. See [Shared state](#shared-state). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
-| `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
+| `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, `complete` (see [Command line and pickers](#command-line-and-pickers)), and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
 | `gpui.api.del_user_command(name)` | Removes a command. |
-| `gpui.api.get_commands() -> { [name] = { name, desc } }` | The registered commands. |
+| `gpui.api.get_commands() -> { [name] = { name, desc, complete } }` | The registered commands. |
 | `gpui.api.reload(module?)` | Reloads one module, or every loaded Lua file. See [Hot reload](#hot-reload). |
 | `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. The only event so far is `"LuaReload"`. |
 | `gpui.api.del_autocmd(id)` | Removes an autocmd. |
@@ -450,6 +456,19 @@ picture stays until the new one is there, and is then freed. LuaGPUI doesn't
 watch the file: call `gpui.api.notify(win)` when you know that it changed (and
 `self:notify()` in a [component](#components) that shows it).
 
+**Memory.** Decoded pictures stay in memory and on the GPU up to a limit of
+256 MB (width × height × 4 per frame). Over it, the least recently used pictures
+that a window drew in its last frame are freed, and load again if shown again, so
+browsing a folder of photos doesn't grow without bound. A frame's own pictures
+are never freed, so one that needs more than the limit still draws. Change the
+limit with `gpui.api.set_image_cache({ max_bytes = 64e6 })`, or in Rust with
+`Host::image_cache_bytes(n)`.
+
+**SVG files.** `gpui.ui.svg` also notices an overwritten file (by time and size)
+when the element is built, and draws the new icon. The file is read by LuaGPUI
+and given to gpui as data, so the icon's old rasterisations stay in gpui's glyph
+atlas until the window closes; they are small, one per size and version.
+
 **URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
 there an image from a URL fails with an error. A host can set one with
 `cx.set_http_client`. An image from a URL is loaded once.
@@ -515,13 +534,39 @@ options, besides `style`:
 | `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
 | `focusable` | `true`: the element can have keyboard focus. |
+| `tab_index`, `tab_stop` | The place in the [tab order](#events) (an integer, default 0), and `false` to leave the element out of it. `tab_index` makes the element `focusable`. |
+| `on_focus(ev)`, `on_blur(ev)` | The element itself (not one inside it) got or lost keyboard focus. For an input, `ev.value` is its text. |
 | `on_key_down(ev)`, `on_key_up(ev)` | `key, key_char, modifiers, is_held`. `key` is named as in key bindings (`"a"`, `"enter"`); `key_char` is the text it types, or `nil`; `is_held` is `true` for key repeats. |
 | `key_context` | Names this part of the window for [key bindings](#key-bindings). |
 
 `x` and `y` are pixels from the window's top left corner. `button` is
 `"left"`, `"right"`, `"middle"`, `"back"` or `"forward"`. `modifiers` is
 `{ shift, ctrl, alt, cmd, fn }`, all booleans (`platform` is the same as
-`cmd`). Events bubble: nested elements' handlers all run, innermost first.
+`cmd`).
+
+**Bubbling.** By default, an event goes to the innermost element that has a
+handler for it, and then to all the elements around it. As in the DOM,
+`ev:stop_propagation()` ends that:
+
+```lua
+gpui.ui.div({ on_click = function() open(item) end }, {
+  gpui.ui.div({ on_click = function(ev) ev:stop_propagation(); delete(item) end }, { "x" }),
+})
+```
+
+`on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_scroll_wheel`,
+`on_key_down` and `on_key_up` have it. The other events don't bubble; a drop
+goes to the innermost element with `on_drop`. Stopping an event also keeps gpui
+and the input from acting on it:
+
+- `on_mouse_down`: the elements around this one are neither focused nor clicked.
+  This one still is.
+- `on_scroll_wheel`: the elements around this one don't scroll.
+- `on_key_down`: tab doesn't move the focus, and in an input's own handler, the
+  input doesn't get the key. Key bindings run before `on_key_down`, so it can't
+  stop those.
+- `on_click` comes before `on_mouse_up`, because both are the release of the
+  button. Stopping it skips `on_mouse_up`, on the same element too.
 
 **Re-rendering.** The window re-renders after a handler runs, unless the
 handler returns `false`. Do that in frequent events that changed nothing:
@@ -542,10 +587,12 @@ the exception: its return value is the drag's value, and it always re-renders.
 
 **Focus.** Keys go to the focused element, then to its ancestors. With nothing
 focused, no element gets them, not even the window's root. Clicking a
-`focusable` element focuses it, and so does `gpui.api.focus(win, id)`, which
-takes effect with the next render: it may be called right after `open_window`,
-or together with the state change that makes the element appear. Focus follows
-the element's `id`, and is lost when a render leaves the element out.
+`focusable` element focuses it, and so does `gpui.api.focus(win, id)`. The very
+next key already goes to the new element. If the window doesn't show the
+element yet, it gets the focus with the next render, so `focus` may be called
+right after `open_window`, or together with the state change that makes the
+element appear. Focus follows the element's `id`, and is lost when a render
+leaves the element out.
 
 ```lua
 gpui.ui.div({ id = "name", focusable = true,
@@ -555,6 +602,20 @@ gpui.ui.div({ id = "name", focusable = true,
     elseif ev.key_char and not ev.modifiers.cmd then name = name .. ev.key_char end
   end }, { name })
 ```
+
+**Tab order.** Tab and shift-tab move the focus through the window's
+`focusable` elements and inputs, and around at the ends; with nothing focused,
+to the first or last one. The order is that of the tree. `tab_index` changes
+it: elements with a lower number come first, negative ones included (unlike in
+HTML), and equal numbers keep the order of the tree. With `tab_stop = false`,
+tab skips an element, but it can still be clicked and focused. In a list, only
+the visible rows take part. A key binding of `tab` wins, and so does an
+`on_key_down` that stops the event.
+
+**Focus events.** When the focus moves, `on_blur` of the old element runs before
+`on_focus` of the new one, both after the next frame is drawn. An element that a
+render leaves out gets its `on_blur` too. When the window stops being the active
+one, the focused element gets `on_blur`, and `on_focus` when it is active again.
 
 ## Text input
 
@@ -569,15 +630,17 @@ gpui.ui.input({
 })
 ```
 
-`gpui.ui.input(opts)` is a single-line text field. It takes the
-[element options](#events), and:
+`gpui.ui.input(opts)` is a text field, of one line unless `multiline = true`. It
+takes the [element options](#events), and:
 
 | Option | |
 | --- | --- |
 | `value` | The text (a string or number), see below. |
 | `placeholder` | Shown, dimmed, while the input is empty. |
 | `on_change(ev)` | The user edited the text. `ev.value` is the new text. |
-| `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. |
+| `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. With `multiline`, it is cmd-enter (ctrl-enter outside macOS). |
+| `multiline` | `true`: the text can have more than one line, see below. |
+| `rows` | The height of a `multiline` input, in lines of text. Default 3. |
 
 **Who holds the text.** The input does, for as long as renders include its
 `id`. `value` is the initial text. After that, a `value` that differs from the
@@ -595,17 +658,39 @@ Passing the previous `value` again doesn't undo the edit, since it isn't new.
 `gpui.api.get_value(win, id)` returns the text, or `nil` if the latest render
 had no such input. `gpui.api.set_value(win, id, text)` replaces it. Neither
 `set_value` nor `value` calls `on_change`. Like `focus`, `set_value` works on
-an input that the next render adds. Line breaks become spaces.
+an input that the next render adds. Tabs become spaces, and so do line breaks,
+except in a `multiline` input.
+
+**More lines.** In a `multiline` input, enter adds a line, and long lines wrap.
+It is `rows` lines high, or as high as its `style` says (`h`, `flex_1`), and
+scrolls when the text is longer. Up and down move between the lines, and page
+up and page down by a page; past the first or last line they go to the start or
+end of the text. Home and end go to the edges of the line, and with ctrl (or
+cmd-up and cmd-down on macOS) to those of the text.
+
+```lua
+gpui.ui.input({ id = "notes", multiline = true, rows = 5, style = { w = "full" },
+                on_submit = function(ev) save(ev.value) end })
+```
+
+**Undo.** `cmd-z` undoes and `cmd-shift-z` redoes the user's edits (ctrl outside
+macOS, where `ctrl-y` also redoes), and both call `on_change`. What is typed, or
+deleted, in one go is one step; moving the cursor or a pause of a second starts
+the next. Text that Lua sets (`set_value`, or a different `value`) ends the
+history, so undo never brings back another document's text. Echoing `ev.value`
+back as `value` doesn't.
 
 **Keys.** Typing (with input methods), arrows, home and end, backspace and
 delete, all with shift to select; `cmd-a`, `cmd-c`, `cmd-x`, `cmd-v` (ctrl
 outside macOS); by word with alt (ctrl outside macOS); and on macOS, to the
 edge with cmd, `ctrl-a` and `ctrl-e`. Drag to select, double-click for a word,
-triple-click for everything. There is no undo.
+triple-click for the line.
 
 An input is always `focusable`; `gpui.api.focus(win, id)` puts the cursor in
 it. The keys it handles don't reach its ancestors' `on_key_down`, but its own
-`on_key_down` sees them. All others, up and down included, bubble. The text
+`on_key_down` sees them, and can keep them from the input with
+`ev:stop_propagation()`. All others bubble, up and down included unless the
+input is `multiline`. The text
 takes the input's text styles. An input has no width of its own: give it `w` or
 `flex_1` in a flex row.
 
@@ -672,14 +757,108 @@ gpui.keymap.list()   -- { { context, keys, rhs, desc }, ... }
 - `rhs` is a function called without arguments, or a user command, optionally
   with arguments (`"Open a.txt"`). The command is looked up when the key is
   pressed.
+- `opts`: `desc`, and `input`. With `input = false`, the binding doesn't apply
+  while an input has the focus, so the key can be typed there.
 - Setting the same context and keys again replaces the binding. `del` of a
   binding that doesn't exist is an error.
 - A binding with a context beats a global one, and an inner context beats an
-  outer one. A bound key does not reach `on_key_down`.
+  outer one. A bound key does not reach `on_key_down`, nor does a bound `tab`
+move the focus.
 - If a binding is also the start of a longer one, it runs after a second
   without the next key.
 - Bindings work in every window of the app, including a Rust host's own. Every
   Lua window re-renders afterwards, unless `rhs` returns `false`.
+
+## Command line and pickers
+
+LuaGPUI can draw a command line, a command palette and pickers over any window.
+Your `render` has nothing to do with it, and nothing is bound until you ask:
+
+```lua
+gpui.cmdline.setup()                          -- ":" opens the command line
+gpui.palette.setup({ key = "cmd-shift-p" })   -- a list of all commands
+
+gpui.api.create_user_command("Theme", function(ev) set_theme(ev.args) end, {
+  desc = "Change the colors",
+  complete = function(arglead, cmdline)
+    local found = {}
+    for _, name in ipairs({ "dark", "light" }) do
+      if name:find(arglead, 1, true) == 1 then found[#found + 1] = name end
+    end
+    return found
+  end,
+})
+```
+
+**The command line** appears at the bottom of the window. Type a
+[user command](#lua-api) with its arguments; enter runs it.
+
+- Tab completes the command's name, whatever its case, and then its arguments
+  with the command's `complete(arglead, cmdline)`. `arglead` is the word being
+  typed (what follows the last space) and `cmdline` the line so far. As in
+  Neovim, the strings it returns are used as they are, so return only those that
+  match. Each replaces `arglead`. If there are several, a menu shows them, and
+  tab, shift-tab, up and down go through them. Text is completed at the end of
+  the line, wherever the cursor is.
+- Up and down (or `ctrl-p` and `ctrl-n`) go through the earlier lines that start
+  like the typed text. They are in `gpui.g.cmdline_history` (the latest last,
+  200 at most), so they survive a [hot reload](#hot-reload), but not the app.
+- If the command fails, or there is no such command, the message appears above
+  the line, which stays open so you can correct it. Lua errors also go to
+  stderr, with their traceback. An error after the command has returned, in a
+  timer or a coroutine, goes only there.
+- Escape closes it, and so does backspace in an empty line, or a click elsewhere.
+
+`gpui.cmdline.setup({ key?, context?, prefix? })` binds a key (`":"` by default)
+in a [context](#key-bindings) (`"global"`). While an input has the focus, the
+key is typed instead. `gpui.cmdline.open({ win?, prefix?, text? })` opens the
+command line from code, with `text` in it.
+
+**The palette** lists the commands with their `desc` and the keys bound to them
+(bindings whose `rhs` is just the command's name). It is a picker, see below.
+Enter runs the selected command without arguments. If that fails, the command line opens with
+the message and the command, ready for its arguments. `gpui.palette.setup({
+key?, context? })` binds `secondary-shift-p` by default, and
+`gpui.palette.open({ win?, prompt? })` opens it.
+
+**Pickers.** `gpui.ui.select(items, opts, on_choice)` works like
+`vim.ui.select`:
+
+```lua
+gpui.ui.select(buffers, {
+  prompt = "Switch to",
+  format_item = function(b) return { text = b.name, desc = b.path, hint = b.modified and "+" } end,
+}, function(buffer, index)
+  if buffer then show(buffer) end   -- nil: cancelled
+end)
+```
+
+`format_item` returns a string, or a table with `text`, `desc` (dimmed) and `hint`
+(at the right edge). The default is `tostring`. Typing filters the items: the
+characters of each word must appear in `text` in that order, or the word in
+`desc`. The best matches come first. Up, down, tab, page up and page down move, enter
+or a click chooses, escape or a click elsewhere cancels.
+
+`gpui.ui.input_prompt({ prompt?, default?, complete?, win? }, on_confirm)` asks
+for a line of text at the bottom of the window and calls `on_confirm(text)`, or
+`on_confirm(nil)` if the user cancelled.
+
+In a [coroutine](#async), wait for either one with `gpui.async.await`:
+
+```lua
+local item = gpui.async.await(function(resume) gpui.ui.select(items, {}, resume) end)
+```
+
+**All of them.** `win` defaults to the active window. A window shows one at a
+time: opening another one cancels the first, as does closing the window. While
+one is open, it gets the mouse, and the keys it uses don't reach your bindings.
+When it closes, the focus goes back to the element that had it, unless the
+callback or the command moved it with `gpui.api.focus`. After a callback or a
+command, every Lua window re-renders, unless it returned `false`. An open one
+survives a hot reload, and then runs the new version of a command.
+
+A Rust host turns them on the same way, with
+`rt.exec_lua("gpui.cmdline.setup() gpui.palette.setup()", cx)`.
 
 ## Async
 
@@ -999,8 +1178,8 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs` and
-`gpui.keymap` must be declared there. Declare new API in `types/gpui.lua` when
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs`,
+`gpui.keymap`, `gpui.cmdline` and `gpui.palette` must be declared there. Declare new API in `types/gpui.lua` when
 you add it.
 
 ## Runtime path and plugins
@@ -1104,6 +1283,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

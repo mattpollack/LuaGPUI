@@ -274,3 +274,134 @@ fn loading_is_drawn_while_the_image_loads() {
     t.cx.run_until_parked();
     assert_eq!(t.log(), ["loading"]);
 }
+
+/// Shows `file` (alone) and lets it load.
+fn show(t: &mut Test, file: &str) {
+    t.exec(&format!("which = {file:?}; gpui.api.notify(win)"));
+    t.render();
+}
+
+const PICKER: &str = r#"
+    which = "a.png"
+    function build() return gpui.ui.img({ src = which }) end"#;
+
+fn files() -> Vec<(&'static str, Vec<u8>)> {
+    ["a.png", "b.png", "c.png"]
+        .into_iter()
+        .map(|f| (f, bmp(10)))
+        .collect()
+}
+
+#[test]
+fn the_least_recently_used_picture_goes_when_over_the_limit() {
+    let files = files();
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(f, b)| (*f, b.as_slice())).collect();
+    // Each picture is 10 x 1 x 4 = 40 bytes.
+    let mut t = open("evict", &refs, PICKER);
+    t.exec("gpui.api.set_image_cache({ max_bytes = 100 })");
+    t.render();
+    let a = t.inspect("a.png").0.expect("a is loaded");
+    let a_id = a.id;
+    drop(a);
+    show(&mut t, "b.png");
+    assert!(t.inspect("a.png").0.is_some(), "80 bytes fit");
+    show(&mut t, "c.png");
+    t.render();
+    assert!(
+        t.inspect("a.png").0.is_none(),
+        "a was the least recently used"
+    );
+    assert!(t.inspect("b.png").0.is_some());
+    assert!(t.inspect("c.png").0.is_some(), "c is on screen");
+    assert!(
+        !t.cx.update(|w, _| w.has_image_frame_atlas_entry(a_id, 0)),
+        "freed on the GPU too"
+    );
+
+    // Shown again, it loads again.
+    show(&mut t, "a.png");
+    t.render();
+    let again = t.inspect("a.png").0.expect("loaded again");
+    assert_ne!(again.id, a_id);
+    assert!(t.inspect("b.png").0.is_none(), "b went now");
+    assert_eq!(take_reported(), [] as [String; 0]);
+}
+
+#[test]
+fn pictures_in_the_frame_are_never_evicted() {
+    let files = files();
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(f, b)| (*f, b.as_slice())).collect();
+    let mut t = open(
+        "pinned",
+        &refs,
+        r#"function build()
+          return gpui.ui.div({}, {
+            gpui.ui.img({ src = "a.png" }), gpui.ui.img({ src = "b.png" }),
+            gpui.ui.img({ src = "c.png" }),
+          })
+        end
+        gpui.api.set_image_cache({ max_bytes = 1 })"#,
+    );
+    t.render();
+    t.render();
+    for f in ["a.png", "b.png", "c.png"] {
+        assert!(t.inspect(f).0.is_some(), "{f} is on screen");
+    }
+}
+
+#[test]
+fn the_limit_is_set_from_lua_and_checked() {
+    let mut t = open("limit", &[], PICKER);
+    t.exec("gpui.api.set_image_cache({ max_bytes = 1e6 })");
+    assert_eq!(t.rt.shared.borrow().images.max_bytes(), 1_000_000);
+    let lua = t.rt.lua();
+    for (code, message) in [
+        (
+            "{ max_bytes = -1 }",
+            "max_bytes must be a non-negative number",
+        ),
+        (
+            "{ max_bytes = 'x' }",
+            "max_bytes must be a non-negative number",
+        ),
+        ("{ size = 1 }", "unknown option 'size'"),
+    ] {
+        let err = lua
+            .load(format!("gpui.api.set_image_cache({code})"))
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(message), "{err}");
+    }
+    assert_eq!(t.rt.shared.borrow().images.max_bytes(), 1_000_000);
+}
+
+#[test]
+fn an_overwritten_svg_is_read_again() {
+    let svg = |r: u32| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="{r}"/></svg>"#
+        )
+    };
+    let first = svg(6);
+    let mut t = open(
+        "svg",
+        &[("icon.svg", first.as_bytes())],
+        r#"function build()
+          return gpui.ui.svg({ path = "icon.svg", style = { size = 16, text_color = 0xffffff } })
+        end"#,
+    );
+    let path = t.dir.join("icon.svg");
+    let read = |t: &Test| t.rt.shared.borrow_mut().images.svg(&path).unwrap();
+    let before = read(&t);
+    assert_eq!(&*before, first.as_bytes());
+    assert!(
+        Arc::ptr_eq(&before, &read(&t)),
+        "an unchanged file isn't read again"
+    );
+    let second = svg(7);
+    t.write("icon.svg", second.as_bytes());
+    t.render();
+    assert_eq!(&*read(&t), second.as_bytes());
+    assert_eq!(take_reported(), [] as [String; 0]);
+}

@@ -14,6 +14,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
+//! gpui.ui.select, gpui.ui.input_prompt, gpui.cmdline.*, gpui.palette.*   see crate::overlay
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
 //! gpui.style(style) -> style            a style parsed once, see crate::style
 //! gpui.store(initial) -> store          shared state, see crate::store
@@ -56,6 +57,12 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     api.set(
+        "set_image_cache",
+        lua.create_function(|lua, opts: Table| {
+            set_image_cache(lua, opts).map_err(|e| located(lua, e))
+        })?,
+    )?;
+    api.set(
         "focus",
         lua.create_function(|lua, (win, id): (WindowId, Option<Id>)| {
             if win == 0 || win > shared(lua).borrow().windows_requested() {
@@ -72,6 +79,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    crate::events::install(lua)?;
     crate::plugin::install(lua, &api)?;
     crate::command::install(lua, &api)?;
     crate::autocmd::install(lua, &api)?;
@@ -135,6 +143,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::style::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
+    crate::overlay::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
     lua.globals().set("gpui", gpui.clone())?;
@@ -171,6 +180,33 @@ fn element(lua: &Lua, desc: mlua::Result<ElementDesc>) -> mlua::Result<Element> 
 }
 
 /// The app's root directory (the directory of the main script), stored as
+/// `gpui.api.set_image_cache({ max_bytes })`.
+fn set_image_cache(lua: &Lua, opts: Table) -> mlua::Result<()> {
+    let mut max = None;
+    for pair in opts.pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let key = text::coerce(&key).unwrap_or_else(|| key.type_name().into());
+        match key.as_str() {
+            "max_bytes" => match value {
+                Value::Integer(n) if n >= 0 => max = Some(n as u64),
+                Value::Number(n) if n >= 0. => max = Some(n as u64),
+                _ => {
+                    return Err(rt_err(
+                        "set_image_cache: opts.max_bytes must be a non-negative number".into(),
+                    ));
+                }
+            },
+            other => {
+                return Err(rt_err(format!("set_image_cache: unknown option '{other}'")));
+            }
+        }
+    }
+    if let Some(max) = max {
+        shared(lua).borrow_mut().images.set_max_bytes(max);
+    }
+    Ok(())
+}
+
 /// Lua app data by [`crate::Runtime::new`]. `img`/`svg` resolve relative
 /// paths against it.
 pub(crate) struct ScriptRoot(pub Option<PathBuf>);
