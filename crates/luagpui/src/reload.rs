@@ -36,7 +36,10 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div, rgb};
+use gpui::{
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+    relative, rgb,
+};
 use mlua::{Function, Lua, Table, Value};
 
 use crate::api::{located, push, shared};
@@ -45,6 +48,7 @@ use crate::command;
 use crate::component;
 use crate::element::rt_err;
 use crate::keymap;
+use crate::overlay::without_traceback;
 use crate::runtime::{Command, Runtime, WindowId, report_error};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,7 +259,8 @@ pub(crate) fn window_handle(lua: &Lua, id: Option<String>) -> WindowId {
 }
 
 /// Puts the last reload's error, if any, over a window's content. The old
-/// code still runs underneath.
+/// code still runs underneath, and most of it stays visible: a long message
+/// loses its end, not its start.
 pub(crate) fn with_error(lua: &Lua, content: AnyElement) -> AnyElement {
     let Some(error) = state(lua, |s| s.error.clone()) else {
         return content;
@@ -270,7 +275,11 @@ pub(crate) fn with_error(lua: &Lua, content: AnyElement) -> AnyElement {
                 .bottom_0()
                 .left_0()
                 .w_full()
-                .p_4()
+                .max_h(relative(0.6))
+                .overflow_hidden()
+                .p_3()
+                .text_sm()
+                .debug_selector(|| "reload-error".into())
                 .bg(rgb(0x2b0d0d))
                 .text_color(rgb(0xff8080))
                 .child("Lua reload error, still running the old code (see stderr):")
@@ -382,7 +391,7 @@ impl Runtime {
                 Ok(()) => done.push(file),
                 Err(e) => {
                     report_error(&format!("reload of {}", file.label()), &e);
-                    errors.push(e.to_string());
+                    errors.push(without_traceback(&e.to_string())); // stderr has it
                 }
             }
         };

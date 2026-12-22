@@ -317,6 +317,27 @@ fn focus_survives_reloads_and_the_error_banner() {
 }
 
 #[test]
+fn the_error_banner_shows_the_start_of_the_message_and_leaves_room() {
+    let app = TestApp::start(
+        "reload-banner",
+        &[(
+            "init.lua",
+            "gpui.api.open_window({ width = 420, height = 260, render = function() return 'x' end })",
+        )],
+    );
+    app.save("init.lua", "error(('a long message ' .. '\\n'):rep(100))");
+    take_reported();
+    let error = app.rt.reload_error().unwrap();
+    assert!(error.contains("a long message"), "{error}");
+    assert!(!error.contains("stack traceback"), "{error}");
+    let mut vcx = VisualTestContext::from_window(app.cx.windows()[0], &app.cx);
+    let window = vcx.update(|window, _| window.viewport_size());
+    let banner = vcx.debug_bounds("reload-error").unwrap();
+    assert_eq!(banner.bottom(), window.height);
+    assert!(banner.top() > window.height * 0.3, "{banner:?}");
+}
+
+#[test]
 fn an_input_keeps_its_text_and_focus() {
     let script = |tag: &str| {
         format!(
