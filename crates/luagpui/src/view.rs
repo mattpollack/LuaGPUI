@@ -342,6 +342,7 @@ impl LuaView {
             // Every frame draws the window's view, so it can speak for all.
             (Source::Window(_), Some(win)) => {
                 self.apply_pending_focus(win, window, cx);
+                self.rt.shared.borrow_mut().images.end_frame(window, cx);
                 input::report_unapplied(&self.rt.shared, win);
                 list::report_unapplied(&self.rt.shared, win);
             }
@@ -567,9 +568,15 @@ impl Builder<'_> {
                 self.finish(el, desc)
             }
             Content::Svg { path, data } => {
-                let el = match data {
-                    Some(data) => svg().data(data),
-                    None => svg().external_path(path.to_string_lossy().into_owned()),
+                // Read through the image cache, so a changed file is seen.
+                let file = match data {
+                    Some(_) => None,
+                    None => self.rt.shared.borrow_mut().images.svg(path),
+                };
+                let el = match (data, file) {
+                    (Some(data), _) => svg().data(data),
+                    (None, Some(file)) => svg().data(&file),
+                    (None, None) => svg().external_path(path.to_string_lossy().into_owned()),
                 };
                 self.finish(el, desc)
             }

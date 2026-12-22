@@ -413,6 +413,19 @@ picture stays until the new one is there, and is then freed. LuaGPUI doesn't
 watch the file: call `gpui.api.notify(win)` when you know that it changed (and
 `self:notify()` in a [component](#components) that shows it).
 
+**Memory.** Decoded pictures stay in memory and on the GPU up to a limit of
+256 MB (width × height × 4 per frame). Over it, the least recently used pictures
+that a window drew in its last frame are freed, and load again if shown again, so
+browsing a folder of photos doesn't grow without bound. A frame's own pictures
+are never freed, so one that needs more than the limit still draws. Change the
+limit with `gpui.api.set_image_cache({ max_bytes = 64e6 })`, or in Rust with
+`Host::image_cache_bytes(n)`.
+
+**SVG files.** `gpui.ui.svg` also notices an overwritten file (by time and size)
+when the element is built, and draws the new icon. The file is read by LuaGPUI
+and given to gpui as data, so the icon's old rasterisations stay in gpui's glyph
+atlas until the window closes; they are small, one per size and version.
+
 **URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
 there an image from a URL fails with an error. A host can set one with
 `cx.set_http_client`. An image from a URL is loaded once.
