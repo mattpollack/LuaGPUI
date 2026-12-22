@@ -23,7 +23,7 @@ the block is lifted.
 ## Backlog
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
 - [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
-- [ ] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
+  Next: brief ready (mouse handlers, focus, gpui.keymap.set); waiting for a free session slot (global limit 10).
 - [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
 - [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
@@ -32,14 +32,14 @@ the block is lifted.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
 
 ## In Progress
-- [ ] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
-  Table-based opts (Neovim style), style keys named after gpui's Styled methods so gpui docs carry over.
-  From spike: more keys in style.rs FLAGS/LENGTHS/COLORS, borders, font_weight, opacity, absolute+insets, overflow scroll, hover/active styles, gpui.ui.img/svg/text.
-  Worker: elements-styling (parallel with T-010; owns style.rs/element.rs/view.rs).
+- [ ] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
+  Worker luagpui-async-timers-and-ba86: gpui.uv timers, gpui.system (vim.system-like), gpui.async coroutines.
 
 ## Review
 
 ## Done
+- [x] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
+  Nearly all Styled keys + gpui shorthand names (p_4, rounded_tl_md), hover/active, gpui.ui.text/img/svg, examples/styles.lua. Lead fixed img/svg root under Host at merge. Merged 2026-12-22.
 - [x] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
   luagpui::Host (module/function/runtime_path, run or attach(cx)), with_app → App via command queue, plugin/*.lua autoload, user commands, examples/host-app. Merged 2026-12-22.
 - [x] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
