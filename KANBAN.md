@@ -23,12 +23,14 @@ the block is lifted.
 ## Backlog
 
 ## In Progress
-- [ ] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
-  Builds on T-034. Worker running.
 
 ## Review
 
 ## Done
+- [x] **T-036** LuaGPUI: fix a rare LuaJIT crash on Apple Silicon
+  A bug in LuaJIT itself (also in its newest version): a write to a wrong address in compiled Lua code. Fixed in our copy, vendor/luajit-src; a test crashes without the fix. Rust apps that embed LuaGPUI need two lines in their Cargo.toml (README, Embedding). Q-6: report it upstream? Done 2026-12-22.
+- [x] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
+  Also `menu_button`, `gpui.menu.popup`, and `popup` and `context_menu` on every element. The file browser uses the table, split and menu. Seen in light and dark; clicks, drags and keys tested headless only. Tables don't scroll sideways. Merged 2026-12-22.
 - [x] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
   Also a text field with label and error text, and `tooltip`, `focus_ring` and `on_mouse_drag` on every element. The examples use them and look right in light mode. Dragging and keys tested headless only. Merged 2026-12-22.
 - [x] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
