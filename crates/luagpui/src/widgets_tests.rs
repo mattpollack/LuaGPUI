@@ -327,6 +327,29 @@ fn on_mouse_drag_tells_where_the_mouse_is() {
 }
 
 #[test]
+fn a_drag_handler_that_stops_everything_does_not_break_clicks() {
+    let (rt, mut vcx) = open(
+        r#"
+        show(function()
+          return ui.div({
+            id = "x", style = { w = "50px", h = "20px" },
+            on_mouse_drag = function(ev) ev:stop_propagation() end,
+            on_click = function() log("click") end,
+          })
+        end)
+        "#,
+    );
+    let at = |x: f32| point(px(x), px(5.));
+    for _ in 0..2 {
+        press(&mut vcx, at(5.));
+        move_to(&mut vcx, at(8.), Some(MouseButton::Left));
+        release(&mut vcx, at(8.));
+        assert_eq!(log(&rt), ["click"]);
+    }
+    assert_eq!(take_reported(), NONE);
+}
+
+#[test]
 fn the_focus_ring_shows_for_the_keyboard_only() {
     let (rt, mut vcx) = open(
         r#"

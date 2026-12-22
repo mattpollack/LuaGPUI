@@ -58,6 +58,11 @@ impl DragHandler {
         };
         let ev = events::mouse_drag(&self.rt.lua, &drag);
         handle_event(&self.rt, &self.owners, &self.f, "on_mouse_drag", ev, cx);
+        // Only the press can be kept from the elements around this one. The rest is
+        // heard before gpui itself, which needs the release to end a click.
+        if phase != Phase::Start {
+            cx.propagate();
+        }
     }
 
     fn listen(self, hitbox: Hitbox, bounds: Bounds<Pixels>, window: &mut Window) {

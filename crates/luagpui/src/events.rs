@@ -122,7 +122,7 @@ pub(crate) struct MouseDrag {
     pub modifiers: Modifiers,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Phase {
     Start,
     Move,

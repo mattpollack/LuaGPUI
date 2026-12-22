@@ -7,8 +7,8 @@ modelled on Neovim's: one preloaded global, `gpui`, plays the role `vim` plays
 in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
-> trees with most of gpui's styles (including hover/active styles), use text
-> inputs and virtualized lists, build [components](#components) with their own
+> trees with most of gpui's styles (including hover/active styles), use ready-made
+> [buttons, checkboxes, sliders and other widgets](#widgets), text inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
 > runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests and JSON](#http) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
@@ -22,14 +22,13 @@ gpui.api.open_window({
   render = function(win)
     return gpui.ui.div({
       style = { flex = true, flex_col = true, gap = 4, size = "full",
-                justify_center = true, items_center = true,
-                bg = 0x1e1e2e, text_color = 0xcdd6f4 },
+                justify_center = true, items_center = true },
     }, {
       "Count: " .. count,
-      gpui.ui.div({
-        style = { px = 4, py = 2, rounded_md = true, bg = 0x89b4fa, cursor_pointer = true },
-        on_click = function(ev) count = count + 1 end,  -- the window re-renders after handlers
-      }, { "+1" }),
+      gpui.ui.button({
+        label = "+1", variant = "primary",
+        on_click = function() count = count + 1 end,  -- the window re-renders after handlers
+      }),
     })
   end,
 })
@@ -51,6 +50,7 @@ gpui.api.open_window({
 cargo build --workspace                            # the first build takes a few minutes
 cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
+cargo run -p luagpui-cli -- examples/widgets.lua    # every widget in all its states, light and dark
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, key bindings, drag and drop
 cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on their own
@@ -115,6 +115,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.ui.input(opts?) -> element` | A text field, of one or more lines. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
+| `gpui.ui.button(opts)`, `checkbox`, `switch`, `radio_group`, `slider`, `progress`, `text_field` | Ready-made controls. See [Widgets](#widgets). |
 | `gpui.ui.select(items, opts, on_choice)` | Lets the user pick an item, like `vim.ui.select`. See [Command line and pickers](#command-line-and-pickers). |
 | `gpui.ui.input_prompt(opts, on_confirm)` | Asks for a line of text, like `vim.ui.input`. |
 | `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
@@ -434,11 +435,13 @@ messages use the same colors. An unknown name is an error at the line that uses 
 | `text`, `muted` | Text, and less important text. |
 | `hover`, `selected` | A row or tab under the mouse, and the selected one. |
 | `control`, `control_hover`, `control_active` | Buttons and the like: at rest, under the mouse, pressed. |
+| `control_border` | The outline of a control on a surface (checkboxes, text fields), and a switch that is off. |
 | `accent`, `accent_hover` | The main action, links, what is switched on. |
-| `on_accent` | Text on `accent`, `accent_hover`, `error`, `warning` or `success`. |
-| `focus` | The border of the element that has the focus. |
+| `on_accent` | Text on `accent`, `accent_hover`, `error`, `error_hover`, `warning` or `success`. |
+| `focus` | The border or ring of the element that has the focus. |
 | `text_selection` | Selected text. Half transparent. |
 | `error`, `warning`, `success` | Text and icons, or fills under `on_accent`. |
+| `error_hover` | A fill of `error` under the mouse. |
 | `error_surface` | Behind a longer `error` text. |
 
 *What goes on what:* `text` is readable on every surface, row and control. `muted` is
@@ -446,6 +449,8 @@ on `background`, `surface`, `hover`, `selected` and `control`, and `accent`, `er
 `warning` and `success` on the same ones except `selected`. These pairs have the
 contrast of WCAG AA (4.5 to 1) in both appearances, and a test checks that. Your own
 values are not checked.
+`control_border` has 3 to 1 on `background`, `surface`, `hover`, `selected` and
+`control`, which is what AA asks of controls.
 
 **A window** has the `background` color, and `text` is the default color of text in it.
 An app that brings its own fixed colors should set both on its root element, and
@@ -786,7 +791,10 @@ options, besides `style`:
 | `on_scroll_wheel(ev)` | `x, y, modifiers, dx, dy, precise`. Pixels; a mouse wheel's lines are converted, and `precise` is then `false`. |
 | `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. That element inherits no text styles from the window. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
+| `on_mouse_drag(ev)` | `phase` (`"start"`, `"move"`, `"end"`), `x, y, start_x, start_y, modifiers`, and `bounds`, the element's `{ x, y, width, height }`. The left button was pressed on the element and is still down, wherever the mouse goes. For sliders, dividers and drawing; to carry something to another element, use `on_drag`. |
+| `tooltip` | A string or an element, shown in a box at the mouse once it has rested on the element for half a second. An element is shown as it is at that moment. |
 | `focusable` | `true`: the element can have keyboard focus. |
+| `focus_ring` | `true`: draws a ring around the element while it has the focus and the keyboard was used last, so that a click shows none. |
 | `tab_index`, `tab_stop` | The place in the [tab order](#events) (an integer, default 0), and `false` to leave the element out of it. `tab_index` makes the element `focusable`. |
 | `on_focus(ev)`, `on_blur(ev)` | The element itself (not one inside it) got or lost keyboard focus. For an input, `ev.value` is its text. |
 | `on_key_down(ev)`, `on_key_up(ev)` | `key, key_char, modifiers, is_held`. `key` is named as in key bindings (`"a"`, `"enter"`); `key_char` is the text it types, or `nil`; `is_held` is `true` for key repeats. |
@@ -807,13 +815,15 @@ gpui.ui.div({ on_click = function() open(item) end }, {
 })
 ```
 
-`on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_scroll_wheel`,
+`on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_mouse_drag`, `on_scroll_wheel`,
 `on_key_down` and `on_key_up` have it. The other events don't bubble; a drop
 goes to the innermost element with `on_drop`. Stopping an event also keeps gpui
 and the input from acting on it:
 
 - `on_mouse_down`: the elements around this one are neither focused nor clicked.
   This one still is.
+- `on_mouse_drag`: stopping the `"start"` does what stopping `on_mouse_down` does, and
+  the elements around this one don't get the drag. It has no effect in the other phases.
 - `on_scroll_wheel`: the elements around this one don't scroll.
 - `on_key_down`: tab doesn't move the focus, and in an input's own handler, the
   input doesn't get the key. Key bindings run before `on_key_down`, so it can't
@@ -875,6 +885,130 @@ rows, bind keys that call `gpui.api.scroll_to` and `gpui.api.focus`. A key bindi
 render leaves out gets its `on_blur` too. When the window stops being the active
 one, the focused element gets `on_blur`, and `on_focus` when it is active again.
 
+## Widgets
+
+```lua
+local volume, muted = 40, false
+
+gpui.ui.button({ label = "Save", variant = "primary", on_click = save })
+gpui.ui.checkbox({ label = "Mute", checked = muted, on_change = function(on) muted = on end })
+gpui.ui.slider({ value = volume, on_change = function(value) volume = value end, disabled = muted })
+```
+
+`examples/widgets.lua` shows them all. What they have in common:
+
+- **You hold the value.** A widget shows the value you pass, and tells you with
+  `on_change(new)` what the user wants. Store it, and the next render shows it. If you
+  don't, nothing changes on screen. Only the text field keeps its own text, as
+  [every input](#text-input) does. Like all handlers, `on_change` re-renders unless it
+  returns `false`. Its second argument is the event.
+- **They take the [element options](#events)** as well, such as `id`, `tooltip`,
+  `tab_index` or `key_context`. A wrong or unknown option is an error at your line.
+- **`style`** goes over the widget's own, key by key: `style = { w = "full" }`. All
+  colors are those of the [theme](#themes), so change them there to change every widget.
+- **Keyboard**: they are in the tab order, and show a ring when the focus came by
+  keyboard. Your [key bindings](#key-bindings) win over their keys, and so does your
+  own `on_key_down` if it stops the event.
+- **`disabled = true`** makes one pale. It gets no focus and calls no handler, and
+  clicks on it don't reach the elements around it. Its `tooltip` still works.
+- In a flex column, they stretch to its width like any element. `items_start = true`
+  on the column keeps them small.
+
+A click on a button in a clickable row also clicks the row, as with any
+element. Stop that with `ev:stop_propagation()`.
+
+### Button
+
+| Option | |
+| --- | --- |
+| `label` | A string or an element. |
+| `icon` | The path of an SVG file, drawn in the color of the text, or an element. Without a `label`, the button is square; give it a `tooltip`. |
+| `variant` | `"default"`, `"primary"` (the main action), `"danger"` or `"ghost"` (no background until the mouse is over it). |
+| `size` | `"sm"`, `"md"` (default) or `"lg"`: 24, 32 or 40 pixels high. |
+| `on_click(ev)` | A click, or enter or space. |
+| `disabled` | |
+
+A button needs a `label` or an `icon`. Clicking one focuses it; `focusable = false`
+leaves the focus where it is, for example in a text field.
+
+### Checkbox and switch
+
+| Option | |
+| --- | --- |
+| `checked` | Whether it is on. |
+| `label` | A string or an element, to the right. Clicks on it count. |
+| `on_change(checked, ev)` | Clicked, or toggled with enter or space. Gets the opposite of `checked`. |
+| `indeterminate` | Only `gpui.ui.checkbox`: `true` shows a dash, for "some of them". `on_change` still gets the opposite of `checked`. |
+| `disabled` | |
+
+### Radio group
+
+```lua
+gpui.ui.radio_group({
+  value = plan,
+  options = { "Free", { value = "pro", label = "Pro" }, { value = "team", label = "Team", disabled = true } },
+  on_change = function(value) plan = value end,
+})
+```
+
+An option is a string or number, or `{ value, label, disabled }`. `value` is the chosen
+one, or `nil`. The group is one tab stop; the arrow keys move the choice, around at the
+ends and past disabled options, and space takes the first if there is none. For a row,
+pass `style = { flex_row = true }`. `disabled = true` disables all.
+
+### Slider
+
+| Option | |
+| --- | --- |
+| `value` | Required, a number. |
+| `min`, `max`, `step` | Default 0, 100 and 1. |
+| `on_change(value, ev)` | For every new step while the user drags. Also after a click on the track and for keys: arrows (a step), page up and page down (ten), home and end. |
+| `disabled` | |
+
+It is as wide as its parent; `style = { w = 64 }` changes that. Don't change its
+horizontal padding, from which it computes where the mouse is; use margins.
+
+### Progress
+
+`gpui.ui.progress({ value = 30, max = 100 })` is a bar. `max` is 100 by default, and
+`color` is `"@accent"`. Without a `value`, a piece of the bar moves back and forth, for
+work of unknown length. Lua doesn't run for that, but the window is drawn
+anew for each frame, so leave the bar out when the work is done. It stands still if
+the system is set to reduce motion.
+
+### Text field
+
+`gpui.ui.text_field(opts)` is [`gpui.ui.input`](#text-input) with a border, colors, and
+text around it. It takes the options of an input (`value`, `placeholder`,
+`on_change(ev)`, `multiline`, ...), its `id` is the input's, so `get_value` and `focus`
+work, and:
+
+| Option | |
+| --- | --- |
+| `label` | Above the input. |
+| `hint` | Below it, in small text. |
+| `error` | Shown instead of the hint, in red, with a red border. |
+| `disabled` | Shows `value`, which can't be edited, selected or focused. |
+| `style`, `input_style` | For the whole, and for the input in it. |
+
+### Your own
+
+A widget is a function that returns elements, or a [component](#components) if it has state of
+its own. `focusable`, `focus_ring`, `on_key_down`, `on_mouse_drag` and `tooltip` are what
+the built-in ones use:
+
+```lua
+local function divider(on_move)
+  return gpui.ui.div({
+    style = { w = 1, h = "full", cursor = "col_resize", hover = { bg = "@focus" } },
+    on_mouse_drag = function(ev)
+      if ev.phase == "start" then ev:stop_propagation() end   -- the elements around it aren't clicked
+      on_move(ev.x)
+    end,
+  })
+end
+```
+
 ## Text input
 
 ```lua
@@ -888,7 +1022,8 @@ gpui.ui.input({
 })
 ```
 
-`gpui.ui.input(opts)` is a text field, of one line unless `multiline = true`. It
+`gpui.ui.input(opts)` is a bare text field, of one line unless `multiline = true`; you
+style it. [`gpui.ui.text_field`](#text-field) is one with looks, a label and a hint. It
 takes the [element options](#events), and:
 
 | Option | |
@@ -1829,6 +1964,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
