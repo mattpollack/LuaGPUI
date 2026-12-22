@@ -9,7 +9,7 @@ use crate::runtime::{Runtime, take_reported};
 
 /// Runs `script` (which has `log` and `show`) and returns the runtime and the
 /// window it opened.
-fn open(script: &str) -> (Runtime, VisualTestContext) {
+pub(crate) fn open(script: &str) -> (Runtime, VisualTestContext) {
     let cx = TestAppContext::single();
     let rt = Runtime::new(None).unwrap();
     rt.lua()
@@ -38,23 +38,29 @@ fn open(script: &str) -> (Runtime, VisualTestContext) {
     (rt, vcx)
 }
 
-fn log(rt: &Runtime) -> Vec<String> {
+/// Focus events and blinking need an active window, which test windows aren't.
+pub(crate) fn activate(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+}
+
+pub(crate) fn log(rt: &Runtime) -> Vec<String> {
     rt.lua()
         .load("local l = lines; lines = {}; return l")
         .eval()
         .unwrap()
 }
 
-fn eval<T: mlua::FromLuaMulti>(rt: &Runtime, chunk: &str) -> T {
+pub(crate) fn eval<T: mlua::FromLuaMulti>(rt: &Runtime, chunk: &str) -> T {
     rt.lua().load(chunk).eval().unwrap()
 }
 
-fn exec(rt: &Runtime, vcx: &mut VisualTestContext, chunk: &str) {
+pub(crate) fn exec(rt: &Runtime, vcx: &mut VisualTestContext, chunk: &str) {
     vcx.update(|_, cx| rt.exec_lua(chunk, cx)).unwrap();
     vcx.run_until_parked();
 }
 
-fn value(rt: &Runtime) -> String {
+pub(crate) fn value(rt: &Runtime) -> String {
     eval(rt, "return gpui.api.get_value(win, 'name')")
 }
 
@@ -497,6 +503,14 @@ fn bad_options_are_errors() {
         (
             "input({ on_change = 1 })",
             "opts.on_change has the wrong type",
+        ),
+        (
+            "input({ tab_index = 'x' })",
+            "opts.tab_index has the wrong type",
+        ),
+        (
+            "input({ tab_stop = 1 })",
+            "opts.tab_stop has the wrong type",
         ),
         ("input({ valeu = 'x' })", "input: unknown option 'valeu'"),
         (

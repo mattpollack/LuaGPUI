@@ -71,6 +71,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    crate::events::install(lua)?;
     crate::plugin::install(lua, &api)?;
     crate::command::install(lua, &api)?;
     crate::autocmd::install(lua, &api)?;

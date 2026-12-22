@@ -25,6 +25,7 @@ use mlua::{Function, Table, Value};
 use crate::component::{self, ComponentDesc, Instance};
 use crate::element::{Content, ElementDesc, Handler, ImgOpts, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
+use crate::focus::{FocusHandlers, FocusWatch, PendingFocus};
 use crate::image::{self, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
@@ -82,6 +83,8 @@ struct Kept {
     /// "the same" element across renders; dropping the handle of an element
     /// that is gone makes gpui blur it.
     focus: ById<FocusHandle>,
+    /// The elements with an `on_focus` or `on_blur` handler.
+    watches: ById<Entity<FocusWatch>>,
     inputs: ById<Entity<InputState>>,
     lists: ById<UniformListScrollHandle>,
     components: ById<Entity<LuaView>>,
@@ -106,6 +109,7 @@ impl Kept {
             return false;
         }
         self.focus.begin_frame();
+        self.watches.begin_frame();
         self.inputs.begin_frame();
         self.lists.begin_frame();
         self.components.begin_frame();
@@ -118,6 +122,7 @@ impl Kept {
     fn end_frame(&mut self) {
         self.in_frame = false;
         self.focus.old.clear();
+        self.watches.old.clear();
         self.inputs.old.clear();
         self.lists.old.clear();
         self.components.old.clear();
@@ -349,6 +354,7 @@ impl LuaView {
         &mut self,
         rows: &Rows,
         range: Range<usize>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let view = cx.weak_entity();
@@ -386,6 +392,7 @@ impl LuaView {
                         image_errors: HashMap::new(),
                         placed: HashSet::new(),
                         kept: &mut self.kept,
+                        window: &mut *window,
                         cx,
                     };
                     builder.build_node(&node)
@@ -407,25 +414,56 @@ impl LuaView {
         }
     }
 
-    /// Carries out a pending `gpui.api.focus` for this window, now that the
+    /// Carries out `gpui.api.focus` for this window, `win`: at once if the
+    /// latest frame had the element, otherwise after the next one.
+    pub(crate) fn focus(
+        &mut self,
+        win: WindowId,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut applied = None;
+        match &target {
+            None => window.blur(cx),
+            Some(id) => match self.find(&|v| v.focusable(id), cx) {
+                Some((handle, _)) => {
+                    window.focus(&handle, cx);
+                    applied = Some(handle);
+                }
+                // The next render may add it.
+                None => self.invalidate(cx),
+            },
+        }
+        let pending = &mut self.rt.shared.borrow_mut().pending_focus;
+        if target.is_none() {
+            pending.remove(&win);
+        } else {
+            pending.insert(win, PendingFocus { target, applied });
+        }
+    }
+
+    /// Finishes a pending `gpui.api.focus` for this window, now that the
     /// elements it may name have been built.
     fn apply_pending_focus(&self, win: WindowId, window: &mut Window, cx: &mut Context<Self>) {
         let pending = self.rt.shared.borrow_mut().pending_focus.remove(&win);
-        let handle = match pending {
-            None => return,
-            Some(None) => None,
-            Some(Some(id)) => match self.find(&|v| v.focusable(&id), cx) {
-                Some((handle, _)) => Some(handle),
-                None => {
-                    let msg = format!("window {win} has no focusable element '{id}'");
-                    report_error("gpui.api.focus", &rt_err(msg));
-                    return;
-                }
-            },
+        let Some(PendingFocus { target, applied }) = pending else {
+            return;
         };
-        match handle {
-            Some(handle) => window.focus(&handle, cx),
-            None => window.blur(cx),
+        let Some(id) = target else {
+            return window.blur(cx);
+        };
+        // The focus may have moved on since it was applied.
+        if applied.is_some() && window.focused(cx).is_some_and(|f| Some(f) != applied) {
+            return;
+        }
+        match self.find(&|v| v.focusable(&id), cx) {
+            Some((handle, _)) if applied.as_ref() == Some(&handle) => {}
+            Some((handle, _)) => window.focus(&handle, cx),
+            None => {
+                let msg = format!("window {win} has no focusable element '{id}'");
+                report_error("gpui.api.focus", &rt_err(msg));
+            }
         }
     }
 }
@@ -454,6 +492,7 @@ impl Render for LuaView {
                     image_errors: HashMap::new(),
                     placed: HashSet::new(),
                     kept: &mut self.kept,
+                    window,
                     cx,
                 };
                 match node {
@@ -494,6 +533,7 @@ struct Builder<'a> {
     /// The components built.
     placed: HashSet<ElementId>,
     kept: &'a mut Kept,
+    window: &'a mut Window,
     cx: &'a mut App,
 }
 
@@ -535,7 +575,7 @@ impl Builder<'_> {
             }
             Content::Input(opts) => {
                 let id = self.element_id(desc);
-                let focus = self.focus_handle(&id);
+                let focus = self.focus_handle(desc, &id);
                 let owners = self.owners(desc);
                 let state = self.kept.inputs.claim(&id, || {
                     let name = self.win.zip(desc.id.clone());
@@ -544,7 +584,7 @@ impl Builder<'_> {
                 state.update(self.cx, |state, cx| {
                     state.configure(opts, focus, owners, cx)
                 });
-                let el = div().cursor_text().child(TextElement(state.clone()));
+                let el = input::container(opts, &state).child(TextElement(state.clone()));
                 let el = input::interactive(self.decorate(el, desc), &state);
                 self.finish_stateful(el, desc, id)
             }
@@ -679,8 +719,30 @@ impl Builder<'_> {
 
     /// The focus handle of the focusable element `id`: the one it had in the
     /// previous render, if any.
-    fn focus_handle(&mut self, id: &ElementId) -> FocusHandle {
-        self.kept.focus.claim(id, || self.cx.focus_handle())
+    fn focus_handle(&mut self, desc: &ElementDesc, id: &ElementId) -> FocusHandle {
+        let handle = self.kept.focus.claim(id, || self.cx.focus_handle());
+        handle.tab_index(desc.tab_index).tab_stop(desc.tab_stop)
+    }
+
+    /// Calls the element's `on_focus` and `on_blur` handlers, if it has any.
+    fn watch_focus(&mut self, desc: &ElementDesc, id: &ElementId, handle: &FocusHandle) {
+        let handler = |kind| {
+            let found = desc.handlers.iter().find(|(k, _)| *k == kind);
+            found.map(|(_, f)| f.clone())
+        };
+        let handlers = FocusHandlers {
+            owners: self.owners(desc),
+            on_focus: handler(Handler::Focus),
+            on_blur: handler(Handler::Blur),
+            input: self.kept.inputs.now.get(id).cloned(),
+        };
+        if handlers.on_focus.is_none() && handlers.on_blur.is_none() {
+            return;
+        }
+        let watch = self.kept.watches.claim(id, || {
+            FocusWatch::create(&self.rt, handle, self.window, self.cx)
+        });
+        watch.update(self.cx, |watch, _| watch.configure(handlers));
     }
 
     /// `opts.id`, or a positional id. Call it once per element.
@@ -756,7 +818,7 @@ impl Builder<'_> {
                 Handler::KeyUp => el.on_key_up(self.listener(desc, "on_key_up", f, events::key_up)),
                 Handler::Drop => el.on_drop(self.drop_listener(desc, f)),
                 // Stateful: these need the id, below.
-                Handler::Hover | Handler::Drag => el,
+                Handler::Hover | Handler::Drag | Handler::Focus | Handler::Blur => el,
             };
         }
         el
@@ -769,7 +831,20 @@ impl Builder<'_> {
         Stateful<E>: StatefulInteractiveElement + IntoElement,
     {
         if desc.focusable {
-            el = el.track_focus(&self.focus_handle(&id));
+            let handle = self.focus_handle(desc, &id);
+            self.watch_focus(desc, &id, &handle);
+            el = el.track_focus(&handle);
+            if desc.handlers.iter().any(|(k, _)| *k == Handler::MouseDown) {
+                // What gpui's own listener does, but that one runs after Lua's,
+                // which may stop the event.
+                let handle = handle.clone();
+                el.interactivity().on_any_mouse_down(move |_, window, cx| {
+                    if !window.default_prevented() {
+                        window.focus(&handle, cx);
+                        window.prevent_default();
+                    }
+                });
+            }
             if let Some(focus) = style::focus_ops(&desc.style) {
                 el = el.focus(|s| style::refine(s, focus));
             }
@@ -846,6 +921,7 @@ impl Builder<'_> {
 
 /// Runs a Lua event handler, re-renders the handler's window or component
 /// unless the handler returned `false`, and executes whatever the handler queued.
+/// Stops the gpui event if the handler called `ev:stop_propagation()`.
 pub(crate) fn handle_event(
     rt: &Runtime,
     owners: &Owners,
@@ -854,7 +930,11 @@ pub(crate) fn handle_event(
     ev: mlua::Result<mlua::Table>,
     cx: &mut App,
 ) {
+    rt.shared.borrow_mut().stopped = false;
     let result = ev.and_then(|ev| handler.call::<Value>(ev));
+    if std::mem::take(&mut rt.shared.borrow_mut().stopped) {
+        cx.stop_propagation();
+    }
     if rt.wants_render(&|| format!("{name} handler"), result) {
         owners.invalidate(cx);
     }
@@ -895,6 +975,7 @@ impl Render for DragPreview {
             image_errors: HashMap::new(),
             placed: HashSet::new(),
             kept: &mut self.kept,
+            window,
             cx,
         }
         .build_node(node)
