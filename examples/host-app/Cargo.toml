@@ -1,0 +1,11 @@
+[package]
+name = "host-app"
+description = "Example: a Rust gpui app that embeds LuaGPUI and loads Lua plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+luagpui.workspace = true
+gpui_platform.workspace = true
