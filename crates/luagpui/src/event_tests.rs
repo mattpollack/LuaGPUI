@@ -525,7 +525,7 @@ fn bad_options_are_errors_at_the_users_line() {
 #[test]
 fn events_example_works() {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut cx = TestAppContext::single();
+    let cx = TestAppContext::single();
     let rt = Runtime::new(Some(&examples)).unwrap();
     cx.update(|cx| rt.exec_file(&examples.join("events.lua"), cx))
         .unwrap();

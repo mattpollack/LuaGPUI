@@ -49,7 +49,7 @@ pub enum Handler {
 }
 
 /// Option names of the [`Handler`]s.
-const HANDLERS: &[(&str, Handler)] = &[
+pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_mouse_down", Handler::MouseDown),
     ("on_mouse_up", Handler::MouseUp),
     ("on_mouse_move", Handler::MouseMove),
