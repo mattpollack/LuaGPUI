@@ -51,6 +51,50 @@ function prestyled_tree(n)
   return ui.div({ style = styles.column }, rows)
 end
 
+-- Both again with colors of the theme.
+gpui.theme.set_colors({
+  row = 0x1e1e2e, label = 0xcdd6f4, badge = 0x89b4fa, badge_text = 0x11111b, column = 0x11111b,
+})
+
+local function themed_row(i)
+  return ui.div({
+    style = {
+      flex = true, items_center = true, gap = 2, px = 3, py = 1,
+      rounded_md = true, bg = "@row",
+    },
+  }, {
+    ui.div({ style = { flex_1 = true, text_color = "@label" } }, { "Item " .. i }),
+    ui.div({
+      style = { px = 2, rounded_md = true, text_sm = true, bg = "@badge", text_color = "@badge_text" },
+    }, { "#" .. i }),
+  })
+end
+
+function themed_tree(n)
+  local rows = {}
+  for i = 1, n / 5 do
+    rows[i] = themed_row(i)
+  end
+  return ui.div({
+    style = { flex = true, flex_col = true, gap = 1, size = "full", bg = "@column" },
+  }, rows)
+end
+
+local themed = {
+  row = gpui.style({ styles.row, bg = "@row" }),
+  label = gpui.style({ flex_1 = true, text_color = "@label" }),
+  badge = gpui.style({ styles.badge, bg = "@badge", text_color = "@badge_text" }),
+  column = gpui.style({ styles.column, bg = "@column" }),
+}
+
+function themed_prestyled_tree(n)
+  local plain = styles
+  styles = themed
+  local tree = prestyled_tree(n)
+  styles = plain
+  return tree
+end
+
 function click_tree(n)
   return ui.div({
     id = "root",
