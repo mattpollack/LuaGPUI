@@ -79,7 +79,7 @@ impl Len {
         }
     }
 
-    fn length(self) -> Length {
+    pub(crate) fn length(self) -> Length {
         match self {
             Len::Auto => Length::Auto,
             other => Length::Definite(other.definite()),

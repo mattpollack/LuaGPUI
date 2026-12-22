@@ -8,6 +8,7 @@
 pub mod api;
 pub mod async_api;
 pub mod autocmd;
+mod cached;
 pub mod command;
 pub mod component;
 pub mod element;
@@ -36,6 +37,8 @@ pub mod watch;
 
 #[cfg(test)]
 mod async_tests;
+#[cfg(test)]
+mod cached_tests;
 #[cfg(test)]
 mod component_tests;
 #[cfg(test)]

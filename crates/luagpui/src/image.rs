@@ -17,12 +17,21 @@
 //! picture, so showing the image again loads it again. A picture that a window
 //! drew in its last frame is never evicted, even if that exceeds the limit.
 //!
+//! **Cached components** ([`crate::cached`]) don't call [`load`] while gpui
+//! reuses their last frame. So every view lists the pictures it was built with
+//! ([`Drawn`]): those of live components are never evicted either ([`held`]), and
+//! when a changed file has loaded, the views that still show the old version are
+//! drawn again ([`redraw_outdated`]). gpui keeps a dropped texture until no frame
+//! paints it anymore.
+//!
 //! The note is in the entry, not in the element: a component that didn't
 //! re-render still has its old element, and must not bring the old picture
 //! back.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -32,6 +41,7 @@ use gpui::{
 
 use crate::element::ImgSource;
 use crate::runtime::SharedRef;
+use crate::view::LuaView;
 
 /// Identifies a version of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +77,8 @@ pub(crate) struct Images {
     drawing: HashMap<WindowId, HashSet<ImgSource>>,
     /// What each window drew in its last complete frame: not evicted.
     shown: HashMap<WindowId, HashSet<ImgSource>>,
+    /// Sources of which another version has loaded since the last frame.
+    replaced: HashSet<ImgSource>,
     /// Svg files by path, read again when the file changes.
     svgs: HashMap<PathBuf, (Stamp, Arc<[u8]>)>,
 }
@@ -81,6 +93,7 @@ impl Default for Images {
             dirty: false,
             drawing: HashMap::new(),
             shown: HashMap::new(),
+            replaced: HashSet::new(),
             svgs: HashMap::new(),
         }
     }
@@ -104,6 +117,25 @@ struct Load {
     stamp: Option<Stamp>,
     item: ImageCacheItem,
     reported: bool,
+    /// A view may still show the load before this one.
+    replaces: bool,
+}
+
+/// A picture that a view was built with.
+pub(crate) struct Drawn {
+    source: ImgSource,
+    /// The [`Load::id`] of what it shows; 0 while it waits for a load, whose end
+    /// gpui tells the view about.
+    load: Cell<u64>,
+}
+
+impl Drawn {
+    pub(crate) fn new(source: ImgSource) -> Rc<Self> {
+        Rc::new(Self {
+            source,
+            load: Cell::new(0),
+        })
+    }
 }
 
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
@@ -154,27 +186,40 @@ impl Images {
         }
     }
 
-    /// Called at the end of a window's frame, with everything it drew:
-    /// evicts pictures while over the limit.
-    pub(crate) fn end_frame(&mut self, window: &mut Window, cx: &mut App) {
+    /// Called at the end of a window's frame, with everything it drew.
+    fn end_frame(&mut self, window: &Window, cx: &App) {
         let id = window.window_handle().window_id();
         let drawn = self.drawing.remove(&id).unwrap_or_default();
         self.shown.insert(id, drawn);
         let open: HashSet<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
         self.shown.retain(|w, _| open.contains(w));
         self.drawing.retain(|w, _| open.contains(w));
-        if !std::mem::take(&mut self.dirty) {
-            return;
+    }
+
+    /// Whether there is something to evict. Asks only once per change.
+    fn over_limit(&mut self) -> bool {
+        std::mem::take(&mut self.dirty) && self.total() > self.max_bytes
+    }
+
+    fn total(&self) -> u64 {
+        self.entries.values().map(|e| e.bytes).sum()
+    }
+
+    /// Evicts pictures while over the limit, but none that a window shows or
+    /// that is in `held`.
+    fn evict(&mut self, held: &HashSet<ImgSource>, window: &mut Window, cx: &mut App) {
+        for source in held {
+            if let Some(entry) = self.entries.get_mut(source) {
+                entry.used = self.clock;
+            }
         }
-        let mut total: u64 = self.entries.values().map(|e| e.bytes).sum();
-        if total <= self.max_bytes {
-            return;
-        }
+        let mut total = self.total();
         let pinned = |s: &ImgSource, images: &Self| {
             images
                 .shown
                 .values()
                 .chain(images.drawing.values())
+                .chain([held])
                 .any(|set| set.contains(s))
         };
         let mut candidates: Vec<(u64, ImgSource)> = self
@@ -245,10 +290,11 @@ impl Entry {
 /// re-renders the current view when it is there.
 pub(crate) fn load(
     shared: &SharedRef,
-    source: &ImgSource,
+    drawn: &Drawn,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Loaded> {
+    let source = &drawn.source;
     let mut shared = shared.borrow_mut();
     let Images {
         entries,
@@ -256,6 +302,7 @@ pub(crate) fn load(
         clock,
         dirty,
         drawing,
+        replaced,
         ..
     } = &mut shared.images;
     *clock += 1;
@@ -269,6 +316,7 @@ pub(crate) fn load(
     // other windows may be waiting for it.
     let stale = |load: &Load| load.stamp != entry.stamp && load.item.get().is_some();
     if entry.load.as_ref().is_none_or(stale) {
+        let replaces = entry.load.is_some();
         entry.previous = entry.picture();
         entry.bytes = 0;
         *last_load += 1;
@@ -281,11 +329,17 @@ pub(crate) fn load(
             stamp: entry.stamp,
             item: ImageCacheItem::new(&resource, cx),
             reported: false,
+            replaces,
         });
     }
-    let loaded = entry.load.as_ref()?.item.use_image(window);
+    let load = entry.load.as_mut()?;
+    let loaded = load.item.use_image(window);
     if loaded.is_none() {
         return entry.previous.clone().map(Ok);
+    }
+    drawn.load.set(load.id);
+    if std::mem::take(&mut load.replaces) {
+        replaced.insert(source.clone());
     }
     if entry.bytes == 0
         && let Some(Ok(image)) = &loaded
@@ -297,4 +351,65 @@ pub(crate) fn load(
         cx.drop_image(previous, Some(window));
     }
     loaded
+}
+
+/// The end of a window's frame: evicts pictures while over the limit, and has the
+/// views that show an outdated picture drawn again. The window's view may be
+/// borrowed, but no component.
+pub(crate) fn end_frame(shared: &SharedRef, window: &mut Window, cx: &mut App) {
+    let (over_limit, replaced) = {
+        let images = &mut shared.borrow_mut().images;
+        images.end_frame(window, cx);
+        (images.over_limit(), std::mem::take(&mut images.replaced))
+    };
+    if over_limit {
+        let held = held(shared, cx);
+        shared.borrow_mut().images.evict(&held, window, cx);
+    }
+    if !replaced.is_empty() {
+        let shared = shared.clone();
+        cx.defer(move |cx| redraw_outdated(&shared, &replaced, cx));
+    }
+}
+
+/// What the live components show, cached ones included. The windows' own
+/// pictures are in [`Images::shown`]: a window's view is built in every frame.
+fn held(shared: &SharedRef, cx: &App) -> HashSet<ImgSource> {
+    let components: Vec<_> = shared.borrow().components.values().cloned().collect();
+    let views = components.iter().filter_map(|view| view.upgrade());
+    views
+        .flat_map(|view| {
+            let images = view.read(cx).images().iter();
+            images.map(|d| d.source.clone()).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Redraws the views that show a version of one of `sources` before the current
+/// one: in cached components, and in windows that had no reason to draw.
+fn redraw_outdated(shared: &SharedRef, sources: &HashSet<ImgSource>, cx: &mut App) {
+    let (views, current) = {
+        let shared = shared.borrow();
+        let views = shared.windows.values().chain(shared.components.values());
+        let entries = &shared.images.entries;
+        let current: HashMap<&ImgSource, u64> = sources
+            .iter()
+            .filter_map(|s| Some((s, entries.get(s)?.load.as_ref()?.id)))
+            .collect();
+        (views.cloned().collect::<Vec<_>>(), current)
+    };
+    let outdated = |view: &LuaView| {
+        view.images().iter().any(|d| {
+            let current = current.get(&d.source);
+            d.load.get() != 0 && current.is_some_and(|id| *id != d.load.get())
+        })
+    };
+    for view in views {
+        // Fails only if the view is gone.
+        let _ = view.update(cx, |view, cx| {
+            if outdated(view) {
+                view.redraw(cx);
+            }
+        });
+    }
 }
