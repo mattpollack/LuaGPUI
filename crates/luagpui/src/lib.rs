@@ -24,6 +24,8 @@ mod host_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod types_tests;
+#[cfg(test)]
 mod view_tests;
 
 use std::path::PathBuf;

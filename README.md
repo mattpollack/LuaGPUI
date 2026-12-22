@@ -60,6 +60,7 @@ The binary is `target/debug/luagpui`:
 
 ```
 luagpui [file.lua]     run file.lua, or ./init.lua when no file is given
+luagpui --types-path   print the directory of the LuaLS annotations
 ```
 
 The directory containing the script is the app's *root* and the first entry of
@@ -303,6 +304,32 @@ Calling them outside `gpui.async.run` is an error. An error in the coroutine
 ends it and is printed to stderr with the coroutine's traceback. Don't call
 `coroutine.yield` directly in one: it would never be resumed.
 
+## Editor support
+
+`types/gpui.lua` declares the whole `gpui` API for
+[lua-language-server](https://luals.github.io/) (LuaLS): completion, hover
+docs and type checking for `gpui.api.*`, `gpui.ui.*`, option tables, events,
+timers, processes and every `style` key. Point LuaLS at the `types/`
+directory with `workspace.library`, in a `.luarc.json` at your project root:
+
+```json
+{
+  "runtime.version": "LuaJIT",
+  "workspace.library": ["/path/to/LuaGPUI/types"]
+}
+```
+
+`luagpui --types-path` prints that path for your build. This repository's own
+`.luarc.json` and `examples/.luarc.json` already do it (relative paths). For
+Neovim, the same `workspace.library` goes in `settings.Lua` of your `lua_ls`
+setup; in VS Code, set `Lua.workspace.library`.
+
+The file is never loaded at runtime. `cargo test` keeps it true: the
+`gpui.StyleBase` class is generated from the tables in `style.rs` (after
+adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
+every function in `gpui.api`, `gpui.ui`, `gpui.uv` and `gpui.async` must be
+declared there. Declare new API in `types/gpui.lua` when you add it.
+
 ## Runtime path and plugins
 
 The runtime path is an ordered list of directories, like Neovim's
@@ -400,6 +427,7 @@ LuaGPUI is built with.
 ```
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
+types/                LuaLS annotations for the gpui global (see Editor support)
 examples/             Lua examples (hello.lua, counter.lua, styles.lua, async.lua, app/ = init.lua + lua/)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
