@@ -106,11 +106,7 @@ pub enum Content {
         text: SharedString,
         highlights: Vec<(Range<usize>, HighlightStyle)>,
     },
-    Img {
-        source: ImgSource,
-        object_fit: Option<ObjectFit>,
-        grayscale: bool,
-    },
+    Img(ImgOpts),
     Svg {
         path: PathBuf,
         /// The file's content if gpui can't open it: it takes only UTF-8 paths.
@@ -119,6 +115,21 @@ pub enum Content {
     Input(InputOpts),
     List(ListOpts),
     Component(ComponentDesc),
+}
+
+/// The options of `gpui.ui.img` that other elements don't have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImgOpts {
+    pub source: ImgSource,
+    /// `opts.src` as Lua passed it, for `on_error`.
+    pub src: LuaString,
+    pub object_fit: Option<ObjectFit>,
+    pub grayscale: bool,
+    /// Drawn in place of an image that can't be loaded.
+    pub fallback: Option<Node>,
+    /// Drawn while the image loads.
+    pub loading: Option<Node>,
+    pub on_error: Option<Function>,
 }
 
 /// gpui's `ObjectFit` (which is neither `Clone` nor `Debug` in gpui 0.3).
@@ -143,7 +154,7 @@ impl ObjectFit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ImgSource {
     Path(PathBuf),
     Uri(SharedString),
@@ -469,28 +480,21 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
     Ok((style != HighlightStyle::default()).then_some(style))
 }
 
-/// `gpui.ui.img({ src, style?, id?, on_click?, object_fit?, grayscale? })`.
+/// `gpui.ui.img({ src, object_fit?, grayscale?, fallback?, loading?, on_error?, ... })`.
 ///
 /// `src` is a URL (anything with `://`) or a file path; a relative path is
-/// resolved against `root` (the script's directory).
+/// resolved against `root` (the script's directory). A file that is missing or
+/// can't be decoded is not an error here: the view finds out when it loads the
+/// image (see [`crate::image`]).
 pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Img);
-    let mut source = None;
+    let mut src = None;
     let mut object_fit = None;
     let mut grayscale = false;
+    let (mut fallback, mut loading, mut on_error) = (None, None, None);
     parse_opts(&mut desc, Some(opts), |_, key, value| {
         match (key, value) {
-            ("src", Value::String(s)) => {
-                source = Some(if s.as_bytes().windows(3).any(|w| w == b"://") {
-                    ImgSource::Uri(s.to_string_lossy().into())
-                } else {
-                    let path = resolve(root, &s);
-                    if !path.is_file() {
-                        return Err(rt_err(format!("img: file not found: {}", path.display())));
-                    }
-                    ImgSource::Path(path)
-                });
-            }
+            ("src", Value::String(s)) => src = Some(s),
             ("object_fit", Value::String(s)) => {
                 object_fit = Some(match s.to_string_lossy().as_str() {
                     "fill" => ObjectFit::Fill,
@@ -506,7 +510,16 @@ pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
                 })
             }
             ("grayscale", Value::Boolean(b)) => grayscale = b,
-            (key @ ("src" | "object_fit" | "grayscale"), v) => {
+            ("on_error", Value::Function(f)) => on_error = Some(f),
+            (key @ ("fallback" | "loading"), v) => {
+                let node = to_node(v).map_err(|m| rt_err(format!("img: opts.{key}: {m}")))?;
+                *(if key == "loading" {
+                    &mut loading
+                } else {
+                    &mut fallback
+                }) = node;
+            }
+            (key @ ("src" | "object_fit" | "grayscale" | "on_error"), v) => {
                 return Err(rt_err(format!(
                     "img: opts.{key} has the wrong type ({})",
                     v.type_name()
@@ -516,12 +529,21 @@ pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
         }
         Ok(true)
     })?;
-    let source = source.ok_or_else(|| rt_err("img: opts.src (string) is required".into()))?;
-    desc.content = Content::Img {
+    let src = src.ok_or_else(|| rt_err("img: opts.src (string) is required".into()))?;
+    let source = if src.as_bytes().windows(3).any(|w| w == b"://") {
+        ImgSource::Uri(src.to_string_lossy().into())
+    } else {
+        ImgSource::Path(resolve(root, &src))
+    };
+    desc.content = Content::Img(ImgOpts {
         source,
+        src,
         object_fit,
         grayscale,
-    };
+        fallback,
+        loading,
+        on_error,
+    });
     Ok(desc)
 }
 

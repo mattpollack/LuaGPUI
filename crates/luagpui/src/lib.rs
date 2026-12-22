@@ -13,6 +13,7 @@ pub mod component;
 pub mod element;
 mod events;
 pub mod host;
+mod image;
 pub mod input;
 pub mod keymap;
 pub mod list;
@@ -36,6 +37,8 @@ mod event_tests;
 mod example_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

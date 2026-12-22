@@ -2,7 +2,7 @@
 
 use gpui::{SharedString, TestAppContext, VisualTestContext};
 
-use crate::element::{Content, Element, Node};
+use crate::element::{Content, Element, ImgOpts, ImgSource, Node};
 use crate::runtime::{Runtime, take_reported};
 use crate::style::StyleOp;
 
@@ -73,6 +73,21 @@ fn ids_stay_different() {
     assert_ne!(a, b);
     let component = "return gpui.component({ render = function() end })({ key = 'x\\255' })";
     assert_eq!(id(component), b);
+}
+
+#[cfg(unix)]
+#[test]
+fn paths_keep_their_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let el = element(&rt(), "return gpui.ui.img({ src = '/tmp/' .. bad })");
+    let Content::Img(ImgOpts {
+        source: ImgSource::Path(path),
+        ..
+    }) = &el.0.content
+    else {
+        panic!("not an img with a path");
+    };
+    assert_eq!(path.as_os_str().as_bytes(), b"/tmp/a\xffb");
 }
 
 #[test]

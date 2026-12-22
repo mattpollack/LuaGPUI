@@ -9,22 +9,23 @@
 //! element with a `hover` style). Otherwise it converts the same description
 //! again. List rows are kept the same way.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Empty, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, SharedUri, Stateful,
+    Img, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, StyledImage, StyledText, UniformListScrollHandle,
     WeakEntity, Window, div, img, rgb, svg,
 };
 use mlua::{Function, Table, Value};
 
 use crate::component::{self, ComponentDesc, Instance};
-use crate::element::{Content, ElementDesc, Handler, ImgSource, Kind, Node, rt_err, to_node};
+use crate::element::{Content, ElementDesc, Handler, ImgOpts, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
+use crate::image::{self, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
 use crate::runtime::{Runtime, WindowId, report_error};
@@ -85,6 +86,8 @@ struct Kept {
     components: ById<Entity<LuaView>>,
     /// What `render_item` returned, until the view renders again.
     rows: ById<Option<Node>>,
+    /// The image failures `on_error` has been called for.
+    image_errors: ById<()>,
     /// The component ids used in this frame, with the `auto_id` of the builder
     /// that used them, to find duplicate keys.
     placed: HashMap<ElementId, SharedString>,
@@ -106,6 +109,7 @@ impl Kept {
         self.lists.begin_frame();
         self.components.begin_frame();
         self.rows.begin_frame();
+        self.image_errors.begin_frame();
         self.placed.clear();
         true
     }
@@ -117,6 +121,7 @@ impl Kept {
         self.lists.old.clear();
         self.components.old.clear();
         self.rows.old.clear();
+        self.image_errors.old.clear();
     }
 }
 
@@ -364,6 +369,7 @@ impl LuaView {
                         auto_id,
                         next_id: 0,
                         components: HashMap::new(),
+                        image_errors: HashMap::new(),
                         placed: HashSet::new(),
                         kept: &mut self.kept,
                         cx,
@@ -431,6 +437,7 @@ impl Render for LuaView {
                     auto_id: "lua".into(),
                     next_id: 0,
                     components: HashMap::new(),
+                    image_errors: HashMap::new(),
                     placed: HashSet::new(),
                     kept: &mut self.kept,
                     cx,
@@ -468,6 +475,8 @@ struct Builder<'a> {
     next_id: u64,
     /// How many components without a key were built, by definition.
     components: HashMap<u64, u64>,
+    /// How many failed images without an id were built, by load.
+    image_errors: HashMap<u64, u64>,
     /// The components built.
     placed: HashSet<ElementId>,
     kept: &'a mut Kept,
@@ -499,19 +508,9 @@ impl Builder<'_> {
                 };
                 self.finish(el, desc)
             }
-            Content::Img {
-                source,
-                object_fit,
-                grayscale,
-            } => {
-                let mut el = match source {
-                    ImgSource::Path(path) => img(path.clone()),
-                    ImgSource::Uri(uri) => img(SharedUri::from(uri.clone())),
-                };
-                if let Some(fit) = object_fit {
-                    el = el.object_fit(fit.to_gpui());
-                }
-                self.finish(el.grayscale(*grayscale), desc)
+            Content::Img(opts) => {
+                let el = self.image(opts, desc);
+                self.finish(el, desc)
             }
             Content::Svg { path, data } => {
                 let el = match data {
@@ -553,6 +552,68 @@ impl Builder<'_> {
             }
             Content::Component(component) => self.component(component, desc.id.as_deref()),
         }
+    }
+
+    fn image(&mut self, opts: &ImgOpts, desc: &ElementDesc) -> Img {
+        let (shared, source) = (self.rt.shared.clone(), opts.source.clone());
+        let mut el =
+            img(move |window: &mut Window, cx: &mut App| image::load(&shared, &source, window, cx))
+                .grayscale(opts.grayscale);
+        if let Some(fit) = opts.object_fit {
+            el = el.object_fit(fit.to_gpui());
+        }
+        // gpui calls these closures at most once per frame, and they can't
+        // reach this builder. So build what the frame is going to need. A load
+        // never ends during a frame, so the status still holds then.
+        let status = self.rt.shared.borrow().images.status(&opts.source);
+        match status {
+            Status::Ready => el,
+            Status::Loading => match &opts.loading {
+                Some(node) => el.with_loading(once(self.build_node(node))),
+                None => el,
+            },
+            Status::Failed(load, message) => {
+                self.image_failed(opts, desc, load, message);
+                match &opts.fallback {
+                    Some(node) => el.with_fallback(once(self.build_node(node))),
+                    None => el,
+                }
+            }
+        }
+    }
+
+    /// Calls `on_error`, once per element and failed load. An image that
+    /// neither has that nor a `fallback` reports the error to stderr.
+    fn image_failed(&mut self, opts: &ImgOpts, desc: &ElementDesc, load: u64, message: String) {
+        let Some(on_error) = &opts.on_error else {
+            if opts.fallback.is_none() && self.rt.shared.borrow_mut().images.report(&opts.source) {
+                let src = opts.src.to_string_lossy();
+                report_error(&format!("img '{src}'"), &rt_err(message));
+            }
+            return;
+        };
+        // Without an id, count the elements that failed with this load: unlike
+        // a positional id, that is the same after `on_error` changed the tree.
+        let name = match &desc.id {
+            Some(id) => format!("id:{id}"),
+            None => {
+                let n = self.image_errors.entry(load).or_default();
+                *n += 1;
+                format!("{}:{n}", self.auto_id)
+            }
+        };
+        let key = ElementId::NamedInteger(name.into(), load);
+        let mut new = false;
+        self.kept.image_errors.claim(&key, || new = true);
+        if !new {
+            return;
+        }
+        let (rt, owners, f) = (self.rt.clone(), self.owners(desc), on_error.clone());
+        let src = opts.src.clone();
+        self.cx.defer(move |cx| {
+            let ev = events::image_error(&rt.lua, src, &message);
+            handle_event(&rt, &owners, &f, "on_error", ev, cx);
+        });
     }
 
     /// The view of a component: the one it had in the previous frame, found
@@ -632,7 +693,9 @@ impl Builder<'_> {
         let needs_id = desc.on_click.is_some()
             || desc.focusable
             || desc.handlers.iter().any(stateful)
-            || style::needs_id(&desc.style);
+            || style::needs_id(&desc.style)
+            // gpui times the delay before it shows `loading` by id.
+            || matches!(&desc.content, Content::Img(opts) if opts.loading.is_some());
         if !needs_id {
             return el.into_any_element();
         }
@@ -815,6 +878,7 @@ impl Render for DragPreview {
             auto_id: "lua".into(),
             next_id: 0,
             components: HashMap::new(),
+            image_errors: HashMap::new(),
             placed: HashSet::new(),
             kept: &mut self.kept,
             cx,
@@ -856,6 +920,13 @@ fn start_drag(
         node,
         kept: Kept::default(),
     }
+}
+
+/// A closure that hands out `el`, for gpui's `with_fallback` and
+/// `with_loading`.
+fn once(el: AnyElement) -> impl Fn() -> AnyElement {
+    let el = Cell::new(Some(el));
+    move || el.take().unwrap_or_else(|| Empty.into_any_element())
 }
 
 fn error_element(message: SharedString) -> Div {

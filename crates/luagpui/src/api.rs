@@ -31,7 +31,9 @@ use std::time::Duration;
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::element::{Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err};
+use crate::element::{
+    Content, Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err,
+};
 use crate::runtime::{Command, SharedRef, WindowId, WindowSpec};
 use crate::text::{self, Id};
 
@@ -89,7 +91,11 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     ui.set(
         "img",
         lua.create_function(|lua, opts: Table| {
-            element(lua, parse_img(opts, script_root(lua).as_deref()))
+            let el = element(lua, parse_img(opts, script_root(lua).as_deref()))?;
+            if let Content::Img(img) = &el.0.content {
+                shared(lua).borrow_mut().images.note(&img.source);
+            }
+            Ok(el)
         })?,
     )?;
     ui.set(
