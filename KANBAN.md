@@ -30,9 +30,6 @@ the block is lifted.
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   Each app currently writes its own `:` prompt; add completion.
   Worker luagpui-built-in-command-1654.
-- [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
-  From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
-  Worker luagpui-image-memory-cap-4618 (Sonnet).
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
@@ -40,6 +37,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-023** LuaGPUI image memory cap and svg cache invalidation
+  LRU cap by decoded bytes (256 MB default; gpui.api.set_image_cache, Host::image_cache_bytes), never evicts on-screen images, frees GPU textures; svgs re-read on mtime/size change via svg().data. Merged 2026-12-22.
 - [x] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Immediate focus (no lost keys), tab/shift-tab with tab_index/tab_stop, on_focus/on_blur, ev:stop_propagation(), multiline inputs with wrap, undo/redo, caret blink without Lua. examples/form.lua not yet seen by eye. Merged 2026-12-22.
 - [x] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
