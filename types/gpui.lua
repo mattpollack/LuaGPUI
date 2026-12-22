@@ -13,6 +13,8 @@
 ---@field ui gpui.ui
 ---@field uv gpui.uv
 ---@field async gpui.async
+---State that hot reload never resets, like `vim.g`. Yours to fill.
+---@field g table<any, any>
 ---@field keymap gpui.keymap
 gpui = {}
 
@@ -3330,6 +3332,17 @@ gpui = {}
 ---@field args string The argument string.
 ---@field fargs string[] `args` split on whitespace.
 
+---Passed to an autocmd's callback.
+---@class gpui.AutocmdEvent
+---@field id integer The autocmd's id.
+---@field event string
+---@field data gpui.LuaReloadData
+
+---`ev.data` of the `LuaReload` event: what was reloaded.
+---@class gpui.LuaReloadData
+---@field files string[] Absolute paths, modules included.
+---@field modules string[] Module names.
+
 -- ===========================================================================
 -- Elements
 -- ===========================================================================
@@ -3414,6 +3427,9 @@ gpui = {}
 ---@class gpui.OpenWindowOpts
 ---Called on every render of the window; returns the element tree.
 ---@field render fun(win: gpui.WindowId): gpui.Element|string
+---Names the window: opening the same id again while it is open keeps the
+---window and its handle, and changes its `render` and `title`.
+---@field id string?
 ---@field title string? Default `"LuaGPUI"`.
 ---@field width number? Default 800.
 ---@field height number? Default 600.
@@ -3421,6 +3437,11 @@ gpui = {}
 ---@class gpui.UserCommandOpts
 ---@field desc string?
 ---@field force boolean? Default `true`; `false` makes redefining an error.
+
+---@class gpui.AutocmdOpts
+---Returning `true` deletes the autocmd.
+---@field callback fun(ev: gpui.AutocmdEvent): boolean?
+---@field desc string?
 
 ---@class gpui.CommandInfo
 ---@field name string
@@ -3499,6 +3520,23 @@ function gpui.api.del_user_command(name) end
 ---The registered commands.
 ---@return table<string, gpui.CommandInfo>
 function gpui.api.get_commands() end
+
+---Reloads one loaded module, or every loaded Lua file (modules, `init.lua`,
+---plugins), once the current callback returns. Windows stay open. Errors are
+---reported, and the old code keeps running. `:Reload [module]` does the same.
+---@param module string? A module name, as given to `require`.
+function gpui.api.reload(module) end
+
+---Runs a callback on an event. An autocmd created while a file loads is
+---removed when that file is reloaded.
+---@param event "LuaReload"
+---@param opts gpui.AutocmdOpts
+---@return integer id
+function gpui.api.create_autocmd(event, opts) end
+
+---Removes an autocmd. An unknown id is an error.
+---@param id integer
+function gpui.api.del_autocmd(id) end
 
 -- ===========================================================================
 -- gpui.ui

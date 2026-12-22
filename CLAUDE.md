@@ -16,7 +16,7 @@ cargo run -p luagpui-cli -- examples/hello.lua
 ```
 
 Every example is covered by `cargo test` (`example_tests.rs`): it starts each
-`examples/*.lua`, `examples/app/init.lua` and the Lua side of `examples/host-app`
+`examples/*.lua`, `examples/app/init.lua`, `examples/reload/init.lua` and the Lua side of `examples/host-app`
 (with a stub `myapp` module) headless, renders, advances the clock 4 s, renders
 again, and fails on any reported Lua error, naming the example. New
 `examples/*.lua` files are found by glob. To opt one out, add
@@ -37,6 +37,9 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `host.rs`: `Host`, the embedding builder (`init`, `runtime_path`, `module`, `function`, `build`, `attach`, `run`), and `with_app`, which queues a host callback as `Command::App`.
   - `plugin.rs`: the runtime path (kept in Lua app data), the `require` searcher for `<rtp>/lua/`, `plugin/*.lua` sourcing, and `gpui.api.list_runtime_paths`.
   - `command.rs`: user commands (`gpui.api.create_user_command`, `exec_command`, `del_user_command`, `get_commands`) and `Runtime::run_command`.
+  - `reload.rs`: hot reload (`gpui.api.reload`, `:Reload`, `gpui.g`). Tracks every file loaded through the `require` searcher (`Kind::Module`) or `Runtime::source` (`Kind::Script`), runs them again, forwards replaced module tables to the new ones, and hands out window handles (`window_handle`) so a reloaded file reuses its windows. The module docs describe the rules. `:Reload` is defined by `Host::build`, not `Runtime::new`.
+  - `watch.rs`: the file watcher (`Host::watch`, `luagpui --watch`). `notify`'s thread sends paths over a channel to a foreground task that debounces them and calls `Runtime::reload_target`.
+  - `autocmd.rs`: `gpui.api.create_autocmd`/`del_autocmd`. Add events to `EVENTS` and fire them with `Runtime::fire`.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`; `input` and `list` have their own modules).
@@ -51,9 +54,9 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `input.rs`: `gpui.ui.input`, `gpui.api.get_value`/`set_value`. `InputState` is the entity holding an input's text and selection (gpui's `EntityInputHandler`, so IMEs work), `TextElement` draws it. Editing keys are a key-down listener, not gpui actions, so key bindings beat them. Its Lua handlers are deferred, because they may `set_value` the input being edited. `Shared::input_values` mirrors the texts for `get_value` and holds the `set_value` calls not applied yet.
   - `list.rs`: `gpui.ui.list` (gpui's `uniform_list`) and `gpui.api.scroll_to`. Rows are built by `LuaView::build_rows` during layout, after `render` returned.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `host_tests.rs`, `async_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
-- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`).
+- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 
 ## Conventions
@@ -76,6 +79,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - Every async callback into Lua (timers, `gpui.schedule`, `defer_fn`,
     process callbacks, coroutine resumes through them) goes through
     `Runtime::call_async`, which re-renders every Lua window and flushes.
+    The hot reload task goes through `Runtime::reload_target`, which does the same.
   - Long-lived async work is a gpui `Task` stored in `AsyncState`, never
     detached, so stopping it is dropping it and app quit can stop it all.
 - API functions that must return app state synchronously read a mirror in
@@ -85,7 +89,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   `Runtime::flush(cx)` afterwards. Those places are the script load, `render`
   and `render_item` (through `App::defer`), event handlers, and async callbacks
   (`Runtime::call_async`). The Rust entry points
-  `Runtime::exec_file`, `exec_lua`, `run_command` and `load_plugins` flush
+  `Runtime::exec_file`, `exec_lua`, `run_command`, `load_plugins` and `reload` flush
   themselves. Host functions reach `App` only through `with_app`. Keep this queue model; it
   is why the binding needs no `unsafe`.
 - Lua API style follows Neovim:

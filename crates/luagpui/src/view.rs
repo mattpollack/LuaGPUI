@@ -25,7 +25,7 @@ use crate::style;
 pub struct LuaView {
     rt: Runtime,
     win: WindowId,
-    render: Function,
+    pub(crate) render: Function,
     kept: Kept,
 }
 
@@ -212,7 +212,7 @@ impl Render for LuaView {
             }
         };
         self.flush_later(cx);
-        element
+        crate::reload::with_error(&self.rt.lua, element)
     }
 }
 

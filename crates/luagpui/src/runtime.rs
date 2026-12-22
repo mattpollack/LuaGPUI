@@ -28,10 +28,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
+    WindowOptions, px, size,
 };
 use mlua::{Function, IntoLuaMulti, Lua, Value};
 
+use crate::reload::{self, Kind};
 use crate::view::LuaView;
 
 /// Integer handle Lua uses for a window.
@@ -64,6 +66,10 @@ pub(crate) struct Shared {
     next_window: WindowId,
     pub pending: Vec<Command>,
     pub windows: HashMap<WindowId, WeakEntity<LuaView>>,
+    /// The gpui windows of `windows`.
+    handles: HashMap<WindowId, AnyWindowHandle>,
+    /// Windows gpui is still opening.
+    opening: HashMap<WindowId, WindowSpec>,
     /// `gpui.api.focus` requests, applied by the window's next render, once
     /// the element is known to exist.
     pub pending_focus: HashMap<WindowId, Option<String>>,
@@ -135,10 +141,14 @@ impl Runtime {
         let src = std::fs::read(path).map_err(|e| {
             mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display()))
         })?;
-        self.lua
+        reload::track(&self.lua, path, Kind::Script, &src);
+        let result = self
+            .lua
             .load(&src[..])
             .set_name(format!("@{}", path.display()))
-            .exec()
+            .exec();
+        reload::script_ran(&self.lua, path, result.is_ok());
+        result
     }
 
     /// Calls a Lua callback, reporting (not propagating) any error.
@@ -193,11 +203,16 @@ impl Runtime {
 
     /// Re-renders every open Lua window.
     pub(crate) fn notify_all(&self, cx: &mut App) {
-        let views: Vec<_> = self.shared.borrow().windows.values().cloned().collect();
-        for view in views {
+        for view in self.views() {
             // Fails only if the window was closed.
             let _ = view.update(cx, |_, cx| cx.notify());
         }
+    }
+
+    /// The root views of the Lua windows, including closed ones.
+    pub(crate) fn views(&self) -> Vec<WeakEntity<LuaView>> {
+        let shared = self.shared.borrow();
+        shared.windows.values().cloned().collect()
     }
 
     fn notify(&self, id: WindowId, cx: &mut App) {
@@ -255,7 +270,27 @@ impl Runtime {
         }
     }
 
+    /// Opens a window, or if it is already open (see
+    /// [`crate::reload::window_handle`]), gives it the new render function
+    /// and title.
     fn open_window(&self, spec: WindowSpec, cx: &mut App) {
+        let open = {
+            let shared = self.shared.borrow();
+            let view = shared.windows.get(&spec.id).and_then(|v| v.upgrade());
+            view.zip(shared.handles.get(&spec.id).copied())
+        };
+        if let Some((view, window)) = open {
+            view.update(cx, |view, cx| {
+                view.render = spec.render;
+                cx.notify();
+            });
+            // Deferred: the window is borrowed if one of its handlers runs.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.set_window_title(&spec.title));
+            });
+            return;
+        }
+        let id = spec.id;
         let bounds = Bounds::centered(None, size(px(spec.width), px(spec.height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -265,15 +300,28 @@ impl Runtime {
             }),
             ..Default::default()
         };
+        // gpui opens windows asynchronously. If this one is opened again before
+        // it exists, only its spec changes.
+        if self.shared.borrow_mut().opening.insert(id, spec).is_some() {
+            return;
+        }
         let rt = self.clone();
-        let task = cx.open_window(options, move |_window, cx| {
-            let id = spec.id;
+        let task = cx.open_window(options, move |window, cx| {
+            let spec = rt.shared.borrow_mut().opening.remove(&id);
+            let spec = spec.expect("the spec of an opening window");
+            window.set_window_title(&spec.title);
             let view = cx.new(|_| LuaView::new(rt.clone(), id, spec.render));
-            rt.shared.borrow_mut().windows.insert(id, view.downgrade());
+            let mut shared = rt.shared.borrow_mut();
+            shared.windows.insert(id, view.downgrade());
+            shared.handles.insert(id, window.window_handle());
+            drop(shared);
             view
         });
+        let shared = self.shared.clone();
         cx.spawn(async move |_| {
             if let Err(e) = task.await {
+                let failed = shared.borrow_mut().opening.remove(&id);
+                drop(failed);
                 eprintln!("luagpui: failed to open window: {e:#}");
             }
         })

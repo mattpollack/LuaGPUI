@@ -22,7 +22,8 @@
 //! Runtime path and user commands live in [`crate::plugin`] and
 //! [`crate::command`]; host functions are added by [`crate::Host`].
 //!
-//! Reserved for later cards: `gpui.api.create_autocmd(...)` (event hooks).
+//! `gpui.g` and `gpui.api.reload` live in [`crate::reload`], and event hooks
+//! (`gpui.api.create_autocmd`) in [`crate::autocmd`].
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -67,6 +68,9 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     crate::plugin::install(lua, &api)?;
     crate::command::install(lua, &api)?;
+    crate::autocmd::install(lua, &api)?;
+    crate::reload::install(lua, &gpui, &api)?;
+
     let ui = lua.create_table()?;
     ui.set(
         "div",
@@ -164,19 +168,23 @@ pub(crate) fn push(lua: &Lua, command: Command) {
     shared(lua).borrow_mut().pending.push(command);
 }
 
-/// `gpui.api.open_window({ title?, width?, height?, render })` → window handle.
+/// `gpui.api.open_window({ id?, title?, width?, height?, render })` → window handle.
 ///
 /// The window opens once control returns to gpui (right after the current Lua
 /// chunk or callback finishes). `render(win)` is called on every gpui render of
-/// the window and returns an element or a string.
+/// the window and returns an element or a string. Reopening an open window
+/// (same `id`, or from a reloaded file) swaps its `render` and title: see
+/// [`crate::reload::window_handle`].
 fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
     let mut title = "LuaGPUI".to_string();
     let mut width = 800.0;
     let mut height = 600.0;
     let mut render = None;
+    let mut name = None;
     for pair in opts.pairs::<String, Value>() {
         let (key, value) = pair?;
         match key.as_str() {
+            "id" => name = Some(lua.unpack::<String>(value)?),
             "title" => title = lua.unpack(value)?,
             "width" => width = lua.unpack(value)?,
             "height" => height = lua.unpack(value)?,
@@ -186,15 +194,16 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
     }
     let render =
         render.ok_or_else(|| rt_err("open_window: opts.render (function) is required".into()))?;
-    let shared = shared(lua);
-    let mut shared = shared.borrow_mut();
-    let id = shared.alloc_window();
-    shared.pending.push(Command::OpenWindow(WindowSpec {
-        id,
-        title,
-        width,
-        height,
-        render,
-    }));
+    let id = crate::reload::window_handle(lua, name);
+    push(
+        lua,
+        Command::OpenWindow(WindowSpec {
+            id,
+            title,
+            width,
+            height,
+            render,
+        }),
+    );
     Ok(id)
 }

@@ -74,7 +74,8 @@ pub struct KeymapInfo {
     pub desc: String,
 }
 
-struct Entry {
+#[derive(Clone)]
+pub(crate) struct Entry {
     id: u64,
     /// `None` for `"global"`.
     predicate: Option<KeyBindingContextPredicate>,
@@ -263,6 +264,20 @@ fn del(lua: &Lua, context: &str, keys: &str) -> mlua::Result<()> {
 fn list(lua: &Lua) -> mlua::Result<Vec<KeymapInfo>> {
     let keymaps = keymaps_mut(lua)?;
     Ok(keymaps.entries.iter().map(|e| e.info.clone()).collect())
+}
+
+/// The current bindings, for [`restore`].
+pub(crate) fn snapshot(lua: &Lua) -> mlua::Result<Vec<Entry>> {
+    Ok(keymaps_mut(lua)?.entries.clone())
+}
+
+/// Undoes every change since the [`snapshot`]: a file that failed to reload
+/// must not replace the bindings of its old code. If something did change, a
+/// [`Command::SyncKeymap`] is still queued.
+pub(crate) fn restore(lua: &Lua, entries: Vec<Entry>) -> mlua::Result<()> {
+    let changed = std::mem::replace(&mut keymaps_mut(lua)?.entries, entries);
+    drop(changed);
+    Ok(())
 }
 
 /// Brings gpui's keymap in line with [`Keymaps`] (see the module docs).

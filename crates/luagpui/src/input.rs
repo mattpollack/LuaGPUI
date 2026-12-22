@@ -45,7 +45,7 @@ type Key = (WindowId, String);
 pub(crate) struct Values {
     current: HashMap<Key, String>,
     /// `set_value` texts not applied yet.
-    pending: HashMap<Key, String>,
+    pub pending: HashMap<Key, String>,
 }
 
 /// The options of `gpui.ui.input` that other elements don't have.

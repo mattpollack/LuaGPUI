@@ -18,6 +18,8 @@ gpui_platform.workspace = true
 mlua.workspace = true
 # Channel from process threads to the main thread (already a gpui dependency).
 futures = "0.3"
+# File watching for hot reload (`Host::watch`).
+notify = "8.2"
 # Cursor movement by character and word in text inputs (already a gpui dependency).
 unicode-segmentation.workspace = true
 

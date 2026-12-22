@@ -46,6 +46,7 @@ fn discover() -> Vec<(String, Host)> {
         .filter(|p| p.extension().is_some_and(|e| e == "lua"))
         .collect();
     files.push(dir.join("app/init.lua"));
+    files.push(dir.join("reload/init.lua"));
     files.sort();
     for (name, reason) in SKIP {
         assert!(!reason.is_empty(), "SKIP entry {name} needs a reason");
