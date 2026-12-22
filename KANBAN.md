@@ -28,12 +28,12 @@ the block is lifted.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
   Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
-- [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-  Worker luagpui-stateful-lua-com-af72: gpui.component with per-instance Entity, self:set re-renders only itself, props, mount/unmount, reload-safe.
 
 ## Review
 
 ## Done
+- [x] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
+  gpui.component{init,render,mount,unmount}; each instance a LuaView entity keyed by parent+def+key; self:set/update/notify/wrap/on_cleanup; views cache Lua output and only re-run Lua when notified; reload keeps state. Left: layout/paint still whole-window. Merged 2026-12-22.
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
