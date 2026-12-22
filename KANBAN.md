@@ -21,22 +21,22 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
-  After T-031 (uses the theme colours). Written in Lua where possible.
 - [ ] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog
   After T-034.
 
 ## In Progress
+- [ ] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
+  Uses the theme colours; the simple examples get converted to them. Worker running.
 - [ ] **T-033** LuaGPUI: app menus from Lua (menu bar with shortcuts, running Lua functions or user commands)
   Part of "desktop basics". Worker running.
-- [ ] **T-031** LuaGPUI: light and dark themes that follow the system appearance
-  Also for the command line, palette and pickers, which are dark only today. Worker running.
 - [ ] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
   Worker running.
 
 ## Review
 
 ## Done
+- [x] **T-031** LuaGPUI: light and dark themes that follow the system appearance
+  `"@accent"` and other named colours in any style, `gpui.theme`, `ThemeChanged`. Follows the system by default. The frame benchmark didn't change. Several older examples still have fixed dark colours. Not tried: switching the real macOS setting. Merged 2026-12-22.
 - [x] **T-029** LuaGPUI: window control from Lua (position, minimum size, close, resize, fullscreen, window events)
   New `open_window` options, `gpui.api.win_*`, `list_wins`, `Win*` events, `on_close_request`; quitting works with a message box open. gpui can't move an open window. Not seen on an unlocked screen yet: focus events, staying in fullscreen, floating windows, restoring a minimized window. Merged 2026-12-22.
 - [x] **T-030** LuaGPUI: clipboard, open/save dialogs, message boxes, opening URLs and files
