@@ -23,12 +23,13 @@ the block is lifted.
 ## Backlog
 - [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
   From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
-- [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
-  Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
+- [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
+  Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
+  Worker luagpui-focus-tab-naviga-b0d1.
 - [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
   Coroutines re-render every window; component work should re-render only itself and stop on unmount.
 - [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
