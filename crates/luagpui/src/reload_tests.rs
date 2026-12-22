@@ -654,3 +654,48 @@ fn components_keep_their_state_across_reloads() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("already defines a component named 'Counter'"));
 }
+
+#[test]
+fn an_open_command_line_survives_a_reload() {
+    let init = |greeting: &str| {
+        format!(
+            r#"
+            local ui = require("ui")
+            gpui.cmdline.setup()
+            gpui.api.create_user_command("Greet", function(ev)
+              greeted = "{greeting} " .. ev.args
+            end)
+            win = gpui.api.open_window({{ render = function() return ui.view() end }})
+            "#
+        )
+    };
+    let app = TestApp::start(
+        "reload-cmdline",
+        &[
+            ("init.lua", &init("hello")),
+            (
+                "lua/ui.lua",
+                "return { view = function() return 'old' end }",
+            ),
+        ],
+    );
+    let line = || app.eval::<Option<String>>("gpui.api.get_value(win, 'gpui.cmdline')");
+    app.press(": G r e e t space m e enter : G r e e t space y");
+    assert_eq!(app.eval::<String>("greeted"), "hello me");
+    app.save(
+        "lua/ui.lua",
+        "return { view = function() return 'new' end }",
+    );
+    app.save("init.lua", &init("hi"));
+    app.save("init.lua", "error('broken')");
+    assert_eq!(take_reported().len(), 1);
+    assert_eq!(line().as_deref(), Some("Greet y"));
+    // It still has the focus, and runs the new code.
+    app.press("o u enter");
+    assert_eq!(app.eval::<String>("greeted"), "hi you");
+    assert_eq!(line(), None);
+    // The history is still there.
+    app.press(": up up");
+    assert_eq!(line().as_deref(), Some("Greet me"));
+    assert!(take_reported().is_empty());
+}

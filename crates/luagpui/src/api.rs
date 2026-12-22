@@ -14,6 +14,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
+//! gpui.ui.select, gpui.ui.input_prompt, gpui.cmdline.*, gpui.palette.*   see crate::overlay
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
 //! gpui.store(initial) -> store          shared state, see crate::store
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
@@ -132,6 +133,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::store::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
+    crate::overlay::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
     lua.globals().set("gpui", gpui.clone())?;

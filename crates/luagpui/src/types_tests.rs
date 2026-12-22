@@ -7,8 +7,8 @@
 //! * Every generated key is also fed to `parse_style`, so the file can't list
 //!   a key the runtime rejects.
 //! * Every function the runtime installs in `gpui.api`, `gpui.ui`, `gpui.uv`,
-//!   `gpui.async`, `gpui.fs` and `gpui.keymap` must be declared in the file, and the
-//!   reverse. So must every event handler option of elements.
+//!   `gpui.async`, `gpui.fs`, `gpui.keymap`, `gpui.cmdline` and `gpui.palette` must
+//!   be declared in the file, and the reverse. So must every event handler option of elements.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -236,7 +236,9 @@ fn declared_functions(text: &str, module: &str) -> BTreeSet<String> {
 #[test]
 fn types_declare_exactly_the_runtime_functions() {
     let text = read_types();
-    for module in ["api", "ui", "uv", "async", "fs", "keymap"] {
+    for module in [
+        "api", "ui", "uv", "async", "fs", "keymap", "cmdline", "palette",
+    ] {
         let runtime = runtime_functions(module);
         let declared = declared_functions(&text, module);
         let missing: Vec<_> = runtime.difference(&declared).collect();
