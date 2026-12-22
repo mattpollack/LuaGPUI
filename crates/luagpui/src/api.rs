@@ -4,12 +4,16 @@
 //! gpui.api.open_window(opts) -> win     low-level functions implemented in Rust
 //! gpui.api.notify(win)                  (like vim.api.*)
 //! gpui.api.focus(win, id?)
+//! gpui.api.get_value(win, id), set_value(win, id, text)   see crate::input
+//! gpui.api.scroll_to(win, id, index, opts?)               see crate::list
 //! gpui.api.quit()
 //! gpui.keymap.set(context, keys, rhs, opts?)   key bindings, see crate::keymap
 //! gpui.ui.div(opts?, children?) -> el   element constructors
 //! gpui.ui.text(content, opts?) -> el
 //! gpui.ui.img(opts) -> el
 //! gpui.ui.svg(opts) -> el
+//! gpui.ui.input(opts) -> el             text field, see crate::input
+//! gpui.ui.list(opts) -> el              virtualized list, see crate::list
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
@@ -63,8 +67,6 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     crate::plugin::install(lua, &api)?;
     crate::command::install(lua, &api)?;
-    gpui.set("api", api)?;
-
     let ui = lua.create_table()?;
     ui.set(
         "div",
@@ -91,6 +93,9 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             element(lua, parse_svg(opts, script_root(lua).as_deref()))
         })?,
     )?;
+    crate::input::install(lua, &api, &ui)?;
+    crate::list::install(lua, &api, &ui)?;
+    gpui.set("api", api)?;
     gpui.set("ui", ui)?;
 
     gpui.set(
@@ -149,7 +154,7 @@ fn script_root(lua: &Lua) -> Option<PathBuf> {
     lua.app_data_ref::<ScriptRoot>().and_then(|r| r.0.clone())
 }
 
-fn shared(lua: &Lua) -> SharedRef {
+pub(crate) fn shared(lua: &Lua) -> SharedRef {
     lua.app_data_ref::<SharedRef>()
         .expect("luagpui runtime state missing")
         .clone()

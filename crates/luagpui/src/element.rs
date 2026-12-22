@@ -12,6 +12,8 @@ use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, Stri
 use gpui::{UnderlineStyle, px, rgba};
 use mlua::{AnyUserData, Function, Table, UserData, Value};
 
+use crate::input::InputOpts;
+use crate::list::ListOpts;
 use crate::style::{StyleOp, parse_color, parse_style};
 
 /// What kind of gpui element a description stands for.
@@ -21,6 +23,8 @@ pub enum Kind {
     Text,
     Img,
     Svg,
+    Input,
+    List,
 }
 
 impl Kind {
@@ -30,6 +34,8 @@ impl Kind {
             Kind::Text => "text",
             Kind::Img => "img",
             Kind::Svg => "svg",
+            Kind::Input => "input",
+            Kind::List => "list",
         }
     }
 }
@@ -77,7 +83,7 @@ pub struct ElementDesc {
     pub focusable: bool,
     /// Context name(s) for key bindings.
     pub key_context: Option<KeyContext>,
-    /// Kind-specific content (`text`, `img` and `svg`).
+    /// Kind-specific content (everything but `div`).
     pub content: Content,
 }
 
@@ -97,6 +103,8 @@ pub enum Content {
     Svg {
         path: PathBuf,
     },
+    Input(InputOpts),
+    List(ListOpts),
 }
 
 /// gpui's `ObjectFit` (which is neither `Clone` nor `Debug` in gpui 0.3).
@@ -151,7 +159,7 @@ impl UserData for Element {
 }
 
 impl ElementDesc {
-    fn new(kind: Kind) -> Self {
+    pub(crate) fn new(kind: Kind) -> Self {
         Self {
             kind,
             id: None,
@@ -169,7 +177,7 @@ impl ElementDesc {
 /// Parses the options every element takes (`id`, `style`, `focusable`,
 /// `key_context` and the event handlers) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
-fn parse_opts(
+pub(crate) fn parse_opts(
     desc: &mut ElementDesc,
     opts: Option<Table>,
     mut extra: impl FnMut(&mut ElementDesc, &str, Value) -> mlua::Result<bool>,
