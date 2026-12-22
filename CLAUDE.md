@@ -33,8 +33,12 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`).
   - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
+  - `async_api.rs`: installs `gpui.uv`, `gpui.system` and `gpui.async`. Holds `AsyncState` (Lua app data): the running timer/process tasks by id, the running processes, and the app-quit hook that drops the tasks and kills the processes. Also the coroutine driver (`drive`).
+  - `async.lua`: the Lua half of the async API (`gpui.async.run/await/sleep/system`, the `gpui.system` object with `:kill`/`:wait`), embedded with `include_str!`. Its chunk name is `gpui.async`; `located_user` skips its frames so errors point at the user's line.
+  - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
+  - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua.
   - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements.
-  - `tests.rs`, `view_tests.rs`, `host_tests.rs`: tests.
+  - `tests.rs`, `view_tests.rs`, `host_tests.rs`, `async_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`).
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
@@ -54,10 +58,18 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - mlua is used non-`Send` (no `send` feature). Never move Lua values to
     background threads. For async work, use gpui's foreground executor
     (`cx.spawn`) and come back to the main thread before touching Lua.
+  - Only plain Rust data crosses threads (see `system.rs`: std threads send
+    `Event`s through a channel to a foreground task).
+  - Every async callback into Lua (timers, `gpui.schedule`, `defer_fn`,
+    process callbacks, coroutine resumes through them) goes through
+    `Runtime::call_async`, which re-renders every Lua window and flushes.
+  - Long-lived async work is a gpui `Task` stored in `AsyncState`, never
+    detached, so stopping it is dropping it and app quit can stop it all.
 - Lua code never borrows `App` directly. API functions that need the app push a
   `Command`, and every place where gpui calls into Lua must call
   `Runtime::flush(cx)` afterwards. Those places are the script load, `render`
-  (through `App::defer`), event handlers and timers. The Rust entry points
+  (through `App::defer`), event handlers, and async callbacks
+  (`Runtime::call_async`). The Rust entry points
   `Runtime::exec_file`, `exec_lua`, `run_command` and `load_plugins` flush
   themselves. Host functions reach `App` only through `with_app`. Keep this queue model; it
   is why the binding needs no `unsafe`.

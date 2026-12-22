@@ -7,8 +7,9 @@ modelled on Neovim's: one preloaded global, `gpui`, plays the role `vim` plays
 in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
-> trees with most of gpui's styles (including hover/active styles), and handle
-> clicks. See `KANBAN.md` for the roadmap.
+> trees with most of gpui's styles (including hover/active styles), handle
+> clicks, and run timers, processes and coroutines. See `KANBAN.md` for the
+> roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -49,6 +50,7 @@ cargo build --workspace                            # the first build takes a few
 cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
+cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
 cargo test --workspace
@@ -86,13 +88,18 @@ straight away if the script and its plugins open no window.
 | `gpui.api.get_commands() -> { [name] = { name, desc } }` | The registered commands. |
 | `gpui.schedule(fn)` | Runs `fn` on the next turn of the main loop. |
 | `gpui.defer_fn(fn, ms)` | Runs `fn` after `ms` milliseconds. |
+| `gpui.uv.new_timer() -> timer` | A timer like `vim.uv.new_timer()`. See [Async](#async). |
+| `gpui.system(cmd, opts?, on_exit?) -> obj` | Runs a process off the main thread, like `vim.system`. See [Async](#async). |
+| `gpui.async.run(fn, ...)` | Runs `fn(...)` as a coroutine that can `gpui.async.sleep`, `.system` and `.await`. See [Async](#async). |
 
 `gpui` is also returned by `require("gpui")`.
 
 **Rendering.** `render(win)` is called on every gpui render of the window. It
 returns the element tree (an element or a string). The window re-renders on its
-own after any of its event handlers runs. Code outside a handler that changes
-state, such as a timer, calls `gpui.api.notify(win)`.
+own after any of its event handlers runs, and every Lua window re-renders after
+any async callback (timers, `gpui.schedule`, `gpui.defer_fn`, `gpui.system`
+callbacks, coroutine resumes). `gpui.api.notify(win)` is only needed from code
+that gpui doesn't call back, such as a host's Rust code.
 
 **Events.** `on_click(ev)` receives `{ x, y, click_count }`.
 
@@ -204,6 +211,98 @@ gpui.api.exec_command("Hello", "Lua")   -- from Lua; Rust uses runtime.run_comma
 An error in the main script exits with status 1. An error in `render` is shown
 in the window, and the app keeps running.
 
+## Async
+
+All Lua runs on gpui's main thread. Async work is started from Lua, happens
+elsewhere (gpui's timer, a background thread), and comes back to the main
+thread to call Lua. Nothing blocks the UI.
+
+**Re-rendering.** After every async callback, every open Lua window
+re-renders, then what the callback queued runs. A callback can't know which
+window shows the state it changed, so all of them redraw. gpui coalesces
+redraws into the next frame, so this costs at most one `render` per window per
+frame, however many callbacks run.
+
+**Timers.** `gpui.uv.new_timer()` returns a timer handle, as in Neovim:
+
+```lua
+local t = gpui.uv.new_timer()
+t:start(1000, 500, function() ticks = ticks + 1 end)  -- after 1 s, then every 500 ms
+t:stop()        -- stops it; start can be called again
+t:close()       -- stops it for good; start is then an error
+t:is_active()   -- true while started (a fired one-shot is inactive)
+t:is_closing()  -- true after close
+```
+
+`t:start(timeout_ms, repeat_ms, fn)`: `repeat_ms = 0` fires once. Starting a
+started timer replaces its schedule. Like luv, a started timer keeps running
+even when nothing references its handle, so stop or close it. Timers stop when
+the app quits. An error in `fn` is printed to stderr, and a repeating timer
+keeps going.
+
+**Processes.** `gpui.system(cmd, opts?, on_exit?)` runs `cmd`, a list such as
+`{ "git", "status" }` (no shell: use `{ "sh", "-c", "..." }` for one). It
+returns at once. `on_exit(result)` is called on the main thread when the
+process exits, with `result = { code, signal, stdout, stderr }`. `code` is the
+exit status (0 if a signal killed it), `signal` the signal number (0 if none).
+`stdout`/`stderr` are strings, or `nil` when they were streamed or discarded.
+
+| `opts` key | |
+| --- | --- |
+| `cwd` | Working directory. |
+| `env` | `{ NAME = "value" }` added to the environment. |
+| `clear_env` | `true`: the process gets only `env`. |
+| `text` | `true`: `\r\n` becomes `\n` in the output. |
+| `stdin` | A string written to the process's stdin (else stdin is empty). |
+| `stdout`, `stderr` | `true` (default): collect into the result. `false`: discard. A function `fn(err, data)`: called on the main thread for every chunk as it arrives, and with `data = nil` at the end. `err` is `nil` unless reading failed. |
+| `timeout` | Milliseconds; then the process is killed and `code` is 124. |
+
+The returned object has `obj.pid`, `obj:kill()` (SIGKILL, the only signal
+supported) and `obj:wait(timeout_ms?)`. `wait` returns the result. If the
+process is still running, `wait` works only inside `gpui.async.run` (it yields
+instead of blocking), and is an error elsewhere: blocking gpui's main thread
+would freeze every window, and the result could never arrive since it is
+delivered on that thread. After `timeout_ms`, `wait` kills the process (code
+124). A program that can't be started is an error at the call. Processes still
+running when the app quits are killed.
+
+```lua
+gpui.system({ "uname", "-a" }, { text = true }, function(r)
+  uname = r.code == 0 and r.stdout or r.stderr   -- the window re-renders
+end)
+
+gpui.system({ "make" }, {
+  stdout = function(err, data) if data then log = log .. data end end,
+}, function(r) status = r.code end)
+```
+
+**Coroutines.** `gpui.async.run(fn, ...)` runs `fn(...)` as a coroutine,
+right away until its first wait. Inside it, these yield and resume on the main
+thread when the work is done, so sequences read top to bottom:
+
+| Lua | |
+| --- | --- |
+| `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
+| `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. |
+| `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
+| `gpui.async.running() -> bool` | True inside a `gpui.async.run` coroutine. |
+
+```lua
+gpui.async.run(function()
+  status = "building"
+  local r = gpui.async.system({ "make" })
+  status = r.code == 0 and "testing" or "build failed"
+  if r.code ~= 0 then return end
+  gpui.async.sleep(500)
+  local ok = gpui.async.await(function(resume) my_api.check(resume) end)
+  status = ok and "ok" or "failed"
+end)
+```
+
+Calling them outside `gpui.async.run` is an error. An error in the coroutine
+ends it and is printed to stderr with the coroutine's traceback. Don't call
+`coroutine.yield` directly in one: it would never be resumed.
+
 ## Runtime path and plugins
 
 The runtime path is an ordered list of directories, like Neovim's
@@ -301,6 +400,6 @@ LuaGPUI is built with.
 ```
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
-examples/             Lua examples (hello.lua, counter.lua, styles.lua, app/ = init.lua + lua/)
+examples/             Lua examples (hello.lua, counter.lua, styles.lua, async.lua, app/ = init.lua + lua/)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
