@@ -91,7 +91,9 @@ function M.render()
       gpui.ui.div({ style = { theme.pane, w = "45%", flex_none = true } }, {
         entry and preview({
           key = path .. "@" .. entry.mtime .. "/" .. entry.size, entry = entry, dir = s.dir, path = path,
-        }),
+          -- Up to 200 lines, which stay as they are while the rest of the window
+          -- changes: typing a filter, scrolling the list, the mouse on its rows.
+        }, { cached = { size = "full" } }),
       }),
     }),
     status_bar(s),
