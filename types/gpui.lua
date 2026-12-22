@@ -3352,8 +3352,8 @@ gpui = {}
 
 ---@alias gpui.Child gpui.Element|string|false|nil
 
----Options shared by every element. The window re-renders after a handler runs,
----unless the handler returns `false`.
+---Options shared by every element. The window (or the component the element is
+---in) re-renders after a handler runs, unless the handler returns `false`.
 ---@class gpui.ElementOpts
 ---@field style gpui.Style?
 ---@field on_click (fun(ev: gpui.ClickEvent): boolean?)?
@@ -3400,7 +3400,7 @@ gpui = {}
 
 ---@class gpui.ListOpts: gpui.ElementOpts
 ---@field count integer The number of rows.
----Builds row `i`, from 1 to `count`. Called on every render for the visible
+---Builds row `i`, from 1 to `count`. Called after a render for the visible
 ---rows, and for row 1, whose height all rows get.
 ---@field render_item fun(i: integer): gpui.Child
 ---The height of every row. Default: the height of row 1.
@@ -3425,7 +3425,7 @@ gpui = {}
 -- ===========================================================================
 
 ---@class gpui.OpenWindowOpts
----Called on every render of the window; returns the element tree.
+---Called whenever the window re-renders; returns the element tree.
 ---@field render fun(win: gpui.WindowId): gpui.Element|string
 ---Names the window: opening the same id again while it is open keeps the
 ---window and its handle, and changes its `render` and `title`.
@@ -3582,15 +3582,71 @@ function gpui.ui.input(opts) end
 function gpui.ui.list(opts) end
 
 -- ===========================================================================
+-- Components
+-- ===========================================================================
+
+---`self` in a component's functions: the state fields that `init` returned,
+---plus these. A state field can't have one of these names.
+---@class gpui.ComponentSelf
+---@field props table<string, any> The current props.
+---@field win gpui.WindowId?
+---@field [string] any
+local ComponentSelf = {}
+
+---Copies the fields of `patch` into the state and re-renders this component.
+---@param patch table<string, any>
+function ComponentSelf:set(patch) end
+
+---Calls `fn(self)`, then re-renders this component unless `fn` returned
+---`false`.
+---@param fn fun(self: gpui.ComponentSelf): boolean?
+function ComponentSelf:update(fn) end
+
+---Re-renders this component.
+function ComponentSelf:notify() end
+
+---Wraps a callback (of a timer, a process, ...) so that it re-renders just
+---this component, unless it returns `false`, and does nothing after unmount.
+---@param fn fun(...): any
+---@return fun(...): boolean
+function ComponentSelf:wrap(fn) end
+
+---Calls `fn` after unmount, the last added first: close timers here.
+---@param fn fun()
+function ComponentSelf:on_cleanup(fn) end
+
+---@class gpui.ComponentDef
+---Returns the component's elements. Use only `self` and `props` in it.
+---@field render fun(self: gpui.ComponentSelf, props: table<string, any>): gpui.Child
+---Returns the initial state. Called once per instance.
+---@field init (fun(props: table<string, any>): table?)?
+---Called after the instance was drawn for the first time.
+---@field mount fun(self: gpui.ComponentSelf)?
+---Called when a render left the instance out, or its window was closed.
+---@field unmount fun(self: gpui.ComponentSelf)?
+---For error messages and hot reload. Unique in the file.
+---@field name string?
+
+---Defines a component: a part of a window with its own state, which re-renders
+---alone. Returns the function that puts an instance in an element tree. Its
+---`key` prop (string or number) tells instances in the same parent apart.
+---Define components at the top of a file, not in `render`.
+---@param def gpui.ComponentDef
+---@return fun(props: table<string, any>?): gpui.Element
+function gpui.component(def) end
+
+-- ===========================================================================
 -- Scheduling, timers
 -- ===========================================================================
 
----Runs `fn` on the next turn of the main loop.
----@param fn fun()
+---Runs `fn` on the next turn of the main loop. Every window re-renders
+---afterwards, unless `fn` returns `false`.
+---@param fn fun(): boolean?
 function gpui.schedule(fn) end
 
----Runs `fn` after `ms` milliseconds.
----@param fn fun()
+---Runs `fn` after `ms` milliseconds. Every window re-renders afterwards,
+---unless `fn` returns `false`.
+---@param fn fun(): boolean?
 ---@param ms integer
 function gpui.defer_fn(fn, ms) end
 
@@ -3607,10 +3663,11 @@ local Timer = {}
 function gpui.uv.new_timer() end
 
 ---Starts the timer: fires after `timeout` ms, then every `repeat_ms`
----(0 fires once). Starting a started timer replaces its schedule.
+---(0 fires once). Starting a started timer replaces its schedule. Every window
+---re-renders after `fn`, unless it returns `false`.
 ---@param timeout integer
 ---@param repeat_ms integer
----@param fn fun()
+---@param fn fun(): boolean?
 function Timer:start(timeout, repeat_ms, fn) end
 
 ---Stops the timer; `start` can be called again.
@@ -3648,7 +3705,7 @@ function Timer:is_closing() end
 ---@field stdin string?
 ---`true` (default) collects into the result, `false` discards; a function is
 ---called on the main thread for every chunk, and with `data = nil` at the end.
----@field stdout (boolean|fun(err: string?, data: string?))?
+---@field stdout (boolean|fun(err: string?, data: string?): boolean?)?
 ---@field stderr (boolean|fun(err: string?, data: string?))?
 ---Milliseconds; then the process is killed and `code` is 124.
 ---@field timeout integer?
@@ -3673,7 +3730,7 @@ function SystemObj:wait(timeout) end
 ---thread.
 ---@param cmd string[]
 ---@param opts gpui.SystemOpts?
----@param on_exit fun(result: gpui.SystemResult)?
+---@param on_exit (fun(result: gpui.SystemResult): boolean?)?
 ---@return gpui.SystemObj
 function gpui.system(cmd, opts, on_exit) end
 

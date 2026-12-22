@@ -9,6 +9,7 @@ pub mod api;
 pub mod async_api;
 pub mod autocmd;
 pub mod command;
+pub mod component;
 pub mod element;
 mod events;
 pub mod host;
@@ -26,6 +27,8 @@ pub mod watch;
 
 #[cfg(test)]
 mod async_tests;
+#[cfg(test)]
+mod component_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]

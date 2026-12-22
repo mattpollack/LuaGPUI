@@ -14,12 +14,13 @@
 //!   ([`Runtime::flush`]). This keeps the binding free of `unsafe` and of
 //!   re-entrancy hazards (Lua can't mutate the app while gpui is mid-update).
 //! * Each window's root view is a gpui `Entity<LuaView>` holding the window's
-//!   Lua `render` function. Lua refers to windows by integer handle (like
+//!   Lua `render` function; components in it have one of their own (see
+//!   [`crate::component`]). Lua refers to windows by integer handle (like
 //!   Neovim's window ids); the runtime maps handles to `WeakEntity<LuaView>`.
 //! * Async work (timers, processes, coroutines; see [`crate::async_api`])
 //!   comes back to the main thread before it touches Lua, and every async
 //!   callback goes through [`Runtime::call_async`]: it re-renders every Lua
-//!   window, then flushes.
+//!   window (unless the callback returned `false`), then flushes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -66,6 +67,11 @@ pub(crate) struct Shared {
     next_window: WindowId,
     pub pending: Vec<Command>,
     pub windows: HashMap<WindowId, WeakEntity<LuaView>>,
+    /// The views of the live components, by instance id.
+    pub components: HashMap<u64, WeakEntity<LuaView>>,
+    pub last_component: u64,
+    /// The view whose Lua `render` (or `render_item`) is running.
+    pub rendering: Option<WeakEntity<LuaView>>,
     /// The gpui windows of `windows`.
     handles: HashMap<WindowId, AnyWindowHandle>,
     /// Windows gpui is still opening.
@@ -186,9 +192,9 @@ impl Runtime {
 
     /// Runs an async callback (timer, `gpui.schedule`, `gpui.system`,
     /// coroutine resume): calls `f` reporting errors, re-renders every Lua
-    /// window, then executes what `f` queued. gpui coalesces the re-renders
-    /// into the next frame, so this costs at most one render per window per
-    /// frame however many callbacks run.
+    /// window unless `f` returned `false`, then executes what `f` queued. gpui
+    /// coalesces the re-renders into the next frame, so this costs at most one
+    /// render per window per frame however many callbacks run.
     pub(crate) fn call_async<A: IntoLuaMulti>(
         &self,
         what: &str,
@@ -196,17 +202,39 @@ impl Runtime {
         args: A,
         cx: &mut App,
     ) {
-        self.call_reporting(what, f, args);
-        self.notify_all(cx);
+        if self.wants_render(&|| what.to_string(), f.call(args)) {
+            self.notify_all(cx);
+        }
         self.flush(cx);
     }
 
-    /// Re-renders every open Lua window.
+    /// Re-renders every open Lua window, but not the components in them whose
+    /// props stay the same.
     pub(crate) fn notify_all(&self, cx: &mut App) {
         for view in self.views() {
             // Fails only if the window was closed.
-            let _ = view.update(cx, |_, cx| cx.notify());
+            let _ = view.update(cx, |view, cx| view.invalidate(cx));
         }
+    }
+
+    /// Re-renders every open Lua window and every component.
+    pub(crate) fn notify_everything(&self, cx: &mut App) {
+        self.notify_all(cx);
+        let shared = self.shared.borrow();
+        let components: Vec<_> = shared.components.values().cloned().collect();
+        drop(shared);
+        for view in components {
+            // Fails only if the component is gone.
+            let _ = view.update(cx, |view, cx| view.invalidate(cx));
+        }
+    }
+
+    /// Calls Lua code that builds elements for `view`.
+    pub(crate) fn rendering<R>(&self, view: WeakEntity<LuaView>, f: impl FnOnce() -> R) -> R {
+        let outer = self.shared.borrow_mut().rendering.replace(view);
+        let result = f();
+        self.shared.borrow_mut().rendering = outer;
+        result
     }
 
     /// The root views of the Lua windows, including closed ones.
@@ -219,7 +247,21 @@ impl Runtime {
         let view = self.shared.borrow().windows.get(&id).cloned();
         if let Some(view) = view {
             // Fails only if the window was closed; nothing to redraw then.
-            let _ = view.update(cx, |_, cx| cx.notify());
+            let _ = view.update(cx, |view, cx| view.invalidate(cx));
+        }
+    }
+
+    /// Moves the focus in a window: see [`Shared::pending_focus`].
+    fn focus(&self, id: WindowId, target: Option<String>, cx: &mut App) {
+        let mut shared = self.shared.borrow_mut();
+        shared.pending_focus.insert(id, target.clone());
+        let view = shared.windows.get(&id).cloned();
+        drop(shared);
+        if let Some(view) = view {
+            let _ = view.update(cx, |view, cx| match target {
+                Some(target) => drop(view.reach(|v| v.focusable(&target), cx)),
+                None => view.invalidate(cx),
+            });
         }
     }
 
@@ -247,10 +289,7 @@ impl Runtime {
         match command {
             Command::OpenWindow(spec) => self.open_window(spec, cx),
             Command::Notify(id) => self.notify(id, cx),
-            Command::Focus(id, target) => {
-                self.shared.borrow_mut().pending_focus.insert(id, target);
-                self.notify(id, cx);
-            }
+            Command::Focus(id, target) => self.focus(id, target, cx),
             Command::SyncKeymap => crate::keymap::sync(self, cx),
             Command::Quit => cx.quit(),
             Command::App(f) => f(cx),
@@ -281,8 +320,8 @@ impl Runtime {
         };
         if let Some((view, window)) = open {
             view.update(cx, |view, cx| {
-                view.render = spec.render;
-                cx.notify();
+                view.set_window_render(spec.render);
+                view.invalidate(cx);
             });
             // Deferred: the window is borrowed if one of its handlers runs.
             cx.defer(move |cx| {
@@ -310,7 +349,7 @@ impl Runtime {
             let spec = rt.shared.borrow_mut().opening.remove(&id);
             let spec = spec.expect("the spec of an opening window");
             window.set_window_title(&spec.title);
-            let view = cx.new(|_| LuaView::new(rt.clone(), id, spec.render));
+            let view = cx.new(|cx| LuaView::window(rt.clone(), id, spec.render, cx));
             let mut shared = rt.shared.borrow_mut();
             shared.windows.insert(id, view.downgrade());
             shared.handles.insert(id, window.window_handle());

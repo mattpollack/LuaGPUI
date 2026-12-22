@@ -14,6 +14,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
+//! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
@@ -26,7 +27,6 @@
 //! (`gpui.api.create_autocmd`) in [`crate::autocmd`].
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Duration;
 
 use mlua::{Function, Lua, Table, Value};
@@ -76,7 +76,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         "div",
         lua.create_function(|lua, (opts, children): (Option<Table>, Value)| {
             let desc = parse_div(opts, children).map_err(|e| located(lua, e))?;
-            Ok(Element(Rc::new(desc)))
+            Ok(Element::new(lua, desc))
         })?,
     )?;
     ui.set(
@@ -117,6 +117,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    crate::component::install(lua, &gpui)?;
     crate::async_api::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
 
@@ -146,7 +147,7 @@ pub(crate) fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
 }
 
 fn element(lua: &Lua, desc: mlua::Result<ElementDesc>) -> mlua::Result<Element> {
-    Ok(Element(Rc::new(desc.map_err(|e| located(lua, e))?)))
+    Ok(Element::new(lua, desc.map_err(|e| located(lua, e))?))
 }
 
 /// The app's root directory (the directory of the main script), stored as

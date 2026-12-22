@@ -251,7 +251,7 @@ fn types_declare_exactly_the_runtime_functions() {
 #[test]
 fn types_declare_the_top_level_functions() {
     let text = read_types();
-    for name in ["schedule", "defer_fn", "system"] {
+    for name in ["schedule", "defer_fn", "system", "component"] {
         assert!(
             text.contains(&format!("function gpui.{name}(")),
             "gpui.{name} is not declared in types/gpui.lua"

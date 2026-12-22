@@ -9,12 +9,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, StrikethroughStyle};
-use gpui::{UnderlineStyle, px, rgba};
-use mlua::{AnyUserData, Function, Table, UserData, Value};
+use gpui::{UnderlineStyle, WeakEntity, px, rgba};
+use mlua::{AnyUserData, Function, Lua, Table, UserData, Value};
 
+use crate::api::shared;
+use crate::component::ComponentDesc;
 use crate::input::InputOpts;
 use crate::list::ListOpts;
 use crate::style::{StyleOp, parse_color, parse_style};
+use crate::view::LuaView;
 
 /// What kind of gpui element a description stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +28,7 @@ pub enum Kind {
     Svg,
     Input,
     List,
+    Component,
 }
 
 impl Kind {
@@ -36,6 +40,7 @@ impl Kind {
             Kind::Svg => "svg",
             Kind::Input => "input",
             Kind::List => "list",
+            Kind::Component => "component",
         }
     }
 }
@@ -85,6 +90,10 @@ pub struct ElementDesc {
     pub key_context: Option<KeyContext>,
     /// Kind-specific content (everything but `div`).
     pub content: Content,
+    /// The view whose `render` built this. The element may be drawn by another
+    /// one (a component that got it in its props), but its handlers change this
+    /// one's state, so it re-renders too.
+    pub(crate) creator: Option<WeakEntity<LuaView>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -105,6 +114,7 @@ pub enum Content {
     },
     Input(InputOpts),
     List(ListOpts),
+    Component(ComponentDesc),
 }
 
 /// gpui's `ObjectFit` (which is neither `Clone` nor `Debug` in gpui 0.3).
@@ -146,6 +156,13 @@ pub enum Node {
 #[derive(Debug, Clone)]
 pub struct Element(pub Rc<ElementDesc>);
 
+impl Element {
+    pub(crate) fn new(lua: &Lua, mut desc: ElementDesc) -> Self {
+        desc.creator = shared(lua).borrow().rendering.clone();
+        Self(Rc::new(desc))
+    }
+}
+
 impl UserData for Element {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method("__tostring", |_, this, ()| {
@@ -170,6 +187,7 @@ impl ElementDesc {
             focusable: false,
             key_context: None,
             content: Content::None,
+            creator: None,
         }
     }
 }

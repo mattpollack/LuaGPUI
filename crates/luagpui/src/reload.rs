@@ -23,10 +23,13 @@
 //!   that the same call opened before (the n-th `open_window` made while
 //!   loading a file), with the new `render` and title. `opts.id` names a
 //!   window explicitly. See [`window_handle`].
+//! * **Components** keep their state. A `gpui.component` call in a reloaded
+//!   file gives the definition that the same call made before its new
+//!   functions, and every component re-renders. See [`crate::component`].
 //! * **Autocmds** created by the old version of a file are removed.
 //!
-//! A file that fails to load changes nothing: its old module, user commands and
-//! key bindings are put back, what it queued is dropped, and the error is reported and shown over every window
+//! A file that fails to load changes nothing: its old module, components, user
+//! commands and key bindings are put back, what it queued is dropped, and the error is reported and shown over every window
 //! until a reload succeeds. Failed files are tried again on every reload.
 
 use std::collections::HashMap;
@@ -39,6 +42,7 @@ use mlua::{Function, Lua, Table, Value};
 use crate::api::{located, push, shared};
 use crate::autocmd;
 use crate::command;
+use crate::component;
 use crate::element::rt_err;
 use crate::keymap;
 use crate::runtime::{Command, Runtime, WindowId, report_error};
@@ -175,6 +179,7 @@ fn hash(src: &[u8]) -> u64 {
 pub(crate) fn track(lua: &Lua, path: &Path, kind: Kind, src: &[u8]) {
     let path = canonical(path);
     let hash = hash(src);
+    component::begin_load(lua, &path);
     state(lua, |s| {
         let known = s.files.iter_mut().find(|f| match &kind {
             Kind::Module(_) => f.kind == kind,
@@ -350,7 +355,7 @@ impl Runtime {
         if let Err(e) = result {
             report_error("reload", &e);
         }
-        self.notify_all(cx);
+        self.notify_everything(cx);
         self.flush(cx);
     }
 
@@ -507,8 +512,8 @@ impl Runtime {
         autocmd::settle(&self.lua, &file.path, mark, failed);
     }
 
-    /// Runs `load`. If it fails, undoes its user commands and key bindings and
-    /// drops what it queued. The outer error is about undoing, not `load`'s.
+    /// Runs `load`. If it fails, undoes its user commands, key bindings and
+    /// component definitions, and drops what it queued. The outer error is about undoing, not `load`'s.
     fn load_or_undo(
         &self,
         load: impl FnOnce() -> mlua::Result<()>,
@@ -523,10 +528,12 @@ impl Runtime {
         };
         let commands = command::snapshot(&self.lua)?;
         let keymaps = keymap::snapshot(&self.lua)?;
+        let components = component::snapshot(&self.lua);
         let result = load();
         if result.is_err() {
             command::restore(&self.lua, commands)?;
             keymap::restore(&self.lua, keymaps)?;
+            component::restore(&self.lua, components);
             let dropped = self.shared.borrow_mut().pending.split_off(queued);
             // The keymap queues this once until it runs, so losing it would
             // stop every later sync.
@@ -613,8 +620,8 @@ impl Runtime {
         for view in self.views() {
             // Fails only if the window was closed.
             let _ = view.update(cx, |view, _| {
-                if let Some(render) = replacement(&view.render) {
-                    view.render = render;
+                if let Some(render) = view.window_render().and_then(&replacement) {
+                    view.set_window_render(render);
                 }
             });
         }
