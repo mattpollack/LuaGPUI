@@ -1,7 +1,7 @@
 //! Keymaps, after Neovim's `vim.keymap`.
 //!
 //! ```text
-//! gpui.keymap.set(context, keys, rhs, opts?)   opts: desc
+//! gpui.keymap.set(context, keys, rhs, opts?)   opts: desc, input
 //! gpui.keymap.del(context, keys)
 //! gpui.keymap.list() -> { { context, keys, rhs, desc }, ... }
 //! ```
@@ -19,7 +19,10 @@
 //! gpui ranks a binding without a context as high as the *deepest* context.
 //! We want the opposite (Neovim's buffer-local maps beat global ones), so
 //! when a global binding fires while a Lua context binding of the same keys
-//! applies, it propagates and gpui goes on to the context binding.
+//! applies, it propagates and gpui goes on to the context binding. A binding
+//! with `input = false` does the same while an input has the focus, so the key
+//! is typed. (The context `!Input` can't say that everywhere: gpui matches it
+//! only inside some other context.)
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +83,8 @@ pub(crate) struct Entry {
     /// `None` for `"global"`.
     predicate: Option<KeyBindingContextPredicate>,
     strokes: Vec<Keystroke>,
+    /// `false`: not while an input has the focus.
+    input: bool,
     info: KeymapInfo,
 }
 
@@ -113,7 +118,7 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
         lua.create_function(
             |lua, (context, keys, rhs, opts): (String, String, Value, Option<Table>)| {
                 parse_rhs(rhs)
-                    .and_then(|rhs| set(lua, &context, &keys, rhs, parse_desc(opts)?))
+                    .and_then(|rhs| set(lua, &context, &keys, rhs, parse_opts(opts)?))
                     .map_err(|e| located(lua, e))
             },
         )?,
@@ -156,18 +161,29 @@ fn parse_rhs(rhs: Value) -> mlua::Result<KeymapRhs> {
     }
 }
 
-fn parse_desc(opts: Option<Table>) -> mlua::Result<String> {
+/// The options of `keymap.set`: `desc` and `input`.
+fn parse_opts(opts: Option<Table>) -> mlua::Result<(String, bool)> {
     let mut desc = String::new();
+    let mut input = true;
     if let Some(opts) = opts {
         for pair in opts.pairs::<String, Value>() {
             let (key, value) = pair?;
             match key.as_str() {
                 "desc" => desc = crate::text::option("keymap.set", "desc", &value)?,
+                "input" => match value {
+                    Value::Boolean(b) => input = b,
+                    other => {
+                        return Err(rt_err(format!(
+                            "keymap.set: opts.input must be a boolean, got {}",
+                            other.type_name()
+                        )));
+                    }
+                },
                 other => return Err(rt_err(format!("keymap.set: unknown option '{other}'"))),
             }
         }
     }
-    Ok(desc)
+    Ok((desc, input))
 }
 
 /// The host OS, for `secondary-` (cmd on macOS, ctrl elsewhere). Lua calls
@@ -217,7 +233,13 @@ fn mark_dirty(lua: &Lua, keymaps: &mut Keymaps) {
     }
 }
 
-fn set(lua: &Lua, context: &str, keys: &str, rhs: KeymapRhs, desc: String) -> mlua::Result<()> {
+fn set(
+    lua: &Lua,
+    context: &str,
+    keys: &str,
+    rhs: KeymapRhs,
+    (desc, input): (String, bool),
+) -> mlua::Result<()> {
     let (predicate, strokes) = parse_lhs("keymap.set", context, keys)?;
     if let KeymapRhs::Command(c) = &rhs
         && c.trim().is_empty()
@@ -234,6 +256,7 @@ fn set(lua: &Lua, context: &str, keys: &str, rhs: KeymapRhs, desc: String) -> ml
         id,
         predicate,
         strokes,
+        input,
         info: KeymapInfo {
             context: context.trim().to_string(),
             keys: keys.trim().to_string(),
@@ -352,9 +375,13 @@ fn run(rt: &Runtime, id: u64, cx: &mut App) -> bool {
         let Some(entry) = keymaps.entries.iter().find(|e| e.id == id) else {
             return false;
         };
+        let typing = keymaps.contexts.iter().any(|c| c.contains("Input"));
+        if typing && !entry.input {
+            return false;
+        }
         let applies = |e: &Entry| {
             let depth = e.predicate.as_ref()?.depth_of(&keymaps.contexts);
-            depth.filter(|_| e.strokes == entry.strokes)
+            depth.filter(|_| e.strokes == entry.strokes && (e.input || !typing))
         };
         if entry.predicate.is_none() && keymaps.entries.iter().any(|e| applies(e).is_some()) {
             return false;
@@ -388,7 +415,13 @@ impl Runtime {
         desc: &str,
         cx: &mut App,
     ) -> mlua::Result<()> {
-        let result = set(&self.lua, context, keys, rhs.into(), desc.to_string());
+        let result = set(
+            &self.lua,
+            context,
+            keys,
+            rhs.into(),
+            (desc.to_string(), true),
+        );
         self.flush(cx);
         result
     }
