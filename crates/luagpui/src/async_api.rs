@@ -16,7 +16,8 @@
 //! callbacks. See [`crate::timer`] and [`crate::system`].
 //!
 //! Every async callback runs through [`Runtime::call_async`], which re-renders
-//! every Lua window and flushes the command queue, so callbacks that change
+//! every Lua window (unless the callback returns `false`) and flushes the
+//! command queue, so callbacks that change
 //! state don't need `gpui.api.notify`.
 //!
 //! Lifetimes: running timers and process readers are gpui tasks owned by

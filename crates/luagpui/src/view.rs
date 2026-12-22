@@ -1,20 +1,28 @@
-//! `LuaView`: the gpui root view of a Lua window. Each gpui render calls the
-//! window's Lua `render` function and converts the returned description into
-//! real gpui elements.
+//! `LuaView`: the gpui view of a Lua window, or of a component in one (see
+//! [`crate::component`]). It calls the Lua `render` function and converts the
+//! returned description into real gpui elements.
+//!
+//! gpui draws whole frames: when a component changed, it also asks the views
+//! around it for their elements. So a view keeps what Lua returned, and calls
+//! Lua `render` again only after the view itself was notified (by
+//! [`LuaView::invalidate`], or by gpui, for instance when the mouse enters an
+//! element with a `hover` style). Otherwise it converts the same description
+//! again. List rows are kept the same way.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Empty, Entity, FocusHandle,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Empty, Entity, FocusHandle,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, SharedUri, Stateful,
     StatefulInteractiveElement, Styled, StyledImage, StyledText, UniformListScrollHandle,
     WeakEntity, Window, div, img, rgb, svg,
 };
-use mlua::{Function, Value};
+use mlua::{Function, Table, Value};
 
+use crate::component::{self, ComponentDesc, Instance};
 use crate::element::{Content, ElementDesc, Handler, ImgSource, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
 use crate::input::{self, InputState, TextElement};
@@ -22,11 +30,47 @@ use crate::list::{self, Rows};
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::style;
 
+/// Components can contain themselves; deeper than this, it is a mistake (and
+/// would overflow the stack).
+const MAX_DEPTH: usize = 32;
+
 pub struct LuaView {
     rt: Runtime,
-    win: WindowId,
-    pub(crate) render: Function,
+    /// `None` in a drag preview, whose elements `gpui.api` can't refer to.
+    win: Option<WindowId>,
+    source: Source,
+    /// The number of components around this one.
+    depth: usize,
+    /// What Lua's `render` returned, or its error. `None`: call it again.
+    output: Option<Result<Option<Node>, SharedString>>,
     kept: Kept,
+}
+
+enum Source {
+    /// The window's `render` function.
+    Window(Function),
+    Component(Instance),
+}
+
+/// The views to re-render when an element's handler ran.
+#[derive(Clone)]
+pub(crate) struct Owners {
+    /// The view that draws the element.
+    view: WeakEntity<LuaView>,
+    /// See [`ElementDesc::creator`].
+    creator: Option<WeakEntity<LuaView>>,
+}
+
+impl Owners {
+    fn invalidate(&self, cx: &mut App) {
+        for view in [Some(&self.view), self.creator.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            // Fails only if the view is gone; nothing to redraw then.
+            let _ = view.update(cx, |view, cx| view.invalidate(cx));
+        }
+    }
 }
 
 /// What outlives a render: the state of the elements in the last frame.
@@ -38,19 +82,41 @@ struct Kept {
     focus: ById<FocusHandle>,
     inputs: ById<Entity<InputState>>,
     lists: ById<UniformListScrollHandle>,
+    components: ById<Entity<LuaView>>,
+    /// What `render_item` returned, until the view renders again.
+    rows: ById<Option<Node>>,
+    /// The component ids used in this frame, with the `auto_id` of the builder
+    /// that used them, to find duplicate keys.
+    placed: HashMap<ElementId, SharedString>,
+    /// Misplaced components already reported since the last Lua render.
+    reported: HashSet<ElementId>,
+    /// Between `begin_frame` and `end_frame`.
+    in_frame: bool,
 }
 
 impl Kept {
-    fn begin_frame(&mut self) {
+    /// `false` if the frame has begun already: gpui builds the first row of a
+    /// list twice per frame, and so the components in it.
+    fn begin_frame(&mut self) -> bool {
+        if std::mem::replace(&mut self.in_frame, true) {
+            return false;
+        }
         self.focus.begin_frame();
         self.inputs.begin_frame();
         self.lists.begin_frame();
+        self.components.begin_frame();
+        self.rows.begin_frame();
+        self.placed.clear();
+        true
     }
 
     fn end_frame(&mut self) {
+        self.in_frame = false;
         self.focus.old.clear();
         self.inputs.old.clear();
         self.lists.old.clear();
+        self.components.old.clear();
+        self.rows.old.clear();
     }
 }
 
@@ -76,24 +142,89 @@ impl<T: Clone> ById<T> {
         self.old = std::mem::take(&mut self.now);
     }
 
-    fn claim(&mut self, id: &ElementId, create: impl FnOnce() -> T) -> T {
+    /// The state of `id`, if there is one.
+    fn reclaim(&mut self, id: &ElementId) -> Option<T> {
         if let Some(state) = self.now.get(id) {
-            return state.clone();
+            return Some(state.clone());
         }
-        let state = self.old.remove(id).unwrap_or_else(create);
+        let state = self.old.remove(id)?;
         self.now.insert(id.clone(), state.clone());
-        state
+        Some(state)
+    }
+
+    fn claim(&mut self, id: &ElementId, create: impl FnOnce() -> T) -> T {
+        self.reclaim(id).unwrap_or_else(|| {
+            let state = create();
+            self.now.insert(id.clone(), state.clone());
+            state
+        })
     }
 }
 
 impl LuaView {
-    pub(crate) fn new(rt: Runtime, win: WindowId, render: Function) -> Self {
+    pub(crate) fn window(
+        rt: Runtime,
+        win: WindowId,
+        render: Function,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(rt, Some(win), Source::Window(render), 0, cx)
+    }
+
+    pub(crate) fn component(
+        rt: Runtime,
+        win: Option<WindowId>,
+        depth: usize,
+        instance: Instance,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // However it goes: its parent left it out, or the window was closed.
+        cx.on_release(|this, cx| {
+            if let Source::Component(instance) = &mut this.source {
+                instance.unmount(&this.rt);
+                let rt = this.rt.clone();
+                cx.defer(move |cx| rt.flush(cx));
+            }
+        })
+        .detach();
+        Self::new(rt, win, Source::Component(instance), depth, cx)
+    }
+
+    fn new(
+        rt: Runtime,
+        win: Option<WindowId>,
+        source: Source,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // gpui notifies views too: scrolling, `hover` styles.
+        cx.observe_self(|this, _| this.output = None).detach();
         Self {
             rt,
             win,
-            render,
+            source,
+            depth,
+            output: None,
             kept: Kept::default(),
         }
+    }
+
+    /// Makes the next frame call Lua's `render`, and requests that frame.
+    pub(crate) fn invalidate(&mut self, cx: &mut Context<Self>) {
+        self.output = None;
+        cx.notify();
+    }
+
+    /// The `render` function, unless this is a component.
+    pub(crate) fn window_render(&self) -> Option<&Function> {
+        match &self.source {
+            Source::Window(render) => Some(render),
+            Source::Component(_) => None,
+        }
+    }
+
+    pub(crate) fn set_window_render(&mut self, render: Function) {
+        self.source = Source::Window(render);
     }
 
     /// The input with this `opts.id` in the last frame.
@@ -106,13 +237,94 @@ impl LuaView {
         self.kept.lists.now.get(&named_id(id)).cloned()
     }
 
-    /// Runs once the frame has been drawn, so every element, list rows
-    /// included, has been built.
+    /// The focusable element with this `opts.id` in the last frame.
+    pub(crate) fn focusable(&self, id: &str) -> Option<FocusHandle> {
+        self.kept.focus.now.get(&named_id(id)).cloned()
+    }
+
+    /// Looks something up in this view, then in the components in it. Also
+    /// returns the component that has it, if it isn't this view.
+    fn find<T>(
+        &self,
+        get: &dyn Fn(&Self) -> Option<T>,
+        cx: &App,
+    ) -> Option<(T, Option<Entity<Self>>)> {
+        if let Some(found) = get(self) {
+            return Some((found, None));
+        }
+        self.kept.components.now.values().find_map(|component| {
+            let (found, owner) = component.read(cx).find(get, cx)?;
+            Some((found, Some(owner.unwrap_or_else(|| component.clone()))))
+        })
+    }
+
+    /// Finds an element's state for `gpui.api`, and re-renders the view that
+    /// has it. Without a result, re-renders this view: that may add it.
+    pub(crate) fn reach<T>(
+        &mut self,
+        get: impl Fn(&Self) -> Option<T>,
+        cx: &mut Context<Self>,
+    ) -> Option<T> {
+        match self.find(&get, cx) {
+            Some((found, Some(owner))) => {
+                owner.update(cx, |owner, cx| owner.invalidate(cx));
+                Some(found)
+            }
+            found => {
+                self.invalidate(cx);
+                found.map(|(found, _)| found)
+            }
+        }
+    }
+
+    /// Takes the props of the parent's latest render; the parent is being
+    /// drawn, and draws this view next.
+    fn set_props(&mut self, props: &Table) {
+        if let Source::Component(instance) = &mut self.source
+            && instance.set_props(props)
+        {
+            self.output = None;
+        }
+    }
+
+    fn call_render(&mut self, cx: &mut Context<Self>) -> Result<Option<Node>, SharedString> {
+        self.kept.rows = ById::default();
+        self.kept.reported.clear();
+        let (rt, win) = (&self.rt, self.win);
+        let source = &mut self.source;
+        let result = rt
+            .rendering(cx.weak_entity(), || match source {
+                Source::Window(render) => render.call::<Value>(win),
+                Source::Component(instance) => instance.render(&rt.lua, win),
+            })
+            .and_then(|v| to_node(v).map_err(|m| rt_err(format!("render returned {m}"))));
+        result.map_err(|e| {
+            let what = match &self.source {
+                Source::Window(_) => format!("window {}", win.unwrap_or_default()),
+                Source::Component(instance) => format!("component {}", instance.label()),
+            };
+            report_error(&format!("render of {what}"), &e);
+            e.to_string().into()
+        })
+    }
+
+    /// Runs once the frame has been drawn, so every element, list rows and
+    /// components included, has been built.
     fn after_draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.kept.end_frame();
-        self.apply_pending_focus(window, cx);
-        input::report_unapplied(&self.rt.shared, self.win);
-        list::report_unapplied(&self.rt.shared, self.win);
+        match (&mut self.source, self.win) {
+            (Source::Component(instance), _) => {
+                instance.mount(&self.rt);
+                self.flush_later(cx);
+            }
+            // Every frame draws the window's view, so it can speak for all.
+            (Source::Window(_), Some(win)) => {
+                self.apply_pending_focus(win, window, cx);
+                input::report_unapplied(&self.rt.shared, win);
+                list::report_unapplied(&self.rt.shared, win);
+            }
+            (Source::Window(_), None) => {}
+        }
     }
 
     /// Builds the rows (zero-based) gpui asks for while it lays out a list.
@@ -125,19 +337,34 @@ impl LuaView {
         let view = cx.weak_entity();
         let mut out = Vec::with_capacity(range.len());
         for ix in range {
-            let result = rows
-                .render_item
-                .call::<Value>(ix + 1)
-                .and_then(|v| to_node(v).map_err(|m| rt_err(format!("render_item returned {m}"))));
+            // Unlike a running number, stable while scrolling.
+            let auto_id = SharedString::from(format!("{}:{ix}", rows.id));
+            let row_id = ElementId::from(auto_id.clone());
+            let result = match self.kept.rows.reclaim(&row_id) {
+                Some(node) => Ok(node),
+                None => {
+                    let creator = rows.creator.clone().unwrap_or_else(|| view.clone());
+                    self.rt
+                        .rendering(creator, || rows.render_item.call::<Value>(ix + 1))
+                        .and_then(|v| {
+                            to_node(v).map_err(|m| rt_err(format!("render_item returned {m}")))
+                        })
+                        .inspect(|node| {
+                            self.kept.rows.now.insert(row_id, node.clone());
+                        })
+                }
+            };
             let content = match result {
                 Ok(node) => node.map(|node| {
                     let mut builder = Builder {
                         rt: self.rt.clone(),
                         view: view.clone(),
-                        win: Some(self.win),
-                        // Unlike a running number, stable while scrolling.
-                        auto_id: format!("{}:{ix}", rows.id).into(),
+                        win: self.win,
+                        depth: self.depth,
+                        auto_id,
                         next_id: 0,
+                        components: HashMap::new(),
+                        placed: HashSet::new(),
                         kept: &mut self.kept,
                         cx,
                     };
@@ -162,15 +389,15 @@ impl LuaView {
 
     /// Carries out a pending `gpui.api.focus` for this window, now that the
     /// elements it may name have been built.
-    fn apply_pending_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let pending = self.rt.shared.borrow_mut().pending_focus.remove(&self.win);
+    fn apply_pending_focus(&self, win: WindowId, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = self.rt.shared.borrow_mut().pending_focus.remove(&win);
         let handle = match pending {
             None => return,
             Some(None) => None,
-            Some(Some(id)) => match self.kept.focus.now.get(&named_id(&id)) {
-                Some(handle) => Some(handle.clone()),
+            Some(Some(id)) => match self.find(&|v| v.focusable(&id), cx) {
+                Some((handle, _)) => Some(handle),
                 None => {
-                    let msg = format!("window {} has no focusable element '{id}'", self.win);
+                    let msg = format!("window {win} has no focusable element '{id}'");
                     report_error("gpui.api.focus", &rt_err(msg));
                     return;
                 }
@@ -185,19 +412,26 @@ impl LuaView {
 
 impl Render for LuaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let result = self.render.call::<Value>(self.win).and_then(|v| {
-            to_node(v).map_err(|m| mlua::Error::RuntimeError(format!("render returned {m}")))
-        });
-        let element = match result {
+        let output = match self.output.take() {
+            Some(output) => output,
+            None => self.call_render(cx),
+        };
+        self.output = Some(output.clone());
+        let is_window = matches!(self.source, Source::Window(_));
+        let element = match output {
             Ok(node) => {
-                self.kept.begin_frame();
-                cx.defer_in(window, Self::after_draw);
+                if self.kept.begin_frame() {
+                    cx.defer_in(window, Self::after_draw);
+                }
                 let mut builder = Builder {
                     rt: self.rt.clone(),
                     view: cx.weak_entity(),
-                    win: Some(self.win),
+                    win: self.win,
+                    depth: self.depth,
                     auto_id: "lua".into(),
                     next_id: 0,
+                    components: HashMap::new(),
+                    placed: HashSet::new(),
                     kept: &mut self.kept,
                     cx,
                 };
@@ -206,13 +440,15 @@ impl Render for LuaView {
                     None => div().into_any_element(),
                 }
             }
-            Err(e) => {
-                report_error(&format!("render of window {}", self.win), &e);
-                error_element(&e)
-            }
+            Err(e) if is_window => error_element(e).size_full().p_4().into_any_element(),
+            Err(e) => error_element(e).p_2().into_any_element(),
         };
         self.flush_later(cx);
-        crate::reload::with_error(&self.rt.lua, element)
+        if is_window {
+            crate::reload::with_error(&self.rt.lua, element)
+        } else {
+            element
+        }
     }
 }
 
@@ -225,9 +461,15 @@ struct Builder<'a> {
     view: WeakEntity<LuaView>,
     /// `None` in a drag preview, whose elements `gpui.api` can't refer to.
     win: Option<WindowId>,
+    /// See [`LuaView::depth`].
+    depth: usize,
     /// Elements that need an id but have none get this one plus a number.
     auto_id: SharedString,
     next_id: u64,
+    /// How many components without a key were built, by definition.
+    components: HashMap<u64, u64>,
+    /// The components built.
+    placed: HashSet<ElementId>,
     kept: &'a mut Kept,
     cx: &'a mut App,
 }
@@ -279,11 +521,14 @@ impl Builder<'_> {
             Content::Input(opts) => {
                 let id = self.element_id(desc);
                 let focus = self.focus_handle(&id);
+                let owners = self.owners(desc);
                 let state = self.kept.inputs.claim(&id, || {
                     let name = self.win.zip(desc.id.clone());
-                    input::create(&self.rt, &self.view, name, focus.clone(), self.cx)
+                    input::create(&self.rt, owners.clone(), name, focus.clone(), self.cx)
                 });
-                state.update(self.cx, |state, cx| state.configure(opts, focus, cx));
+                state.update(self.cx, |state, cx| {
+                    state.configure(opts, focus, owners, cx)
+                });
                 let el = div().cursor_text().child(TextElement(state.clone()));
                 let el = input::interactive(self.decorate(el, desc), &state);
                 self.finish_stateful(el, desc, id)
@@ -294,10 +539,64 @@ impl Builder<'_> {
                 if let Some(key) = self.win.zip(desc.id.clone()) {
                     list::apply_scroll(&self.rt.shared, &key, &handle);
                 }
-                let el = list::element(id.clone(), opts, &handle, self.view.clone());
+                let el = list::element(
+                    id.clone(),
+                    opts,
+                    desc.creator.clone(),
+                    &handle,
+                    self.view.clone(),
+                );
                 let el = self.decorate(el, desc);
                 self.finish_stateful(el, desc, id)
             }
+            Content::Component(component) => self.component(component, desc.id.as_deref()),
+        }
+    }
+
+    /// The view of a component: the one it had in the previous frame, found
+    /// by its definition and its key, or without one by its position among
+    /// the components of that definition.
+    fn component(&mut self, desc: &ComponentDesc, key: Option<&str>) -> AnyElement {
+        let def = desc.def.id;
+        let id: ElementId = match key {
+            Some(key) => SharedString::from(format!("component:{def}:{key}")).into(),
+            None => {
+                let n = self.components.entry(def).or_default();
+                *n += 1;
+                ElementId::NamedInteger(format!("{}/component:{def}", self.auto_id).into(), *n)
+            }
+        };
+        // The same row may be built twice in a frame, but not two rows, or two
+        // places in one tree, with the same key.
+        let elsewhere = self.kept.placed.insert(id.clone(), self.auto_id.clone());
+        let duplicate = !self.placed.insert(id.clone())
+            || elsewhere.is_some_and(|auto_id| auto_id != self.auto_id);
+        let problem = if duplicate {
+            Some(format!("duplicate key '{}'", key.unwrap_or_default()))
+        } else if self.depth >= MAX_DEPTH {
+            Some(format!("more than {MAX_DEPTH} nested components"))
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            let label = desc.def.label();
+            if self.kept.reported.insert(id) {
+                report_error(&format!("component {label}"), &rt_err(problem.clone()));
+            }
+            let message = format!("component {label}: {problem}");
+            return error_element(message.into()).p_2().into_any_element();
+        }
+        let view = self.kept.components.claim(&id, || {
+            component::create(&self.rt, self.win, self.depth + 1, desc, self.cx)
+        });
+        view.update(self.cx, |view, _| view.set_props(&desc.props));
+        view.into_any_element()
+    }
+
+    fn owners(&self, desc: &ElementDesc) -> Owners {
+        Owners {
+            view: self.view.clone(),
+            creator: desc.creator.clone(),
         }
     }
 
@@ -350,12 +649,16 @@ impl Builder<'_> {
         }
         for (kind, f) in &desc.handlers {
             el = match kind {
-                Handler::MouseDown => {
-                    el.on_any_mouse_down(self.listener("on_mouse_down", f, events::mouse_down))
-                }
+                Handler::MouseDown => el.on_any_mouse_down(self.listener(
+                    desc,
+                    "on_mouse_down",
+                    f,
+                    events::mouse_down,
+                )),
                 Handler::MouseUp => {
                     // gpui 0.3 has no fluent `on_any_mouse_up`.
                     el.interactivity().on_any_mouse_up(self.listener(
+                        desc,
                         "on_mouse_up",
                         f,
                         events::mouse_up,
@@ -363,16 +666,16 @@ impl Builder<'_> {
                     el
                 }
                 Handler::MouseMove => {
-                    el.on_mouse_move(self.listener("on_mouse_move", f, events::mouse_move))
+                    el.on_mouse_move(self.listener(desc, "on_mouse_move", f, events::mouse_move))
                 }
                 Handler::ScrollWheel => {
-                    el.on_scroll(self.listener("on_scroll_wheel", f, events::scroll))
+                    el.on_scroll(self.listener(desc, "on_scroll_wheel", f, events::scroll))
                 }
                 Handler::KeyDown => {
-                    el.on_key_down(self.listener("on_key_down", f, events::key_down))
+                    el.on_key_down(self.listener(desc, "on_key_down", f, events::key_down))
                 }
-                Handler::KeyUp => el.on_key_up(self.listener("on_key_up", f, events::key_up)),
-                Handler::Drop => el.on_drop(self.drop_listener(f)),
+                Handler::KeyUp => el.on_key_up(self.listener(desc, "on_key_up", f, events::key_up)),
+                Handler::Drop => el.on_drop(self.drop_listener(desc, f)),
                 // Stateful: these need the id, below.
                 Handler::Hover | Handler::Drag => el,
             };
@@ -397,7 +700,7 @@ impl Builder<'_> {
             el = el.active(|s| style::refine(s, active));
         }
         if let Some(on_click) = &desc.on_click {
-            let listener = self.listener("on_click", on_click, events::click);
+            let listener = self.listener(desc, "on_click", on_click, events::click);
             let types = desc.kind == Kind::Input;
             el = el.on_click(move |ev, window, cx| {
                 // In an input, space and enter are not clicks.
@@ -408,15 +711,15 @@ impl Builder<'_> {
         }
         for (kind, f) in &desc.handlers {
             el = match kind {
-                Handler::Hover => el.on_hover(self.listener("on_hover", f, events::hover)),
+                Handler::Hover => el.on_hover(self.listener(desc, "on_hover", f, events::hover)),
                 Handler::Drag => {
                     let drag = LuaDrag {
                         rt: self.rt.clone(),
                         value: RefCell::new(Value::Nil),
                     };
-                    let (view, f) = (self.view.clone(), f.clone());
+                    let (owners, f) = (self.owners(desc), f.clone());
                     el.on_drag(drag, move |drag, _offset, window, cx| {
-                        let preview = start_drag(drag, &view, &f, window, cx);
+                        let preview = start_drag(drag, &owners, &f, window, cx);
                         cx.new(|_| preview)
                     })
                 }
@@ -430,19 +733,24 @@ impl Builder<'_> {
     /// table.
     fn listener<E: 'static>(
         &self,
+        desc: &ElementDesc,
         name: &'static str,
         f: &Function,
         to_table: ToTable<E>,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let (rt, view, f) = (self.rt.clone(), self.view.clone(), f.clone());
+        let (rt, owners, f) = (self.rt.clone(), self.owners(desc), f.clone());
         move |event, window, cx| {
             let ev = to_table(&rt.lua, event, window);
-            handle_event(&rt, &view, &f, name, ev, cx);
+            handle_event(&rt, &owners, &f, name, ev, cx);
         }
     }
 
-    fn drop_listener(&self, f: &Function) -> impl Fn(&LuaDrag, &mut Window, &mut App) + 'static {
-        let (rt, view, f) = (self.rt.clone(), self.view.clone(), f.clone());
+    fn drop_listener(
+        &self,
+        desc: &ElementDesc,
+        f: &Function,
+    ) -> impl Fn(&LuaDrag, &mut Window, &mut App) + 'static {
+        let (rt, owners, f) = (self.rt.clone(), self.owners(desc), f.clone());
         move |drag, window, cx| {
             // A value from another runtime's Lua state means nothing here.
             if !Rc::ptr_eq(&drag.rt.shared, &rt.shared) {
@@ -452,16 +760,16 @@ impl Builder<'_> {
                 t.raw_set("value", drag.value.borrow().clone())?;
                 Ok(t)
             });
-            handle_event(&rt, &view, &f, "on_drop", ev, cx);
+            handle_event(&rt, &owners, &f, "on_drop", ev, cx);
         }
     }
 }
 
-/// Runs a Lua event handler, re-renders the handler's window unless the
-/// handler returned `false`, and executes whatever the handler queued.
+/// Runs a Lua event handler, re-renders the handler's window or component
+/// unless the handler returned `false`, and executes whatever the handler queued.
 pub(crate) fn handle_event(
     rt: &Runtime,
-    view: &WeakEntity<LuaView>,
+    owners: &Owners,
     handler: &Function,
     name: &str,
     ev: mlua::Result<mlua::Table>,
@@ -469,7 +777,7 @@ pub(crate) fn handle_event(
 ) {
     let result = ev.and_then(|ev| handler.call::<Value>(ev));
     if rt.wants_render(&|| format!("{name} handler"), result) {
-        let _ = view.update(cx, |_, cx| cx.notify());
+        owners.invalidate(cx);
     }
     rt.flush(cx);
 }
@@ -486,20 +794,27 @@ struct DragPreview {
     rt: Runtime,
     view: WeakEntity<LuaView>,
     node: Option<Node>,
+    kept: Kept,
 }
 
 impl Render for DragPreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(node) = &self.node else {
             return Empty.into_any_element();
         };
+        if self.kept.begin_frame() {
+            cx.defer_in(window, |this, _, _| this.kept.end_frame());
+        }
         Builder {
             rt: self.rt.clone(),
             view: self.view.clone(),
             win: None,
+            depth: 0,
             auto_id: "lua".into(),
             next_id: 0,
-            kept: &mut Kept::default(),
+            components: HashMap::new(),
+            placed: HashSet::new(),
+            kept: &mut self.kept,
             cx,
         }
         .build_node(node)
@@ -509,7 +824,7 @@ impl Render for DragPreview {
 /// Calls `on_drag(ev) -> value, preview?` as gpui starts a drag.
 fn start_drag(
     drag: &LuaDrag,
-    view: &WeakEntity<LuaView>,
+    owners: &Owners,
     f: &Function,
     window: &Window,
     cx: &mut App,
@@ -531,22 +846,20 @@ fn start_drag(
             None
         }
     };
-    let _ = view.update(cx, |_, cx| cx.notify());
+    owners.invalidate(cx);
     rt.flush(cx);
     DragPreview {
         rt: rt.clone(),
-        view: view.clone(),
+        view: owners.view.clone(),
         node,
+        kept: Kept::default(),
     }
 }
 
-fn error_element(err: &mlua::Error) -> AnyElement {
+fn error_element(message: SharedString) -> Div {
     div()
-        .size_full()
-        .p_4()
         .bg(rgb(0x2b0d0d))
         .text_color(rgb(0xff8080))
         .child("Lua error (see stderr):")
-        .child(err.to_string())
-        .into_any_element()
+        .child(message)
 }
