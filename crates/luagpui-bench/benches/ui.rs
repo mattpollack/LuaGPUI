@@ -1,0 +1,341 @@
+//! `cargo bench -p luagpui-bench [-- filter]`. See docs/perf.md.
+//!
+//! Every benchmark runs in gpui's headless benchmark app: production code
+//! paths and the platform's text system, but no GPU work. Criterion analyzes
+//! wall time. The table printed at the end adds the instructions and heap
+//! allocations of the main thread, which other load on the machine doesn't
+//! disturb.
+
+use std::cell::RefCell;
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use criterion::{Criterion, criterion_group, measurement::WallTime};
+use gpui::{
+    AnyWindowHandle, AppContext, BenchAppContext, BenchMeasurement, BenchReport, Bounds, Entity,
+    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render,
+    WindowBounds, WindowOptions, bench_platform, point, px, size,
+};
+use luagpui::Runtime;
+use luagpui::mlua::{Function, Table, Value};
+use luagpui::view::LuaView;
+use luagpui_bench::{ClickView, Discard, LUA, ListView, TreeView, WINDOW, tree};
+
+const SIZES: [usize; 4] = [10, 100, 1_000, 10_000];
+
+#[global_allocator]
+static ALLOCATOR: gpui::CountingAllocator<std::alloc::System> =
+    gpui::CountingAllocator::new(std::alloc::System);
+
+type C = Criterion<BenchMeasurement>;
+type Cx<'a, 'm> = BenchAppContext<'a, 'm>;
+
+thread_local! {
+    /// `(benchmark, wall ns, instructions, allocations)`, medians.
+    static RESULTS: RefCell<Vec<(String, [f64; 3])>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Defines one benchmark. `setup` gets a fresh app and returns one iteration;
+/// the frames an iteration causes are drawn as part of it.
+fn bench<S, I>(c: &mut C, name: &str, setup: S)
+where
+    S: Fn(&mut Cx) -> I,
+    I: FnMut(&mut Cx),
+{
+    let report = BenchReport::default();
+    let mut ran = false;
+    c.bench_function(name, |bencher| {
+        ran = true;
+        let platform = bench_platform(None, gpui_platform::bench_text_system());
+        let mut cx =
+            BenchAppContext::new_with_platform_and_report(platform, None, bencher, report.clone());
+        let mut iteration = setup(&mut cx);
+        // Criterion calls this closure once per sample. Give LuaJIT and gpui's
+        // caches time to settle, so a sample measures the steady state.
+        let (start, mut runs) = (Instant::now(), 0);
+        while runs < 5 || start.elapsed() < Duration::from_millis(50) {
+            iteration(&mut cx);
+            cx.run_until_idle();
+            runs += 1;
+        }
+        cx.bench_iter(iteration);
+        cx.teardown();
+    });
+    if !ran {
+        return; // filtered out
+    }
+    let median = |metric| {
+        let mut values = report.metrics().values(metric).unwrap_or_default();
+        values.sort_by(f64::total_cmp);
+        values.get(values.len() / 2).copied().unwrap_or(f64::NAN)
+    };
+    let result = [
+        median("wall time"),
+        median("foreground instructions"),
+        median("foreground allocations"),
+    ];
+    RESULTS.with_borrow_mut(|r| r.push((name.to_string(), result)));
+}
+
+fn print_results() {
+    RESULTS.with_borrow(|results| {
+        println!("| benchmark | wall µs | k instructions | allocations |");
+        println!("| --- | ---: | ---: | ---: |");
+        for (name, [wall, instructions, allocations]) in results {
+            println!(
+                "| {name} | {:.1} | {:.1} | {allocations:.0} |",
+                wall / 1e3,
+                instructions / 1e3
+            );
+        }
+    });
+}
+
+fn runtime(cx: &mut Cx) -> Runtime {
+    let rt = Runtime::new(None).unwrap();
+    cx.update(|cx| rt.exec_lua(LUA, cx)).unwrap();
+    rt
+}
+
+/// Opens a window for each `render`, a Lua expression.
+fn open_lua(cx: &mut Cx, count: usize, render: &str) -> (Runtime, Vec<AnyWindowHandle>) {
+    let rt = runtime(cx);
+    for _ in 0..count {
+        let chunk = format!("open(({render}))");
+        cx.update(|cx| rt.exec_lua(&chunk, cx)).unwrap();
+        cx.run_until_idle();
+    }
+    let windows = cx.update(|cx| cx.windows());
+    assert_eq!(windows.len(), count);
+    for window in &windows {
+        activate(cx, *window);
+    }
+    (rt, windows)
+}
+
+/// Opens a window showing `view`.
+fn open_rust<V: Render>(cx: &mut Cx, view: V) -> (Entity<V>, AnyWindowHandle) {
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(WINDOW), px(WINDOW)));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    };
+    // Dropping the task would cancel the opening.
+    let opening = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|_| view)));
+    cx.run_until_idle();
+    drop(opening);
+    let windows = cx.update(|cx| cx.windows());
+    let window = windows.iter().find_map(|w| w.downcast::<V>()).unwrap();
+    activate(cx, window.into());
+    let view = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+    (view, window.into())
+}
+
+fn activate(cx: &mut Cx, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_idle();
+}
+
+fn lua_view(cx: &mut Cx, window: AnyWindowHandle) -> Entity<LuaView> {
+    let root = window.downcast::<LuaView>().expect("a Lua window");
+    root.update(cx, |_, _, cx| cx.entity()).unwrap()
+}
+
+/// An iteration that re-renders `view`.
+fn redraw<V: Render>(view: Entity<V>) -> impl FnMut(&mut Cx) {
+    move |cx| cx.update(|cx| view.update(cx, |_, cx| cx.notify()))
+}
+
+fn renders(rt: &Runtime) -> i64 {
+    rt.lua().globals().get("renders").unwrap()
+}
+
+/// Panics unless `iteration` renders Lua windows `expected` times.
+fn check_renders(cx: &mut Cx, rt: &Runtime, expected: i64, iteration: &mut dyn FnMut(&mut Cx)) {
+    let before = renders(rt);
+    iteration(cx);
+    cx.run_until_idle();
+    assert_eq!(renders(rt) - before, expected, "renders per iteration");
+}
+
+/// a. Calling the Lua render function, which builds the description tree.
+fn lua_tree(c: &mut C) {
+    for (group, function) in [("lua_tree", "tree"), ("lua_tables_only", "tables_only")] {
+        for n in SIZES {
+            bench(c, &format!("{group}/{n}"), |cx| {
+                let rt = runtime(cx);
+                let f: Function = rt.lua().globals().get(function).unwrap();
+                move |_: &mut Cx| {
+                    let _ = &rt;
+                    black_box(f.call::<Value>(n).unwrap());
+                }
+            });
+        }
+    }
+}
+
+/// b. Description tree to gpui elements, against building the same elements
+/// in Rust. `build/empty` is what the harness adds to each.
+fn build(c: &mut C) {
+    bench(c, "build/empty", |cx| {
+        let view = Discard(Box::new(|_, _| gpui::Empty.into_any_element()));
+        redraw(open_rust(cx, view).0)
+    });
+    for n in SIZES {
+        bench(c, &format!("build/rust/{n}"), |cx| {
+            let view = Discard(Box::new(move |_, _| tree(n).into_any_element()));
+            redraw(open_rust(cx, view).0)
+        });
+        bench(c, &format!("build/convert/{n}"), |cx| {
+            // The Lua function returns the same description every time.
+            let lua = format!("(function(t) return function() return t end end)(tree({n}))");
+            let (_rt, windows) = open_lua(cx, 1, &lua);
+            let lua = lua_view(cx, windows[0]);
+            let view = Discard(Box::new(move |window, cx| {
+                lua.update(cx, |view, cx| view.render(window, cx).into_any_element())
+            }));
+            redraw(open_rust(cx, view).0)
+        });
+    }
+}
+
+/// c. A full frame: render, layout and paint.
+fn frame(c: &mut C) {
+    for n in SIZES {
+        bench(c, &format!("frame/rust/{n}"), |cx| {
+            redraw(open_rust(cx, TreeView { n }).0)
+        });
+        let fresh = format!("function() return tree({n}) end");
+        // Lua returns one description every time: a frame without `lua_tree`.
+        let kept = format!("(function(t) return function() return t end end)(tree({n}))");
+        for (name, render) in [("lua", fresh), ("lua_kept", kept)] {
+            bench(c, &format!("frame/{name}/{n}"), |cx| {
+                let (rt, windows) = open_lua(cx, 1, &render);
+                let mut iteration = redraw(lua_view(cx, windows[0]));
+                check_renders(cx, &rt, 1, &mut iteration);
+                iteration
+            });
+        }
+    }
+}
+
+/// An iteration that presses and releases the mouse.
+fn click(window: AnyWindowHandle) -> impl FnMut(&mut Cx) {
+    let position = point(px(400.), px(400.));
+    move |cx| {
+        let down = PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(down, cx);
+            window.dispatch_event(up, cx);
+        })
+        .unwrap();
+    }
+}
+
+/// d. A click, its handler, and the re-render.
+fn event(c: &mut C) {
+    for n in [10, 1_000] {
+        bench(c, &format!("click/rust/{n}"), |cx| {
+            let (view, window) = open_rust(cx, ClickView { n, clicks: 0 });
+            let mut iteration = click(window);
+            iteration(cx);
+            cx.run_until_idle();
+            assert_eq!(cx.update(|cx| view.read(cx).clicks), 1);
+            iteration
+        });
+        bench(c, &format!("click/lua/{n}"), |cx| {
+            let render = format!("function() return click_tree({n}) end");
+            let (rt, windows) = open_lua(cx, 1, &render);
+            let mut iteration = click(windows[0]);
+            check_renders(cx, &rt, 1, &mut iteration);
+            assert_eq!(rt.lua().globals().get::<i64>("clicks").unwrap(), 1);
+            iteration
+        });
+    }
+}
+
+/// e. A frame of a list of 100,000 rows, 40 of them visible.
+fn list(c: &mut C) {
+    bench(c, "list/rust", |cx| redraw(open_rust(cx, ListView).0));
+    bench(c, "list/lua", |cx| {
+        let (rt, windows) = open_lua(cx, 1, "list");
+        let mut iteration = redraw(lua_view(cx, windows[0]));
+        check_renders(cx, &rt, 1, &mut iteration);
+        iteration
+    });
+}
+
+/// f. An async callback that does nothing, with windows of 100 nodes open,
+/// all of which it re-renders.
+fn async_callback(c: &mut C) {
+    for windows in [1, 5, 20] {
+        bench(c, &format!("async_callback/{windows}_windows"), |cx| {
+            let (rt, handles) = open_lua(cx, windows, "function() return tree(100) end");
+            let schedule: Function = rt
+                .lua()
+                .load("gpui.schedule(function() end)")
+                .into_function()
+                .unwrap();
+            let runtime = rt.clone();
+            let mut iteration = move |cx: &mut Cx| {
+                schedule.call::<()>(()).unwrap();
+                cx.update(|cx| runtime.flush(cx));
+                // gpui draws the inactive windows at a lower rate. Draw them all
+                // now: this is the cost when every window is due.
+                for handle in &handles {
+                    cx.update_window(*handle, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                }
+            };
+            check_renders(cx, &rt, windows as i64, &mut iteration);
+            iteration
+        });
+    }
+}
+
+/// The pieces of `lua_tree`, 1,000 of each per iteration.
+fn parts(c: &mut C) {
+    for name in ["div_empty", "div_opts", "div_child", "div_style7"] {
+        bench(c, &format!("parts/1000x_{name}"), |cx| {
+            let rt = runtime(cx);
+            let parts: Table = rt.lua().globals().get("parts").unwrap();
+            let f: Function = parts.get(name).unwrap();
+            move |_: &mut Cx| {
+                let _ = &rt;
+                f.call::<()>(1_000).unwrap();
+            }
+        });
+    }
+}
+
+criterion_group! {
+    name = benches;
+    config = Criterion::default()
+        .with_measurement(
+            BenchMeasurement::from_env_or_exit().with_secondary("wall time", WallTime),
+        )
+        .without_plots()
+        .sample_size(10)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(2));
+    targets = lua_tree, parts, build, frame, event, list, async_callback
+}
+
+fn main() {
+    benches();
+    print_results();
+    Criterion::default().configure_from_args().final_summary();
+}

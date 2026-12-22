@@ -1690,6 +1690,7 @@ dependencies = [
  "async-task",
  "backtrace",
  "bitflags",
+ "criterion",
  "derive_more",
  "embed-resource",
  "etagere",
@@ -1704,6 +1705,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -1817,6 +1819,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]
@@ -2046,6 +2049,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -2174,6 +2178,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]
@@ -2832,6 +2846,16 @@ dependencies = [
  "mlua",
  "notify",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "luagpui-bench"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "gpui",
+ "gpui_platform",
+ "luagpui",
 ]
 
 [[package]]
