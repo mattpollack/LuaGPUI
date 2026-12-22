@@ -25,12 +25,14 @@ the block is lifted.
   From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
-- [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
-  From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
-- [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
-  Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
+- [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
+  Each app currently writes its own `:` prompt; add completion.
+  Worker luagpui-built-in-command-1654.
+- [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
+  From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
+  Worker luagpui-image-memory-cap-4618 (Sonnet).
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
