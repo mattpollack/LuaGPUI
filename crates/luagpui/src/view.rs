@@ -4,18 +4,21 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, ElementId, Empty, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, SharedUri, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, StyledText, WeakEntity, Window, div, img, rgb,
-    svg,
+    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Empty, Entity, FocusHandle,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, SharedUri, Stateful,
+    StatefulInteractiveElement, Styled, StyledImage, StyledText, UniformListScrollHandle,
+    WeakEntity, Window, div, img, rgb, svg,
 };
 use mlua::{Function, Value};
 
-use crate::element::{Content, ElementDesc, Handler, ImgSource, Node, rt_err, to_node};
+use crate::element::{Content, ElementDesc, Handler, ImgSource, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
+use crate::input::{self, InputState, TextElement};
+use crate::list::{self, Rows};
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::style;
 
@@ -23,13 +26,65 @@ pub struct LuaView {
     rt: Runtime,
     win: WindowId,
     pub(crate) render: Function,
-    /// Focus handles of the focusable elements in the last render, by element
-    /// id. Reusing them keeps focus on "the same" element across renders;
-    /// dropping the handle of an element that is gone makes gpui blur it.
-    focus_handles: FocusHandles,
+    kept: Kept,
 }
 
-type FocusHandles = HashMap<ElementId, FocusHandle>;
+/// What outlives a render: the state of the elements in the last frame.
+#[derive(Default)]
+struct Kept {
+    /// Focus handles of the focusable elements. Reusing them keeps focus on
+    /// "the same" element across renders; dropping the handle of an element
+    /// that is gone makes gpui blur it.
+    focus: ById<FocusHandle>,
+    inputs: ById<Entity<InputState>>,
+    lists: ById<UniformListScrollHandle>,
+}
+
+impl Kept {
+    fn begin_frame(&mut self) {
+        self.focus.begin_frame();
+        self.inputs.begin_frame();
+        self.lists.begin_frame();
+    }
+
+    fn end_frame(&mut self) {
+        self.focus.old.clear();
+        self.inputs.old.clear();
+        self.lists.old.clear();
+    }
+}
+
+/// Element state by element id. A frame claims what it uses from the previous
+/// frame's state; the rest is dropped when the frame has been drawn, not when
+/// `render` returns, because list rows are built during layout.
+struct ById<T> {
+    now: HashMap<ElementId, T>,
+    old: HashMap<ElementId, T>,
+}
+
+impl<T> Default for ById<T> {
+    fn default() -> Self {
+        Self {
+            now: HashMap::new(),
+            old: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone> ById<T> {
+    fn begin_frame(&mut self) {
+        self.old = std::mem::take(&mut self.now);
+    }
+
+    fn claim(&mut self, id: &ElementId, create: impl FnOnce() -> T) -> T {
+        if let Some(state) = self.now.get(id) {
+            return state.clone();
+        }
+        let state = self.old.remove(id).unwrap_or_else(create);
+        self.now.insert(id.clone(), state.clone());
+        state
+    }
+}
 
 impl LuaView {
     pub(crate) fn new(rt: Runtime, win: WindowId, render: Function) -> Self {
@@ -37,7 +92,71 @@ impl LuaView {
             rt,
             win,
             render,
-            focus_handles: HashMap::new(),
+            kept: Kept::default(),
+        }
+    }
+
+    /// The input with this `opts.id` in the last frame.
+    pub(crate) fn input(&self, id: &str) -> Option<Entity<InputState>> {
+        self.kept.inputs.now.get(&named_id(id)).cloned()
+    }
+
+    /// The scroll handle of the list with this `opts.id` in the last frame.
+    pub(crate) fn list(&self, id: &str) -> Option<UniformListScrollHandle> {
+        self.kept.lists.now.get(&named_id(id)).cloned()
+    }
+
+    /// Runs once the frame has been drawn, so every element, list rows
+    /// included, has been built.
+    fn after_draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.kept.end_frame();
+        self.apply_pending_focus(window, cx);
+        input::report_unapplied(&self.rt.shared, self.win);
+        list::report_unapplied(&self.rt.shared, self.win);
+    }
+
+    /// Builds the rows (zero-based) gpui asks for while it lays out a list.
+    pub(crate) fn build_rows(
+        &mut self,
+        rows: &Rows,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let view = cx.weak_entity();
+        let mut out = Vec::with_capacity(range.len());
+        for ix in range {
+            let result = rows
+                .render_item
+                .call::<Value>(ix + 1)
+                .and_then(|v| to_node(v).map_err(|m| rt_err(format!("render_item returned {m}"))));
+            let content = match result {
+                Ok(node) => node.map(|node| {
+                    let mut builder = Builder {
+                        rt: self.rt.clone(),
+                        view: view.clone(),
+                        win: Some(self.win),
+                        // Unlike a running number, stable while scrolling.
+                        auto_id: format!("{}:{ix}", rows.id).into(),
+                        next_id: 0,
+                        kept: &mut self.kept,
+                        cx,
+                    };
+                    builder.build_node(&node)
+                }),
+                Err(e) => Some(rows.error(ix, &e)),
+            };
+            out.push(rows.wrap(ix, content));
+        }
+        self.flush_later(cx);
+        out
+    }
+
+    /// Runs what Lua queued during a render, once gpui is done updating this
+    /// view.
+    fn flush_later(&self, cx: &mut Context<Self>) {
+        if self.rt.has_pending() {
+            let rt = self.rt.clone();
+            App::defer(cx, move |cx| rt.flush(cx));
         }
     }
 
@@ -48,7 +167,7 @@ impl LuaView {
         let handle = match pending {
             None => return,
             Some(None) => None,
-            Some(Some(id)) => match self.focus_handles.get(&named_id(&id)) {
+            Some(Some(id)) => match self.kept.focus.now.get(&named_id(&id)) {
                 Some(handle) => Some(handle.clone()),
                 None => {
                     let msg = format!("window {} has no focusable element '{id}'", self.win);
@@ -57,10 +176,10 @@ impl LuaView {
                 }
             },
         };
-        cx.defer_in(window, move |_, window, cx| match handle {
+        match handle {
             Some(handle) => window.focus(&handle, cx),
             None => window.blur(cx),
-        });
+        }
     }
 }
 
@@ -71,33 +190,28 @@ impl Render for LuaView {
         });
         let element = match result {
             Ok(node) => {
+                self.kept.begin_frame();
+                cx.defer_in(window, Self::after_draw);
                 let mut builder = Builder {
                     rt: self.rt.clone(),
                     view: cx.weak_entity(),
+                    win: Some(self.win),
+                    auto_id: "lua".into(),
                     next_id: 0,
-                    old_focus: std::mem::take(&mut self.focus_handles),
-                    focus: HashMap::new(),
+                    kept: &mut self.kept,
                     cx,
                 };
-                let element = match node {
+                match node {
                     Some(node) => builder.build_node(&node),
                     None => div().into_any_element(),
-                };
-                self.focus_handles = builder.focus;
-                self.apply_pending_focus(window, cx);
-                element
+                }
             }
             Err(e) => {
                 report_error(&format!("render of window {}", self.win), &e);
                 error_element(&e)
             }
         };
-        // The render function may have queued commands (e.g. open_window);
-        // run them once gpui is done updating this view.
-        if self.rt.has_pending() {
-            let rt = self.rt.clone();
-            App::defer(cx, move |cx| rt.flush(cx));
-        }
+        self.flush_later(cx);
         crate::reload::with_error(&self.rt.lua, element)
     }
 }
@@ -109,11 +223,12 @@ fn named_id(id: &str) -> ElementId {
 struct Builder<'a> {
     rt: Runtime,
     view: WeakEntity<LuaView>,
-    /// Positional ids for interactive elements without an explicit `id`.
-    next_id: usize,
-    /// The previous render's focus handles, and the ones this render uses.
-    old_focus: FocusHandles,
-    focus: FocusHandles,
+    /// `None` in a drag preview, whose elements `gpui.api` can't refer to.
+    win: Option<WindowId>,
+    /// Elements that need an id but have none get this one plus a number.
+    auto_id: SharedString,
+    next_id: u64,
+    kept: &'a mut Kept,
     cx: &'a mut App,
 }
 
@@ -161,32 +276,71 @@ impl Builder<'_> {
                     svg().external_path(SharedString::from(path.to_string_lossy().into_owned()));
                 self.finish(el, desc)
             }
+            Content::Input(opts) => {
+                let id = self.element_id(desc);
+                let focus = self.focus_handle(&id);
+                let state = self.kept.inputs.claim(&id, || {
+                    let name = self.win.zip(desc.id.clone());
+                    input::create(&self.rt, &self.view, name, focus.clone(), self.cx)
+                });
+                state.update(self.cx, |state, cx| state.configure(opts, focus, cx));
+                let el = div().cursor_text().child(TextElement(state.clone()));
+                let el = input::interactive(self.decorate(el, desc), &state);
+                self.finish_stateful(el, desc, id)
+            }
+            Content::List(opts) => {
+                let id = self.element_id(desc);
+                let handle = self.kept.lists.claim(&id, UniformListScrollHandle::new);
+                if let Some(key) = self.win.zip(desc.id.clone()) {
+                    list::apply_scroll(&self.rt.shared, &key, &handle);
+                }
+                let el = list::element(id.clone(), opts, &handle, self.view.clone());
+                let el = self.decorate(el, desc);
+                self.finish_stateful(el, desc, id)
+            }
         }
     }
 
     /// The focus handle of the focusable element `id`: the one it had in the
     /// previous render, if any.
     fn focus_handle(&mut self, id: &ElementId) -> FocusHandle {
-        if let Some(handle) = self.focus.get(id) {
-            return handle.clone();
+        self.kept.focus.claim(id, || self.cx.focus_handle())
+    }
+
+    /// `opts.id`, or a positional id. Call it once per element.
+    fn element_id(&mut self, desc: &ElementDesc) -> ElementId {
+        match &desc.id {
+            Some(id) => named_id(id),
+            None => {
+                self.next_id += 1;
+                ElementId::NamedInteger(self.auto_id.clone(), self.next_id)
+            }
         }
-        let handle = match self.old_focus.remove(id) {
-            Some(handle) => handle,
-            None => self.cx.focus_handle(),
-        };
-        self.focus.insert(id.clone(), handle.clone());
-        handle
     }
 
     /// Applies the description's style, nested styles and event handlers to a
     /// gpui element. Elements that need state (click, hover or drag handlers,
-    /// focus, an `active` style, scrolling) get an id: `opts.id`, or a
-    /// positional one.
+    /// focus, an `active` style, scrolling) get an id.
     fn finish<E>(&mut self, el: E, desc: &ElementDesc) -> AnyElement
     where
         E: Styled + InteractiveElement + IntoElement + 'static,
         Stateful<E>: StatefulInteractiveElement + IntoElement,
     {
+        let el = self.decorate(el, desc);
+        let stateful = |(kind, _): &(Handler, _)| matches!(kind, Handler::Hover | Handler::Drag);
+        let needs_id = desc.on_click.is_some()
+            || desc.focusable
+            || desc.handlers.iter().any(stateful)
+            || style::needs_id(&desc.style);
+        if !needs_id {
+            return el.into_any_element();
+        }
+        let id = self.element_id(desc);
+        self.finish_stateful(el, desc, id)
+    }
+
+    /// The part of [`Self::finish`] that works without an id.
+    fn decorate<E: Styled + InteractiveElement>(&self, el: E, desc: &ElementDesc) -> E {
         let mut el = style::apply(el, &desc.style);
         if let Some(hover) = style::hover_ops(&desc.style) {
             el = el.hover(|s| style::refine(s, hover));
@@ -223,21 +377,15 @@ impl Builder<'_> {
                 Handler::Hover | Handler::Drag => el,
             };
         }
-        let stateful = |(kind, _): &(Handler, _)| matches!(kind, Handler::Hover | Handler::Drag);
-        let needs_id = desc.on_click.is_some()
-            || desc.focusable
-            || desc.handlers.iter().any(stateful)
-            || style::needs_id(&desc.style);
-        if !needs_id {
-            return el.into_any_element();
-        }
-        let id: ElementId = match &desc.id {
-            Some(id) => named_id(id),
-            None => {
-                self.next_id += 1;
-                ElementId::NamedInteger("lua".into(), self.next_id as u64)
-            }
-        };
+        el
+    }
+
+    /// The part of [`Self::finish`] that needs an id.
+    fn finish_stateful<E>(&mut self, mut el: E, desc: &ElementDesc, id: ElementId) -> AnyElement
+    where
+        E: Styled + InteractiveElement + IntoElement + 'static,
+        Stateful<E>: StatefulInteractiveElement + IntoElement,
+    {
         if desc.focusable {
             el = el.track_focus(&self.focus_handle(&id));
             if let Some(focus) = style::focus_ops(&desc.style) {
@@ -249,7 +397,14 @@ impl Builder<'_> {
             el = el.active(|s| style::refine(s, active));
         }
         if let Some(on_click) = &desc.on_click {
-            el = el.on_click(self.listener("on_click", on_click, events::click));
+            let listener = self.listener("on_click", on_click, events::click);
+            let types = desc.kind == Kind::Input;
+            el = el.on_click(move |ev, window, cx| {
+                // In an input, space and enter are not clicks.
+                if !(types && matches!(ev, ClickEvent::Keyboard(_))) {
+                    listener(ev, window, cx);
+                }
+            });
         }
         for (kind, f) in &desc.handlers {
             el = match kind {
@@ -304,7 +459,7 @@ impl Builder<'_> {
 
 /// Runs a Lua event handler, re-renders the handler's window unless the
 /// handler returned `false`, and executes whatever the handler queued.
-fn handle_event(
+pub(crate) fn handle_event(
     rt: &Runtime,
     view: &WeakEntity<LuaView>,
     handler: &Function,
@@ -341,9 +496,10 @@ impl Render for DragPreview {
         Builder {
             rt: self.rt.clone(),
             view: self.view.clone(),
+            win: None,
+            auto_id: "lua".into(),
             next_id: 0,
-            old_focus: HashMap::new(),
-            focus: HashMap::new(),
+            kept: &mut Kept::default(),
             cx,
         }
         .build_node(node)

@@ -3322,6 +3322,10 @@ gpui = {}
 ---@field modifiers gpui.Modifiers
 ---@field is_held boolean A key repeat. Always `false` in `on_key_up`.
 
+---Passed to an input's `on_change` and `on_submit`.
+---@class gpui.InputEvent
+---@field value string The input's text.
+
 ---Passed to a user command's function.
 ---@class gpui.CommandEvent
 ---@field name string The command name.
@@ -3384,6 +3388,24 @@ gpui = {}
 ---An SVG path, drawn in the element's `text_color`. Give the element a size.
 ---@field path string
 
+---An input is always focusable, and has `"Input"` in its `key_context`.
+---@class gpui.InputOpts: gpui.ElementOpts
+---The initial text. In later renders, a `value` that differs from the last one
+---passed replaces the text; the same one again changes nothing.
+---@field value (string|number)?
+---@field placeholder string? Shown while the input is empty.
+---Called after each edit by the user, not after `gpui.api.set_value`.
+---@field on_change (fun(ev: gpui.InputEvent): boolean?)?
+---@field on_submit (fun(ev: gpui.InputEvent): boolean?)? Enter was pressed.
+
+---@class gpui.ListOpts: gpui.ElementOpts
+---@field count integer The number of rows.
+---Builds row `i`, from 1 to `count`. Called on every render for the visible
+---rows, and for row 1, whose height all rows get.
+---@field render_item fun(i: integer): gpui.Child
+---The height of every row. Default: the height of row 1.
+---@field item_height gpui.Length?
+
 ---Highlight keys for a text run (gpui's `HighlightStyle`).
 ---@class gpui.TextRunStyle
 ---@field color gpui.Color?
@@ -3444,6 +3466,33 @@ function gpui.api.notify(win) end
 ---@param win gpui.WindowId
 ---@param id (string|integer)?
 function gpui.api.focus(win, id) end
+
+---The text of an input, or `nil` if the window's latest render had no input
+---with this id.
+---@param win gpui.WindowId
+---@param id string|integer
+---@return string?
+function gpui.api.get_value(win, id) end
+
+---Replaces the text of an input and moves its cursor to the end. Doesn't call
+---`on_change`. The input may be one that the next render adds.
+---@param win gpui.WindowId
+---@param id string|integer
+---@param text string
+function gpui.api.set_value(win, id, text) end
+
+---@class gpui.ScrollToOpts
+---Where the row goes. The default, `"nearest"`, scrolls as little as possible,
+---and not at all if the row is visible.
+---@field align ("nearest"|"top"|"center"|"bottom")?
+
+---Scrolls a list to row `index` (from 1; past the end means the last row).
+---The list may be one that the next render adds.
+---@param win gpui.WindowId
+---@param id string|integer
+---@param index integer
+---@param opts gpui.ScrollToOpts?
+function gpui.api.scroll_to(win, id, index, opts) end
 
 ---Quits the app.
 function gpui.api.quit() end
@@ -3519,6 +3568,18 @@ function gpui.ui.img(opts) end
 ---@param opts gpui.SvgOpts
 ---@return gpui.Element
 function gpui.ui.svg(opts) end
+
+---A single-line text field. Pass an `id` to keep its text when the tree
+---changes shape, and to use it with `gpui.api`.
+---@param opts gpui.InputOpts?
+---@return gpui.Element
+function gpui.ui.input(opts) end
+
+---A scrolling list that builds only its visible rows, all of the same height.
+---Give it a height (`h`, `flex_1`, `size_full`), or it shows nothing.
+---@param opts gpui.ListOpts
+---@return gpui.Element
+function gpui.ui.list(opts) end
 
 -- ===========================================================================
 -- Scheduling, timers

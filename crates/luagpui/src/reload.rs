@@ -513,7 +513,14 @@ impl Runtime {
         &self,
         load: impl FnOnce() -> mlua::Result<()>,
     ) -> mlua::Result<mlua::Result<()>> {
-        let queued = self.shared.borrow().pending.len();
+        let (queued, texts, scrolls) = {
+            let s = self.shared.borrow();
+            (
+                s.pending.len(),
+                s.input_values.pending.clone(),
+                s.scrolls.clone(),
+            )
+        };
         let commands = command::snapshot(&self.lua)?;
         let keymaps = keymap::snapshot(&self.lua)?;
         let result = load();
@@ -526,7 +533,13 @@ impl Runtime {
             let (keep, dropped): (Vec<_>, Vec<_>) = dropped
                 .into_iter()
                 .partition(|c| matches!(c, Command::SyncKeymap));
-            self.shared.borrow_mut().pending.extend(keep);
+            {
+                // set_value and scroll_to calls wait here, not in the queue.
+                let mut s = self.shared.borrow_mut();
+                s.pending.extend(keep);
+                s.input_values.pending = texts;
+                s.scrolls = scrolls;
+            }
             drop(dropped);
         }
         Ok(result)

@@ -1,0 +1,862 @@
+//! `gpui.ui.input(opts)`: a single-line text field, and
+//! `gpui.api.get_value` / `gpui.api.set_value`.
+//!
+//! gpui 0.3 has no text field; this is adapted from its `examples/input.rs`.
+//!
+//! * The text, selection and scroll position live in an [`InputState`] entity.
+//!   [`LuaView`] keeps one per element id for as long as renders include it.
+//! * Text arrives through [`EntityInputHandler`], so IMEs work. Editing keys
+//!   are a plain key-down listener rather than gpui actions: that way they
+//!   don't touch the app's keymap, and any Lua or host binding beats them.
+//! * Lua handlers are deferred to the end of the update that edited the text,
+//!   because they may call `set_value` on the very input being edited.
+//! * Lua can't borrow the `App`, so every input with an explicit id mirrors
+//!   its text in [`Values`], where `get_value` reads it. `set_value` leaves a
+//!   pending text there, applied right after the Lua call returns, or by the
+//!   window's next render if the input doesn't exist yet.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use gpui::{
+    App, AppContext, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId,
+    InspectorElementId, InteractiveElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, fill, point, px,
+    relative, rgba, size,
+};
+use mlua::{Function, Lua, Table, Value};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::api::{located, push, shared};
+use crate::element::{Content, Element as LuaElement, ElementDesc, Kind, parse_opts, rt_err};
+use crate::runtime::{Command, Runtime, SharedRef, WindowId, report_error};
+use crate::view::{LuaView, handle_event};
+
+const CURSOR_WIDTH: Pixels = px(2.);
+const SELECTION: u32 = 0x3b82f666;
+
+/// An input as Lua names it: its window and `opts.id`.
+type Key = (WindowId, String);
+
+/// Input text as Lua sees it. Part of [`crate::runtime::Shared`].
+#[derive(Default)]
+pub(crate) struct Values {
+    current: HashMap<Key, String>,
+    /// `set_value` texts not applied yet.
+    pub pending: HashMap<Key, String>,
+}
+
+/// The options of `gpui.ui.input` that other elements don't have.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InputOpts {
+    pub value: Option<SharedString>,
+    pub placeholder: SharedString,
+    pub on_change: Option<Function>,
+    pub on_submit: Option<Function>,
+}
+
+pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
+    ui.set(
+        "input",
+        lua.create_function(|lua, opts: Option<Table>| {
+            let desc = parse_input(opts).map_err(|e| located(lua, e))?;
+            Ok(LuaElement(desc.into()))
+        })?,
+    )?;
+    api.set(
+        "get_value",
+        lua.create_function(|lua, key: Key| {
+            check_window(lua, "get_value", key.0).map_err(|e| located(lua, e))?;
+            let shared = shared(lua);
+            let shared = shared.borrow();
+            let values = &shared.input_values;
+            let value = values.pending.get(&key).or(values.current.get(&key));
+            Ok(value.cloned())
+        })?,
+    )?;
+    api.set(
+        "set_value",
+        lua.create_function(|lua, (win, id, text): (WindowId, String, String)| {
+            check_window(lua, "set_value", win).map_err(|e| located(lua, e))?;
+            let shared = shared(lua);
+            let key = (win, id);
+            let text = clean(&text);
+            let mut values = shared.borrow_mut();
+            values.input_values.pending.insert(key.clone(), text);
+            drop(values);
+            let this = shared.clone();
+            push_app(lua, move |cx| apply_pending(&this, &key, cx));
+            Ok(())
+        })?,
+    )
+}
+
+/// An error unless `win` is a handle `open_window` has returned.
+pub(crate) fn check_window(lua: &Lua, what: &str, win: WindowId) -> mlua::Result<()> {
+    if win == 0 || win > shared(lua).borrow().windows_requested() {
+        return Err(rt_err(format!("{what}: no window {win}")));
+    }
+    Ok(())
+}
+
+/// Queues work that needs the `App`. Borrows [`crate::runtime::Shared`], so
+/// the caller must not hold it.
+pub(crate) fn push_app(lua: &Lua, f: impl FnOnce(&mut App) + 'static) {
+    push(lua, Command::App(Box::new(f)));
+}
+
+fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
+    // Not open yet: its first render picks the text up.
+    let Some(view) = shared.borrow().windows.get(&key.0).cloned() else {
+        return;
+    };
+    let applied = view.update(cx, |view, cx| {
+        if let Some(input) = view.input(&key.1)
+            && let Some(text) = take_pending(shared, key)
+        {
+            input.update(cx, |input, cx| input.set_text(&text, cx));
+        }
+        cx.notify();
+    });
+    if applied.is_err() {
+        take_pending(shared, key); // the window was closed
+    }
+}
+
+fn take_pending(shared: &SharedRef, key: &Key) -> Option<String> {
+    shared.borrow_mut().input_values.pending.remove(key)
+}
+
+/// Reports `set_value` calls the window's latest frame had no input for.
+pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
+    let mut missing = Vec::new();
+    let pending = &mut shared.borrow_mut().input_values.pending;
+    pending.retain(|(w, id), _| {
+        if *w == win {
+            missing.push(id.clone());
+        }
+        *w != win
+    });
+    for id in missing {
+        let msg = format!("window {win} has no input '{id}'");
+        report_error("gpui.api.set_value", &rt_err(msg));
+    }
+}
+
+/// `gpui.ui.input({ value?, placeholder?, on_change?, on_submit?, ... })`.
+fn parse_input(opts: Option<Table>) -> mlua::Result<ElementDesc> {
+    let mut desc = ElementDesc::new(Kind::Input);
+    let mut input = InputOpts::default();
+    parse_opts(&mut desc, opts, |_, key, value| {
+        match (key, value) {
+            ("value", Value::String(s)) => input.value = Some(s.to_str()?.to_string().into()),
+            ("value", Value::Integer(n)) => input.value = Some(n.to_string().into()),
+            ("value", Value::Number(n)) => input.value = Some(n.to_string().into()),
+            ("placeholder", Value::String(s)) => input.placeholder = clean(&s.to_str()?).into(),
+            ("on_change", Value::Function(f)) => input.on_change = Some(f),
+            ("on_submit", Value::Function(f)) => input.on_submit = Some(f),
+            (key @ ("value" | "placeholder" | "on_change" | "on_submit"), v) => {
+                return Err(rt_err(format!(
+                    "input: opts.{key} has the wrong type ({})",
+                    v.type_name()
+                )));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+    desc.focusable = true;
+    let mut context = desc.key_context.take().unwrap_or_default();
+    context.add("Input");
+    desc.key_context = Some(context);
+    desc.content = Content::Input(input);
+    Ok(desc)
+}
+
+/// Makes text fit on one line: line breaks become spaces, other control
+/// characters go (gpui can't shape a line that contains `\n`).
+fn clean(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// Mirrors an input's text in [`Values`] for `get_value`, while it exists.
+struct Mirror {
+    shared: SharedRef,
+    key: Key,
+}
+
+impl Mirror {
+    fn set(&self, text: &str) {
+        let mut shared = self.shared.borrow_mut();
+        let current = &mut shared.input_values.current;
+        current.insert(self.key.clone(), text.to_string());
+    }
+}
+
+impl Drop for Mirror {
+    fn drop(&mut self) {
+        if let Ok(mut shared) = self.shared.try_borrow_mut() {
+            shared.input_values.current.remove(&self.key);
+        }
+    }
+}
+
+/// The state of one input. All offsets are UTF-8 byte offsets into `content`,
+/// on grapheme boundaries.
+pub(crate) struct InputState {
+    rt: Runtime,
+    view: WeakEntity<LuaView>,
+    mirror: Option<Mirror>,
+    focus: FocusHandle,
+    opts: InputOpts,
+    /// The last `opts.value` Lua passed. Only a different one replaces the
+    /// text, so a constant `value` is just the initial text.
+    seen: Option<SharedString>,
+    content: SharedString,
+    selected: Range<usize>,
+    /// The cursor is at the start of the selection.
+    reversed: bool,
+    /// Text an IME is composing.
+    marked: Option<Range<usize>>,
+    /// Lua replaced the text; the platform must be told at the next paint.
+    replaced: bool,
+    /// The mouse button went down in the input and is still held.
+    selecting: bool,
+    /// What the latest frame drew, for hit testing.
+    line: Option<ShapedLine>,
+    bounds: Bounds<Pixels>,
+    /// How far the text is scrolled to the left.
+    scroll: Pixels,
+}
+
+impl InputState {
+    /// `name`: the window and `opts.id`, if Lua can refer to the input.
+    pub(crate) fn new(
+        rt: Runtime,
+        view: WeakEntity<LuaView>,
+        name: Option<Key>,
+        focus: FocusHandle,
+    ) -> Self {
+        let mirror = name.map(|key| Mirror {
+            shared: rt.shared.clone(),
+            key,
+        });
+        if let Some(mirror) = &mirror {
+            mirror.set("");
+        }
+        Self {
+            rt,
+            view,
+            mirror,
+            focus,
+            opts: InputOpts::default(),
+            seen: None,
+            content: SharedString::default(),
+            selected: 0..0,
+            reversed: false,
+            marked: None,
+            replaced: false,
+            selecting: false,
+            line: None,
+            bounds: Bounds::default(),
+            scroll: px(0.),
+        }
+    }
+
+    /// Takes over what the latest render passed.
+    pub(crate) fn configure(
+        &mut self,
+        opts: &InputOpts,
+        focus: FocusHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus = focus;
+        self.opts = opts.clone();
+        if opts.value.is_some() && opts.value != self.seen {
+            self.seen.clone_from(&opts.value);
+            let text = clean(opts.value.as_deref().unwrap_or_default());
+            self.set_text(&text, cx);
+        }
+        let pending = self
+            .mirror
+            .as_ref()
+            .and_then(|m| take_pending(&m.shared, &m.key));
+        if let Some(text) = pending {
+            self.set_text(&text, cx);
+        }
+    }
+
+    /// Replaces the text from Lua: the cursor goes to the end, and
+    /// `on_change` is not called. The same text changes nothing, so a
+    /// controlled input can echo `on_change` without moving the cursor.
+    fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.content == text {
+            return;
+        }
+        self.content = text.to_string().into();
+        self.selected = text.len()..text.len();
+        self.reversed = false;
+        self.marked = None;
+        self.replaced = true;
+        self.update_mirror();
+        cx.notify();
+    }
+
+    fn update_mirror(&self) {
+        if let Some(mirror) = &self.mirror {
+            mirror.set(&self.content);
+        }
+    }
+
+    /// A user edit: puts `text` in place of `range`.
+    fn edit(&mut self, range: Range<usize>, text: &str, window: &Window, cx: &mut Context<Self>) {
+        let content = [
+            &self.content[..range.start],
+            text,
+            &self.content[range.end..],
+        ]
+        .concat();
+        let changed = self.content != content;
+        self.content = content.into();
+        let end = range.start + text.len();
+        self.selected = end..end;
+        self.reversed = false;
+        self.marked = None;
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+        if changed {
+            self.update_mirror();
+            self.call("on_change", self.opts.on_change.clone(), cx);
+        }
+    }
+
+    /// Calls a Lua handler with `{ value = <text> }` once this update is over.
+    fn call(&self, name: &'static str, f: Option<Function>, cx: &mut Context<Self>) {
+        let Some(f) = f else { return };
+        let (rt, view, value) = (self.rt.clone(), self.view.clone(), self.content.clone());
+        App::defer(cx, move |cx| {
+            let ev = rt.lua.create_table().and_then(|t| {
+                t.raw_set("value", value.as_ref())?;
+                Ok(t)
+            });
+            handle_event(&rt, &view, &f, name, ev, cx);
+        });
+    }
+
+    fn cursor(&self) -> usize {
+        if self.reversed {
+            self.selected.start
+        } else {
+            self.selected.end
+        }
+    }
+
+    /// Moves the cursor; with `extend`, the selection's other end stays.
+    fn move_to(&mut self, to: usize, extend: bool, window: &Window, cx: &mut Context<Self>) {
+        let anchor = match (extend, self.reversed) {
+            (false, _) => to,
+            (true, false) => self.selected.start,
+            (true, true) => self.selected.end,
+        };
+        self.reversed = to < anchor;
+        self.selected = to.min(anchor)..to.max(anchor);
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn select(&mut self, range: Range<usize>, window: &Window, cx: &mut Context<Self>) {
+        self.move_to(range.start, false, window, cx);
+        self.move_to(range.end, true, window, cx);
+    }
+
+    fn previous_char(&self, offset: usize) -> usize {
+        let mut starts = self.content.grapheme_indices(true).rev();
+        starts.find(|(i, _)| *i < offset).map_or(0, |(i, _)| i)
+    }
+
+    fn next_char(&self, offset: usize) -> usize {
+        let mut starts = self.content.grapheme_indices(true);
+        starts
+            .find(|(i, _)| *i > offset)
+            .map_or(self.content.len(), |(i, _)| i)
+    }
+
+    fn previous_word(&self, offset: usize) -> usize {
+        let mut words = self.content.unicode_word_indices().rev();
+        words.find(|(i, _)| *i < offset).map_or(0, |(i, _)| i)
+    }
+
+    fn next_word(&self, offset: usize) -> usize {
+        self.content
+            .unicode_word_indices()
+            .map(|(i, word)| i + word.len())
+            .find(|end| *end > offset)
+            .unwrap_or(self.content.len())
+    }
+
+    /// The word (or run of spaces, or punctuation) at `offset`.
+    fn word_at(&self, offset: usize) -> Range<usize> {
+        self.content
+            .split_word_bound_indices()
+            .map(|(i, word)| i..i + word.len())
+            .find(|r| r.contains(&offset))
+            .unwrap_or(self.previous_word(offset)..self.content.len())
+    }
+
+    /// Handles an editing key. `false`: not one, so the key goes on to the
+    /// element's ancestors and then to the platform, which types it.
+    fn key_down(&mut self, e: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        let m = e.keystroke.modifiers;
+        let mac = cx.platform_info().is_mac();
+        let command = m.secondary(cx) && !m.shift && !m.alt;
+        let by_word = if mac { m.alt } else { m.control };
+        let to_edge = mac && m.platform;
+        let (cursor, len) = (self.cursor(), self.content.len());
+        let collapse = !m.shift && !self.selected.is_empty();
+
+        let left = || match () {
+            _ if to_edge => 0,
+            _ if by_word => self.previous_word(cursor),
+            _ => self.previous_char(cursor),
+        };
+        let right = || match () {
+            _ if to_edge => len,
+            _ if by_word => self.next_word(cursor),
+            _ => self.next_char(cursor),
+        };
+        match e.keystroke.key.as_str() {
+            "left" => {
+                let to = match collapse && !by_word && !to_edge {
+                    true => self.selected.start,
+                    false => left(),
+                };
+                self.move_to(to, m.shift, window, cx);
+            }
+            "right" => {
+                let to = match collapse && !by_word && !to_edge {
+                    true => self.selected.end,
+                    false => right(),
+                };
+                self.move_to(to, m.shift, window, cx);
+            }
+            "home" => self.move_to(0, m.shift, window, cx),
+            "end" => self.move_to(len, m.shift, window, cx),
+            "a" if mac && m.control => self.move_to(0, m.shift, window, cx),
+            "e" if mac && m.control => self.move_to(len, m.shift, window, cx),
+            "backspace" => {
+                let range = match self.selected.is_empty() {
+                    true => left()..cursor,
+                    false => self.selected.clone(),
+                };
+                self.edit(range, "", window, cx);
+            }
+            "delete" => {
+                let range = match self.selected.is_empty() {
+                    true => cursor..right(),
+                    false => self.selected.clone(),
+                };
+                self.edit(range, "", window, cx);
+            }
+            "a" if command => self.select(0..len, window, cx),
+            "c" if command => self.copy(cx),
+            "x" if command => {
+                self.copy(cx);
+                self.edit(self.selected.clone(), "", window, cx);
+            }
+            "v" if command => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.edit(self.selected.clone(), &clean(&text), window, cx);
+                }
+            }
+            "enter" if self.opts.on_submit.is_some() && !m.modified() => {
+                self.call("on_submit", self.opts.on_submit.clone(), cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn copy(&self, cx: &mut Context<Self>) {
+        if !self.selected.is_empty() {
+            let text = self.content[self.selected.clone()].to_string();
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn mouse_down(&mut self, e: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let at = self.offset_at(e.position);
+        self.selecting = e.click_count == 1;
+        match e.click_count {
+            1 => self.move_to(at, e.modifiers.shift, window, cx),
+            2 => self.select(self.word_at(at), window, cx),
+            _ => self.select(0..self.content.len(), window, cx),
+        }
+    }
+
+    fn mouse_move(&mut self, e: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.selecting = false;
+        }
+        if self.selecting {
+            self.move_to(self.offset_at(e.position), true, window, cx);
+        }
+    }
+
+    /// The text offset closest to a window position.
+    fn offset_at(&self, position: Point<Pixels>) -> usize {
+        match &self.line {
+            Some(line) if line.text == self.content => {
+                line.closest_index_for_x(position.x - self.bounds.left() + self.scroll)
+            }
+            // Empty (the placeholder was drawn), or edited since.
+            _ => self.content.len(),
+        }
+    }
+
+    fn utf8_offset(&self, offset: usize) -> usize {
+        let mut utf16 = 0;
+        for (i, c) in self.content.char_indices() {
+            if utf16 >= offset {
+                return i;
+            }
+            utf16 += c.len_utf16();
+        }
+        self.content.len()
+    }
+
+    fn utf16_offset(&self, offset: usize) -> usize {
+        self.content[..offset].encode_utf16().count()
+    }
+
+    fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
+        let start = self.utf8_offset(r.start);
+        start..self.utf8_offset(r.end).max(start)
+    }
+
+    fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
+        self.utf16_offset(r.start)..self.utf16_offset(r.end)
+    }
+
+    /// What platform text input replaces: the given range, else the text
+    /// being composed, else the selection.
+    fn target(&self, range: Option<Range<usize>>) -> Range<usize> {
+        match range {
+            Some(range) => self.range_from_utf16(&range),
+            None => self.marked.clone().unwrap_or(self.selected.clone()),
+        }
+    }
+}
+
+impl EntityInputHandler for InputState {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_from_utf16(&range);
+        *actual = Some(self.range_to_utf16(&range));
+        Some(self.content[range].to_string())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.range_to_utf16(&self.selected),
+            reversed: self.reversed,
+        })
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(self.range_from_utf16(&range), window, cx);
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.utf16_offset(self.content.len()))
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.as_ref().map(|r| self.range_to_utf16(r))
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What the enter and tab keys type, when nothing else handled them.
+        if matches!(text, "\n" | "\r" | "\t") {
+            return;
+        }
+        self.edit(self.target(range), &clean(text), window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = self.target(range);
+        let text = clean(text);
+        let start = range.start;
+        self.edit(range, &text, window, cx);
+        if !text.is_empty() {
+            self.marked = Some(start..start + text.len());
+        }
+        if let Some(selected) = selected {
+            // Relative to the inserted text.
+            let base = self.utf16_offset(start);
+            let selected = self.range_from_utf16(&(base + selected.start..base + selected.end));
+            let end = start + text.len();
+            self.selected = selected.start.min(end)..selected.end.min(end);
+        }
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let range = self.range_from_utf16(&range);
+        let line = self.line.as_ref()?;
+        if !self.content.is_empty() && line.text != self.content {
+            return None;
+        }
+        let x = |i| bounds.left() - self.scroll + line.x_for_index(i);
+        Some(Bounds::from_corners(
+            point(x(range.start), bounds.top()),
+            point(x(range.end), bounds.bottom()),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        position: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.utf16_offset(self.offset_at(position)))
+    }
+}
+
+/// Adds the editing keys and mouse selection to the input's element. Call it
+/// after Lua's own handlers were added: they run first and see every key,
+/// while the input keeps the keys it handles from the element's ancestors.
+pub(crate) fn interactive<E: InteractiveElement>(el: E, input: &Entity<InputState>) -> E {
+    let (keys, mouse) = (input.clone(), input.clone());
+    el.on_key_down(move |e, window, cx| {
+        if keys.update(cx, |input, cx| input.key_down(e, window, cx)) {
+            cx.stop_propagation();
+        }
+    })
+    .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+        mouse.update(cx, |input, cx| input.mouse_down(e, window, cx));
+    })
+}
+
+/// Draws the text, selection and cursor of an input: one line high, as wide
+/// as its parent, scrolled so that the cursor is visible.
+pub(crate) struct TextElement(pub Entity<InputState>);
+
+pub(crate) struct Prepaint {
+    line: ShapedLine,
+    scroll: Pixels,
+    selection: Option<PaintQuad>,
+    cursor: Option<PaintQuad>,
+}
+
+impl Element for TextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = window.line_height().into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepaint {
+        let input = self.0.read(cx);
+        let style = window.text_style();
+        let (text, color) = if input.content.is_empty() {
+            (input.opts.placeholder.clone(), style.color.opacity(0.5))
+        } else {
+            (input.content.clone(), style.color)
+        };
+        let run = |len, underline| TextRun {
+            len,
+            font: style.font(),
+            color,
+            background_color: None,
+            underline,
+            strikethrough: None,
+        };
+        let marked = input.marked.clone().unwrap_or(0..0);
+        let underline = UnderlineStyle {
+            color: Some(color),
+            thickness: px(1.),
+            wavy: false,
+        };
+        let mut runs = vec![
+            run(marked.start, None),
+            run(marked.len(), Some(underline)),
+            run(text.len() - marked.end, None),
+        ];
+        runs.retain(|run| run.len > 0);
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line = window
+            .text_system()
+            .shape_line(text, font_size, &runs, None);
+
+        let x = |offset| match input.content.is_empty() {
+            true => px(0.),
+            false => line.x_for_index(offset),
+        };
+        let cursor_x = x(input.cursor());
+        let overflow = line.width() + CURSOR_WIDTH - bounds.size.width;
+        let scroll = input
+            .scroll
+            .min(overflow)
+            .max(cursor_x + CURSOR_WIDTH - bounds.size.width)
+            .min(cursor_x)
+            .max(px(0.));
+
+        let quad = |from: Pixels, width: Pixels, color| {
+            let origin = point(bounds.left() - scroll + from, bounds.top());
+            fill(Bounds::new(origin, size(width, bounds.size.height)), color)
+        };
+        let (start, end) = (x(input.selected.start), x(input.selected.end));
+        let empty = input.selected.is_empty();
+        Prepaint {
+            scroll,
+            selection: (!empty).then(|| quad(start, end - start, rgba(SELECTION).into())),
+            cursor: (empty && input.focus.is_focused(window))
+                .then(|| quad(cursor_x, CURSOR_WIDTH, style.color)),
+            line,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        prepaint: &mut Prepaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.0.read(cx).focus.clone();
+        let handler = ElementInputHandler::new(bounds, self.0.clone());
+        window.handle_input(&focus, handler, cx);
+
+        let line = std::mem::take(&mut prepaint.line);
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection);
+            }
+            let origin = point(bounds.left() - prepaint.scroll, bounds.top());
+            let height = window.line_height();
+            // Fails only if a glyph can't be rasterized; gpui skips it.
+            let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
+            if let Some(cursor) = prepaint.cursor.take() {
+                window.paint_quad(cursor);
+            }
+        });
+
+        // Window-wide listeners, so a selection can be dragged past the edges.
+        let input = self.0.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && input.read(cx).selecting {
+                input.update(cx, |input, cx| input.mouse_move(e, window, cx));
+            }
+        });
+        let input = self.0.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && input.read(cx).selecting {
+                input.update(cx, |input, _| input.selecting = false);
+            }
+        });
+
+        let scroll = prepaint.scroll;
+        let replaced = self.0.update(cx, |input, _| {
+            input.line = Some(line);
+            input.bounds = bounds;
+            input.scroll = scroll;
+            std::mem::take(&mut input.replaced)
+        });
+        if replaced {
+            window.notify_text_input_changed(&focus);
+        }
+    }
+}
+
+/// Creates the entity of an input seen for the first time.
+pub(crate) fn create(
+    rt: &Runtime,
+    view: &WeakEntity<LuaView>,
+    name: Option<Key>,
+    focus: FocusHandle,
+    cx: &mut App,
+) -> Entity<InputState> {
+    let (rt, view) = (rt.clone(), view.clone());
+    cx.new(|_| InputState::new(rt, view, name, focus))
+}

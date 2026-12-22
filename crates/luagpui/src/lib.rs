@@ -12,7 +12,9 @@ pub mod command;
 pub mod element;
 mod events;
 pub mod host;
+pub mod input;
 pub mod keymap;
+pub mod list;
 pub mod plugin;
 pub mod reload;
 pub mod runtime;
@@ -38,6 +40,8 @@ mod tests;
 mod types_tests;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod widget_tests;
 
 use std::path::PathBuf;
 

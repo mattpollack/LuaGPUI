@@ -7,10 +7,10 @@ modelled on Neovim's: one preloaded global, `gpui`, plays the role `vim` plays
 in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
-> trees with most of gpui's styles (including hover/active styles), handle
-> mouse, keyboard and drag events, bind keys, run timers, processes and
-> coroutines, and edit the code while the app runs ([hot reload](#hot-reload)).
-> See `KANBAN.md` for the roadmap.
+> trees with most of gpui's styles (including hover/active styles), use text
+> inputs and virtualized lists, handle mouse, keyboard and drag events, bind
+> keys, run timers, processes and coroutines, and edit the code while the app
+> runs ([hot reload](#hot-reload)). See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -53,6 +53,8 @@ cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, key bindings, drag and drop
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
+cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
+cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -82,11 +84,16 @@ straight away if the script and its plugins open no window.
 | `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`, `id`. Returns an integer window handle. The window opens once the current chunk or callback returns. If a window with the same `id` (a string) is open, it is kept, with the new `render` and `title`, and its handle is returned. |
 | `gpui.api.notify(win)` | Re-renders a window. |
 | `gpui.api.focus(win, id?)` | Moves keyboard focus to the element `id`, or away from any element. See [Events](#events). |
+| `gpui.api.get_value(win, id) -> string?` | The text of an input. See [Text input](#text-input). |
+| `gpui.api.set_value(win, id, text)` | Replaces the text of an input. |
+| `gpui.api.scroll_to(win, id, index, opts?)` | Scrolls a list to a row. See [Lists](#lists). |
 | `gpui.api.quit()` | Quits the app. |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
 | `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, the [element options](#events). |
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
+| `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
+| `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
@@ -131,8 +138,7 @@ gpui.ui.text({ "Status: ", { "ok", color = 0xa6e3a1, font_weight = "bold" } },
 ```
 
 **Styles.** Every style key is named after a gpui `Styled` method, so gpui's
-documentation applies. `style` works the same on `div`, `text`, `img` and
-`svg`.
+documentation applies. `style` works the same on every element.
 
 - Flags call a method that takes no argument: `flex = true` calls `.flex()`.
   - display and flex: `block flex grid hidden flex_col flex_row
@@ -224,8 +230,8 @@ in the window, and the app keeps running.
 
 ## Events
 
-Every element (`div`, `text`, `img`, `svg`) takes these options, besides
-`style`:
+Every element (`div`, `text`, `img`, `svg`, `input`, `list`) takes these
+options, besides `style`:
 
 | Option | |
 | --- | --- |
@@ -276,6 +282,103 @@ gpui.ui.div({ id = "name", focusable = true,
     elseif ev.key_char and not ev.modifiers.cmd then name = name .. ev.key_char end
   end }, { name })
 ```
+
+## Text input
+
+```lua
+local draft = ""
+
+gpui.ui.input({
+  id = "name", value = draft, placeholder = "Your name",
+  style = { w = 64, px = 2, border_1 = true, focus = { border_color = 0x89b4fa } },
+  on_change = function(ev) draft = ev.value end,
+  on_submit = function(ev) greet(ev.value); draft = "" end,   -- enter; empties the input
+})
+```
+
+`gpui.ui.input(opts)` is a single-line text field. It takes the
+[element options](#events), and:
+
+| Option | |
+| --- | --- |
+| `value` | The text (a string or number), see below. |
+| `placeholder` | Shown, dimmed, while the input is empty. |
+| `on_change(ev)` | The user edited the text. `ev.value` is the new text. |
+| `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. |
+
+**Who holds the text.** The input does, for as long as renders include its
+`id`. `value` is the initial text. After that, a `value` that differs from the
+last one *you passed* replaces the text; passing the same one again changes
+nothing. So both of these work:
+
+- *Uncontrolled*: leave `value` out, or pass a constant. Read the text in the
+  handlers or with `get_value`.
+- *Controlled*: store `ev.value` in `on_change` and pass it as `value`, as
+  above. Assigning to the variable then changes the input.
+
+To reject or rewrite what the user typed, call `set_value` in `on_change`.
+Passing the previous `value` again doesn't undo the edit, since it isn't new.
+
+`gpui.api.get_value(win, id)` returns the text, or `nil` if the latest render
+had no such input. `gpui.api.set_value(win, id, text)` replaces it. Neither
+`set_value` nor `value` calls `on_change`. Like `focus`, `set_value` works on
+an input that the next render adds. Line breaks become spaces.
+
+**Keys.** Typing (with input methods), arrows, home and end, backspace and
+delete, all with shift to select; `cmd-a`, `cmd-c`, `cmd-x`, `cmd-v` (ctrl
+outside macOS); by word with alt (ctrl outside macOS); and on macOS, to the
+edge with cmd, `ctrl-a` and `ctrl-e`. Drag to select, double-click for a word,
+triple-click for everything. There is no undo.
+
+An input is always `focusable`; `gpui.api.focus(win, id)` puts the cursor in
+it. The keys it handles don't reach its ancestors' `on_key_down`, but its own
+`on_key_down` sees them. All others, up and down included, bubble. The text
+takes the input's text styles. An input has no width of its own: give it `w` or
+`flex_1` in a flex row.
+
+A key binding beats typing: a global binding of plain `j` makes `j`
+untypable. Inputs have `"Input"` in their `key_context`, so bind such keys in
+`"App && !Input"`, with `key_context = "App"` on the root element. Bindings in
+the context `"Input"` apply only in inputs.
+
+## Lists
+
+```lua
+gpui.ui.list({
+  id = "rows", count = #rows, item_height = "24px",
+  style = { flex_1 = true },
+  render_item = function(i) return gpui.ui.div({ style = { px = 2 } }, { rows[i] }) end,
+})
+
+gpui.api.scroll_to(win, "rows", #rows)
+```
+
+`gpui.ui.list(opts)` is a vertical list on gpui's `uniform_list`. It stays fast
+with 100,000 rows, because it calls `render_item` only for the visible ones. It
+takes the [element options](#events), and:
+
+| Option | |
+| --- | --- |
+| `count` | Required. The number of rows. |
+| `render_item(i)` | Required. Returns row `i` (from 1): an element, a string, or `nil` for an empty row. |
+| `item_height` | The height of every row: a length, as in styles. By default, all rows get the height of row 1. |
+
+- Give the list a height (`h`, `flex_1`, `size_full`): it doesn't grow with its
+  rows, so without one it shows nothing.
+- `render_item` runs on every render, after `render` returned. Row 1 is built
+  in every frame, visible or not, to measure it. Keep `render_item` free of
+  side effects.
+- The list keeps its scroll position under its `id`.
+- A row that scrolls out of view is gone, and so are the focus and text of an
+  input in it. Keep that text in Lua (`on_change` and `value`).
+- An error in `render_item` is printed to stderr, once per frame, and shown in
+  the row.
+
+`gpui.api.scroll_to(win, id, index, opts?)` scrolls to a row; an `index` past
+the end means the last row. `opts.align` is `"nearest"` (the default: scroll as
+little as possible, not at all if the row is visible), `"top"`, `"center"` or
+`"bottom"`. It takes effect with the next render, so you can add a row and
+scroll to it in the same handler.
 
 ## Key bindings
 
@@ -439,6 +542,10 @@ gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
 
 **State.** A reloaded file starts afresh: its locals and its module table are
 new. Keep what must survive in `gpui.g`, with `gpui.g.x = gpui.g.x or default`.
+Elements keep their own state as they do between renders: as long as the `id`
+stays the same, a text input keeps its text, cursor and focus, and a list its
+scroll position. An input's text still changes if the new code passes another
+`value`.
 
 **Side effects.** A reloaded file repeats whatever it does while loading.
 Commands and key bindings (`gpui.keymap.set`) replace the ones of the same name
@@ -606,6 +713,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, styles.lua, events.lua, async.lua, app/ = init.lua + lua/, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

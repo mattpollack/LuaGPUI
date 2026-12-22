@@ -20,6 +20,8 @@ mlua.workspace = true
 futures = "0.3"
 # File watching for hot reload (`Host::watch`).
 notify = "8.2"
+# Cursor movement by character and word in text inputs (already a gpui dependency).
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 # Headless test platform (TestAppContext / simulated input) for view tests.

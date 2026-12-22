@@ -317,6 +317,55 @@ fn focus_survives_reloads_and_the_error_banner() {
 }
 
 #[test]
+fn an_input_keeps_its_text_and_focus() {
+    let script = |tag: &str| {
+        format!(
+            r#"
+            win = gpui.api.open_window({{ render = function()
+              if fail then error("render failed") end
+              return gpui.ui.div({{}}, {{
+                "{tag}",
+                gpui.ui.input({{ id = "name", value = "ab", on_change = function(ev)
+                  changes = (changes or "") .. "{tag}:" .. ev.value .. " "
+                end }}),
+              }})
+            end }})
+            "#
+        )
+    };
+    let app = TestApp::start("reload-input", &[("init.lua", &script("1"))]);
+    let value = || app.eval::<String>("gpui.api.get_value(win, 'name')");
+    app.lua("gpui.api.focus(win, 'name')");
+    // The cursor stays too: "left" is only pressed before the reload.
+    app.press("c left");
+    app.save("init.lua", &script("2"));
+    assert_eq!(value(), "abc");
+    app.press("d");
+    assert_eq!(value(), "abdc");
+
+    // A failed reload doesn't touch the input, whatever it asked for first.
+    app.save(
+        "init.lua",
+        "gpui.api.set_value(win, 'name', 'lost') error('broken')",
+    );
+    assert_eq!(take_reported().len(), 1);
+    assert_eq!(value(), "abdc");
+    app.press("e");
+
+    // Neither does new code whose render fails until the next save.
+    app.save("init.lua", &(script("3") + "fail = true"));
+    assert!(take_reported()[0].contains("render failed"));
+    app.save("init.lua", &(script("4") + "fail = false"));
+    app.press("f");
+    assert_eq!(value(), "abdefc");
+    assert_eq!(
+        app.eval::<String>("changes"),
+        "1:abc 2:abdc 2:abdec 4:abdefc "
+    );
+    assert!(take_reported().is_empty());
+}
+
+#[test]
 fn reloaded_key_bindings_replace_the_old_ones() {
     let script = |tag: &str| {
         format!(

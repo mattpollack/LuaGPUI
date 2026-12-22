@@ -65,12 +65,18 @@ pub(crate) enum Command {
 pub(crate) struct Shared {
     next_window: WindowId,
     pub pending: Vec<Command>,
-    windows: HashMap<WindowId, (WeakEntity<LuaView>, AnyWindowHandle)>,
+    pub windows: HashMap<WindowId, WeakEntity<LuaView>>,
+    /// The gpui windows of `windows`.
+    handles: HashMap<WindowId, AnyWindowHandle>,
     /// Windows gpui is still opening.
     opening: HashMap<WindowId, WindowSpec>,
     /// `gpui.api.focus` requests, applied by the window's next render, once
     /// the element is known to exist.
     pub pending_focus: HashMap<WindowId, Option<String>>,
+    /// The text of inputs, and pending `gpui.api.set_value` calls.
+    pub input_values: crate::input::Values,
+    /// Pending `gpui.api.scroll_to` calls.
+    pub scrolls: crate::list::Scrolls,
 }
 
 impl Shared {
@@ -206,12 +212,12 @@ impl Runtime {
     /// The root views of the Lua windows, including closed ones.
     pub(crate) fn views(&self) -> Vec<WeakEntity<LuaView>> {
         let shared = self.shared.borrow();
-        shared.windows.values().map(|(v, _)| v.clone()).collect()
+        shared.windows.values().cloned().collect()
     }
 
     fn notify(&self, id: WindowId, cx: &mut App) {
         let view = self.shared.borrow().windows.get(&id).cloned();
-        if let Some((view, _)) = view {
+        if let Some(view) = view {
             // Fails only if the window was closed; nothing to redraw then.
             let _ = view.update(cx, |_, cx| cx.notify());
         }
@@ -268,10 +274,12 @@ impl Runtime {
     /// [`crate::reload::window_handle`]), gives it the new render function
     /// and title.
     fn open_window(&self, spec: WindowSpec, cx: &mut App) {
-        let open = self.shared.borrow().windows.get(&spec.id).cloned();
-        if let Some((view, window)) = open
-            && let Some(view) = view.upgrade()
-        {
+        let open = {
+            let shared = self.shared.borrow();
+            let view = shared.windows.get(&spec.id).and_then(|v| v.upgrade());
+            view.zip(shared.handles.get(&spec.id).copied())
+        };
+        if let Some((view, window)) = open {
             view.update(cx, |view, cx| {
                 view.render = spec.render;
                 cx.notify();
@@ -303,8 +311,10 @@ impl Runtime {
             let spec = spec.expect("the spec of an opening window");
             window.set_window_title(&spec.title);
             let view = cx.new(|_| LuaView::new(rt.clone(), id, spec.render));
-            let entry = (view.downgrade(), window.window_handle());
-            rt.shared.borrow_mut().windows.insert(id, entry);
+            let mut shared = rt.shared.borrow_mut();
+            shared.windows.insert(id, view.downgrade());
+            shared.handles.insert(id, window.window_handle());
+            drop(shared);
             view
         });
         let shared = self.shared.clone();
