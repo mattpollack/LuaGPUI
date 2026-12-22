@@ -1,0 +1,24 @@
+[package]
+name = "luagpui-bench"
+description = "Benchmarks of LuaGPUI against hand-written gpui views (see docs/perf.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+luagpui.workspace = true
+
+[dev-dependencies]
+# gpui's own benchmark support: a headless app that draws real frames with the
+# platform's text system, and counts instructions and allocations.
+gpui = { workspace = true, features = ["bench-support"] }
+gpui_platform = { workspace = true, features = ["bench-support"] }
+criterion = "=0.8.2"
+
+[[bench]]
+name = "ui"
+harness = false
+
+[lib]
+bench = false
