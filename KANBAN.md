@@ -21,6 +21,8 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
+  From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
 - [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
@@ -32,9 +34,6 @@ the block is lifted.
 - [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
   Today every action touching shared state must call gpui.api.notify(win).
   Worker luagpui-component-scoped-7454 does T-017 + T-018 together.
-- [ ] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
-  Plus error locations for gpui.ui.text; changed images stay stale after refresh.
-  Worker luagpui-robust-text-and--f94a.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
   Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
@@ -42,6 +41,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
+  Lossy U+FFFD everywhere text is shown (ids keep byte identity), img fallback/loading/on_error, own image cache keyed by mtime+size (old image freed). Left: svg cache stale, no image memory cap, URL images unsupported (gpui stub HTTP client). Merged 2026-12-22.
 - [x] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
   readdir/stat/read/write/mkdir/remove (callback, coroutine-yield, or _sync), error tables {code,message,path}, path helpers, gpui.fs.watch. readdir 10k entries ≈25 ms. Files example ported (-86 lines). Merged 2026-12-22.
 - [x] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
