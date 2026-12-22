@@ -1,0 +1,22 @@
+[package]
+name = "luagpui"
+description = "Lua bindings for Zed's gpui UI framework"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The Lua runtime is selected here and ONLY here. LuaJIT is the project's
+# chosen runtime; mlua's `vendored` feature (workspace Cargo.toml) builds it
+# from source so no system Lua is needed.
+default = ["luajit"]
+luajit = ["mlua/luajit"]
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+mlua.workspace = true
+
+[dev-dependencies]
+# Headless test platform (TestAppContext / simulated input) for view tests.
+gpui = { workspace = true, features = ["test-support"] }

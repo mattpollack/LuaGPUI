@@ -1,0 +1,13 @@
+[package]
+name = "luagpui-cli"
+description = "Run a LuaGPUI app: luagpui app.lua"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "luagpui"
+path = "src/main.rs"
+
+[dependencies]
+luagpui.workspace = true
