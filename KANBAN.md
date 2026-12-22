@@ -21,12 +21,12 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-028** LuaGPUI: investigate the todo example's window vanishing once, and small polish from the visual review
+  One todo run lost its window with nothing on stderr (seen once in a test driver, not reproduced in two later runs). Polish: host-app button stretches, files says "svg error" for a broken png, :Cd completion sorts capitals first, black svgs on dark, form Send border.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 
 ## In Progress
-- [ ] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
-  Screen Recording works since the restart (2026-12-22). Covers form.lua multi-line input, command line/palette, styles gallery, lists, error screens.
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
@@ -34,6 +34,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
+  Every example and overlay seen in a real window; 8 visible defects fixed (reload error banner, palette corners, form/todo/biglist/events/styles). Not checked: resizing, light mode, real IME, cursor shapes. Merged 2026-12-22.
 - [x] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
   Bug was real (reproduced, fixed; renders counted per window). Focus by tab, click or gpui.api.focus scrolls the element into view, also through components. Tab in a list reaches only the drawn rows (documented). Merged 2026-12-22.
 - [x] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
