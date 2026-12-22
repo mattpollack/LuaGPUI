@@ -43,6 +43,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`; `input` and `list` have their own modules).
+  - `image.rs`: the image cache behind `gpui.ui.img`, one entry per source in `Shared::images`. `api.rs` notes the file's mtime and size there whenever Lua builds an `img`; `load` (called by gpui during layout and paint) loads a changed file again and frees the old picture. `LuaView`'s `Builder::image` looks up the `Status` to build `loading` or `fallback` and to call `on_error` once per failed load (`Kept::image_errors`).
+  - `text.rs`: Lua strings (bytes) to text, element ids and paths. See Conventions.
   - `events.rs`: gpui input events to the Lua tables handlers get.
   - `keymap.rs`: `gpui.keymap` and `Runtime::set_keymap`. All Lua bindings share one gpui action carrying a binding id, handled by one app-wide `cx.on_action`. `sync` rebuilds gpui's keymap after a change (gpui can't remove a binding), keeping the host's bindings.
   - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`/`focus`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
@@ -55,7 +57,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `input.rs`: `gpui.ui.input`, `gpui.api.get_value`/`set_value`. `InputState` is the entity holding an input's text and selection (gpui's `EntityInputHandler`, so IMEs work), `TextElement` draws it. Editing keys are a key-down listener, not gpui actions, so key bindings beat them. Its Lua handlers are deferred, because they may `set_value` the input being edited. `Shared::input_values` mirrors the texts for `get_value` and holds the `set_value` calls not applied yet.
   - `list.rs`: `gpui.ui.list` (gpui's `uniform_list`) and `gpui.api.scroll_to`. Rows are built by `LuaView::build_rows` during layout, after `render` returned.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `image_tests.rs`, `text_tests.rs` (invalid UTF-8), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), `examples/reload/` one for hot reload, and `examples/files/` a complete app (a file browser).
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
@@ -107,6 +109,10 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - Lua code that builds elements runs inside `Runtime::rendering`, and elements
   are made with `Element::new`, which records the view that is rendering.
 - Style keys are named exactly after gpui `Styled` methods.
+- Never use `LuaString::to_str` or a `String` parameter for text from Lua: invalid
+  UTF-8 is replaced, not an error. Use `to_string_lossy` or `text::option` for
+  text and option names, `text::id` / `text::Id` for element ids and keys (keeps
+  them distinct), `text::path` for file paths (keeps the bytes).
 - Report Lua errors with `report_error` (message and traceback to stderr).
   Never panic on bad Lua input.
 - Don't edit `KANBAN.md` from a worker branch. The lead owns it.
