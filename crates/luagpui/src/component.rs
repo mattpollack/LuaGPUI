@@ -37,6 +37,7 @@ use gpui::{App, AppContext, Entity};
 use mlua::{Function, Lua, Table, Value};
 
 use crate::api::{located, shared};
+use crate::cached::{self, CachedSize};
 use crate::element::{Content, Element, ElementDesc, Kind, rt_err};
 use crate::reload;
 use crate::runtime::{Runtime, WindowId, report_error};
@@ -71,11 +72,15 @@ pub struct ComponentDesc {
     pub(crate) def: Rc<Definition>,
     /// A copy, so it can be compared with the next render's.
     pub(crate) props: Table,
+    /// Reuse the layout and paint of the last frame, in a box of this size.
+    pub(crate) cached: Option<CachedSize>,
 }
 
 impl PartialEq for ComponentDesc {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.def, &other.def) && self.props == other.props
+        Rc::ptr_eq(&self.def, &other.def)
+            && self.props == other.props
+            && self.cached == other.cached
     }
 }
 
@@ -184,8 +189,8 @@ fn define(lua: &Lua, def: Table) -> mlua::Result<Function> {
         unmount,
     };
     let def = register(lua, name, hooks)?;
-    lua.create_function(move |lua, props: Option<Table>| {
-        instantiate(lua, &def, props).map_err(|e| located(lua, e))
+    lua.create_function(move |lua, (props, opts): (Option<Table>, Value)| {
+        instantiate(lua, &def, props, opts).map_err(|e| located(lua, e))
     })
 }
 
@@ -229,8 +234,16 @@ fn register(lua: &Lua, name: Option<String>, hooks: Hooks) -> mlua::Result<Rc<De
     Ok(def)
 }
 
-/// `Counter(props)`.
-fn instantiate(lua: &Lua, def: &Rc<Definition>, props: Option<Table>) -> mlua::Result<Element> {
+/// `Counter(props, opts?)`. Options are not props, because every prop name belongs
+/// to the app.
+fn instantiate(
+    lua: &Lua,
+    def: &Rc<Definition>,
+    props: Option<Table>,
+    opts: Value,
+) -> mlua::Result<Element> {
+    let cached = cached::parse_opts(opts)
+        .map_err(|e| rt_err(format!("component {}: {}", def.label(), text_of(&e))))?;
     let copy = lua.create_table()?;
     for pair in props.iter().flat_map(|t| t.pairs::<Value, Value>()) {
         let (key, value) = pair?;
@@ -253,8 +266,16 @@ fn instantiate(lua: &Lua, def: &Rc<Definition>, props: Option<Table>) -> mlua::R
     desc.content = Content::Component(ComponentDesc {
         def: def.clone(),
         props: copy,
+        cached,
     });
     Ok(Element::new(lua, desc))
+}
+
+fn text_of(err: &mlua::Error) -> String {
+    match err {
+        mlua::Error::RuntimeError(message) => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// `path` is about to be loaded: its definitions are counted from the start.

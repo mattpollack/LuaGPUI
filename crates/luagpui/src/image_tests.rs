@@ -440,3 +440,109 @@ fn an_overwritten_svg_is_read_again() {
     assert_eq!(&*read(&t), second.as_bytes());
     assert_eq!(take_reported(), [] as [String; 0]);
 }
+
+/// `Pic({ src = ... }, FULL)` is a cached component with a picture. It counts its
+/// Lua renders in `pics`.
+const CACHED: &str = r#"
+    pics, FULL = 0, { cached = { w = "full", h = "20px" } }
+    Pic = gpui.component({ name = "Pic", render = function(self, props)
+      pics, pic = pics + 1, self
+      return gpui.ui.img({ src = props.src, on_error = on_error, fallback = probe("fallback") })
+    end })
+    function build()
+      return gpui.ui.div({}, { not gone and Pic({ src = "a.png" }, FULL), which and gpui.ui.img({ src = which }) })
+    end
+"#;
+
+impl Test {
+    fn in_atlas(&mut self, image: &Arc<RenderImage>) -> bool {
+        let id = image.id;
+        self.cx.update(|w, _| w.has_image_frame_atlas_entry(id, 0))
+    }
+
+    fn pics(&self) -> i64 {
+        self.rt.lua().load("return pics").eval().unwrap()
+    }
+}
+
+#[test]
+fn the_picture_of_a_cached_component_is_never_evicted() {
+    let files = files();
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(f, b)| (*f, b.as_slice())).collect();
+    let script = format!("{CACHED} gpui.api.set_image_cache({{ max_bytes = 1 }})");
+    let mut t = open("cached-evict", &refs, &script);
+    let a = t.inspect("a.png").0.expect("a is loaded");
+    let pics = t.pics();
+    for file in ["b.png", "c.png", "b.png", "c.png"] {
+        show(&mut t, file);
+        let now = t.inspect("a.png").0.expect("a is still on screen");
+        assert!(Arc::ptr_eq(&a, &now));
+        assert!(t.in_atlas(&a));
+    }
+    assert!(t.inspect("b.png").0.is_none(), "b isn't");
+    assert_eq!(t.pics(), pics);
+    // Once the component is gone, its picture can go.
+    t.exec("gone = true; gpui.api.notify(win)");
+    show(&mut t, "b.png");
+    show(&mut t, "c.png");
+    assert!(t.inspect("a.png").0.is_none());
+    assert!(!t.in_atlas(&a));
+    assert_eq!(t.log(), [] as [String; 0]);
+}
+
+#[test]
+fn a_changed_file_shows_in_cached_components_and_idle_windows() {
+    let mut t = open("cached-changed", &[("a.png", &bmp(2))], CACHED);
+    // Another window with the picture, which has no reason to draw.
+    t.exec(
+        "gpui.api.open_window({ render = function() others = (others or 0) + 1
+           return gpui.ui.img({ src = 'a.png' }) end })",
+    );
+    let first = t.inspect("a.png").0.unwrap();
+    assert!(t.in_atlas(&first));
+    let pics = t.pics();
+    // Nothing in the component notices the change by itself, as documented.
+    t.write("a.png", &bmp(3));
+    t.render();
+    assert_eq!(t.width("a.png"), Some(2));
+    // When the window builds the same image, everyone gets the new picture.
+    show(&mut t, "a.png");
+    assert_eq!(t.width("a.png"), Some(3));
+    let second = t.inspect("a.png").0.unwrap();
+    assert_eq!(Arc::strong_count(&first), 1, "only this test has it");
+    for window in t.cx.windows() {
+        let (old, new) = (first.id, second.id);
+        let in_atlas = window
+            .update(&mut t.cx, |_, w, _| {
+                [old, new].map(|id| w.has_image_frame_atlas_entry(id, 0))
+            })
+            .unwrap();
+        assert_eq!(in_atlas, [false, true]);
+    }
+    assert_eq!(t.pics(), pics, "that needs no Lua");
+    // self:notify() looks at the file, too.
+    t.exec("which = nil; gpui.api.notify(win)");
+    t.write("a.png", &bmp(4));
+    t.exec("pic:notify()");
+    assert_eq!(t.width("a.png"), Some(4));
+    assert!(!t.in_atlas(&second));
+    let third = t.inspect("a.png").0.unwrap();
+    assert!(t.in_atlas(&third));
+    assert_eq!(t.log(), [] as [String; 0]);
+}
+
+#[test]
+fn a_cached_component_shows_that_a_file_broke_and_was_repaired() {
+    let mut t = open("cached-broken", &[("a.png", b"not a picture")], CACHED);
+    let log = t.log();
+    assert!(log.contains(&"fallback".to_string()), "{log:?}");
+    t.write("a.png", &bmp(2));
+    t.exec("pic:notify()");
+    let picture = t.inspect("a.png").0.unwrap();
+    assert!(t.in_atlas(&picture));
+    t.write("a.png", b"broken again");
+    show(&mut t, "a.png");
+    let log = t.log();
+    assert!(log.contains(&"fallback".to_string()), "{log:?}");
+    assert!(!t.in_atlas(&picture));
+}

@@ -7,8 +7,8 @@
 
 use luagpui::gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, rgb,
-    uniform_list,
+    Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    rgb, uniform_list,
 };
 
 /// Width and height of every benchmark window, in pixels.
@@ -170,7 +170,9 @@ impl Render for CountersView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let counters = self.counters.iter().cloned().map(|counter| {
             if self.cached {
-                let size = StyleRefinement::default().h_7().w_full();
+                // Without a minimum, the column would shrink them to fit: it
+                // doesn't know their contents. LuaGPUI does the same.
+                let size = StyleRefinement::default().h_7().min_h_7().w_full();
                 counter.cached(size).into_any_element()
             } else {
                 counter.into_any_element()
@@ -183,6 +185,41 @@ impl Render for CountersView {
             .size_full()
             .bg(rgb(0x11111b))
             .children(counters)
+    }
+}
+
+/// A pane of 1,000 nodes next to a counter: `pane()` and `pane_cached()` of
+/// `workloads.lua`.
+pub struct PaneView {
+    pub pane: Entity<TreeView>,
+    pub beside: Entity<Counter>,
+    pub cached: bool,
+}
+
+impl PaneView {
+    pub fn new(cached: bool, cx: &mut App) -> Self {
+        Self {
+            pane: cx.new(|_| TreeView { n: 1_000 }),
+            beside: cx.new(|_| Counter { index: 0, count: 0 }),
+            cached,
+        }
+    }
+}
+
+impl Render for PaneView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let pane = self.pane.clone();
+        let pane = if self.cached {
+            let size = StyleRefinement::default().size_full();
+            pane.cached(size).into_any_element()
+        } else {
+            pane.into_any_element()
+        };
+        div()
+            .flex()
+            .size_full()
+            .child(div().w(px(200.)).flex_none().child(self.beside.clone()))
+            .child(div().flex_1().h_full().child(pane))
     }
 }
 

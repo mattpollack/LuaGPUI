@@ -22,11 +22,12 @@ use gpui::{
 };
 use mlua::{Function, Table, Value};
 
+use crate::cached;
 use crate::component::{self, ComponentDesc, Instance};
 use crate::element::{Content, ElementDesc, Handler, ImgOpts, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
 use crate::focus::{self, FocusHandlers, FocusWatch, PendingFocus, ScrollPath, ScrollSteps};
-use crate::image::{self, Status};
+use crate::image::{self, Drawn, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
 use crate::overlay;
@@ -51,6 +52,15 @@ pub struct LuaView {
     /// The scrolling `div`s of the parent views around this component. The
     /// parent updates it whenever it builds the component.
     ancestors: Rc<RefCell<ScrollSteps>>,
+    /// Drawn before, so gpui may have a frame of it to reuse.
+    drawn: bool,
+    /// Has to be drawn, for a reason that gpui doesn't know (see
+    /// [`crate::cached`]).
+    stale: bool,
+    /// A cached component: gpui doesn't measure what it draws.
+    boxed: bool,
+    /// The notification under way is from [`Self::redraw`].
+    redraws: bool,
     /// A window's overlay, with its token (see [`crate::overlay`]).
     overlay: Option<(u64, Entity<LuaView>)>,
 }
@@ -100,6 +110,8 @@ struct Kept {
     rows: ById<Option<Node>>,
     /// The image failures `on_error` has been called for.
     image_errors: ById<()>,
+    /// The pictures built.
+    images: Vec<Rc<Drawn>>,
     /// The component ids used in this frame, with the `auto_id` of the builder
     /// that used them, to find duplicate keys.
     placed: HashMap<ElementId, SharedString>,
@@ -124,6 +136,7 @@ impl Kept {
         self.components.begin_frame();
         self.rows.begin_frame();
         self.image_errors.begin_frame();
+        self.images.clear();
         self.placed.clear();
         true
     }
@@ -222,7 +235,12 @@ impl LuaView {
         })
         .detach();
         // gpui notifies views too: scrolling, `hover` styles.
-        cx.observe_self(|this, _| this.output = None).detach();
+        cx.observe_self(|this, _| {
+            if !std::mem::take(&mut this.redraws) {
+                this.output = None;
+            }
+        })
+        .detach();
         Self {
             rt,
             win,
@@ -231,6 +249,10 @@ impl LuaView {
             output: None,
             kept: Kept::default(),
             ancestors: Rc::default(),
+            drawn: false,
+            stale: false,
+            boxed: false,
+            redraws: false,
             overlay: None,
         }
     }
@@ -247,6 +269,24 @@ impl LuaView {
     pub(crate) fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.output = None;
         cx.notify();
+    }
+
+    /// Requests a frame that draws this view again, but from what Lua's `render`
+    /// returned before.
+    pub(crate) fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.redraws = true;
+        cx.notify();
+    }
+
+    /// Whether gpui must not reuse the last frame of this view, although nothing
+    /// notified it.
+    pub(crate) fn is_stale(&self) -> bool {
+        self.drawn && self.stale
+    }
+
+    /// The pictures this view was last built with.
+    pub(crate) fn images(&self) -> &[Rc<Drawn>] {
+        &self.kept.images
     }
 
     /// The `render` function, unless this is a component.
@@ -339,6 +379,7 @@ impl LuaView {
             && instance.set_props(props)
         {
             self.output = None;
+            self.stale = true;
         }
     }
 
@@ -377,7 +418,7 @@ impl LuaView {
             // Every frame draws the window's view, so it can speak for all.
             (Source::Window(_), Some(win)) => {
                 self.apply_pending_focus(win, window, cx);
-                self.rt.shared.borrow_mut().images.end_frame(window, cx);
+                image::end_frame(&self.rt.shared, window, cx);
                 input::report_unapplied(&self.rt.shared, win);
                 list::report_unapplied(&self.rt.shared, win);
             }
@@ -509,6 +550,11 @@ impl LuaView {
 
 impl Render for LuaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        (self.drawn, self.stale) = (true, false);
+        #[cfg(test)]
+        if let Source::Component(instance) = &self.source {
+            DRAWN.with(|d| d.borrow_mut().push(instance.label()));
+        }
         let output = match self.output.take() {
             Some(output) => output,
             None => self.call_render(cx),
@@ -557,10 +603,26 @@ impl Render for LuaView {
         self.flush_later(cx);
         if is_window {
             overlay::over(crate::reload::with_error(&self.rt.lua, element), overlay)
+        } else if self.boxed {
+            // gpui lays a cached view out as a root, which has no parent to fill.
+            div().size_full().child(element).into_any_element()
         } else {
             element
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The names of the components drawn, for tests.
+    static DRAWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the names of the components drawn on this thread so far: every one in a
+/// frame, unless gpui reused its last one.
+#[cfg(test)]
+pub(crate) fn take_drawn() -> Vec<String> {
+    DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
 fn named_id(id: &str) -> ElementId {
@@ -661,7 +723,16 @@ impl Builder<'_> {
                 let owners = self.owners(desc);
                 let state = self.kept.inputs.claim(&id, || {
                     let name = self.win.zip(desc.id.clone());
-                    input::create(&self.rt, owners.clone(), name, focus.clone(), self.cx)
+                    let input =
+                        input::create(&self.rt, owners.clone(), name, focus.clone(), self.cx);
+                    // For the cached components around it. This needs no Lua.
+                    let view = self.view.clone();
+                    let redraw = move |_, cx: &mut App| {
+                        // Fails only if the view is gone.
+                        let _ = view.update(cx, |view, cx| view.redraw(cx));
+                    };
+                    self.cx.observe(&input, redraw).detach();
+                    input
                 });
                 state.update(self.cx, |state, cx| {
                     state.configure(opts, focus, owners, cx)
@@ -693,9 +764,10 @@ impl Builder<'_> {
     }
 
     fn image(&mut self, opts: &ImgOpts, desc: &ElementDesc) -> Img {
-        let (shared, source) = (self.rt.shared.clone(), opts.source.clone());
+        let (shared, drawn) = (self.rt.shared.clone(), Drawn::new(opts.source.clone()));
+        self.kept.images.push(drawn.clone());
         let mut el =
-            img(move |window: &mut Window, cx: &mut App| image::load(&shared, &source, window, cx))
+            img(move |window: &mut Window, cx: &mut App| image::load(&shared, &drawn, window, cx))
                 .grayscale(opts.grayscale);
         if let Some(fit) = opts.object_fit {
             el = el.object_fit(fit.to_gpui());
@@ -791,15 +863,22 @@ impl Builder<'_> {
             component::create(&self.rt, self.win, self.depth + 1, desc, self.cx)
         });
         // The focus of an element in the component may scroll these.
+        // A cached one that isn't drawn now has old paths inside it. That is fine:
+        // moving the focus draws everything before the scrolling.
         let path: ScrollSteps = (self.outer.borrow().iter())
             .chain(&self.scrolls)
             .cloned()
             .collect();
-        view.update(self.cx, |view, _| {
+        let stale = view.update(self.cx, |view, _| {
             *view.ancestors.borrow_mut() = path;
+            view.boxed = desc.cached.is_some();
             view.set_props(&desc.props);
+            view.is_stale()
         });
-        view.into_any_element()
+        match desc.cached {
+            Some(size) => cached::element(view, size, stale),
+            None => view.into_any_element(),
+        }
     }
 
     fn owners(&self, desc: &ElementDesc) -> Owners {
@@ -892,6 +971,11 @@ impl Builder<'_> {
     /// The part of [`Self::finish`] that works without an id.
     fn decorate<E: Styled + InteractiveElement>(&self, el: E, desc: &ElementDesc) -> E {
         let mut el = desc.style.apply(el);
+        #[cfg(test)]
+        if let Some(id) = &desc.id {
+            let id = id.clone();
+            el = el.debug_selector(|| id); // for `debug_bounds`
+        }
         if desc.style.has(State::Hover) {
             el = el.hover(|s| desc.style.refined(State::Hover, s));
         }

@@ -19,7 +19,9 @@ use gpui::{
 use luagpui::Runtime;
 use luagpui::mlua::{Function, Table, Value};
 use luagpui::view::LuaView;
-use luagpui_bench::{ClickView, CountersView, Discard, LUA, ListView, TreeView, WINDOW, tree};
+use luagpui_bench::{
+    ClickView, Counter, CountersView, Discard, LUA, ListView, PaneView, TreeView, WINDOW, tree,
+};
 
 const SIZES: [usize; 4] = [10, 100, 1_000, 10_000];
 
@@ -315,9 +317,43 @@ fn async_callback(c: &mut C) {
     }
 }
 
+/// An iteration that calls the Lua function `bump`, which must render `expected`
+/// windows and components.
+fn bump_lua(
+    cx: &mut Cx,
+    render: &str,
+    bump: &str,
+    expected: (i64, i64),
+) -> impl FnMut(&mut Cx) + use<> {
+    let (rt, _) = open_lua(cx, 1, render);
+    let globals = rt.lua().globals();
+    let bump: Function = globals.get(bump).unwrap();
+    let runtime = rt.clone();
+    let mut iteration = move |cx: &mut Cx| {
+        bump.call::<()>(()).unwrap();
+        cx.update(|cx| runtime.flush(cx));
+    };
+    let before: i64 = globals.get("component_renders").unwrap();
+    check_renders(cx, &rt, expected.0, &mut iteration);
+    let after: i64 = globals.get("component_renders").unwrap();
+    assert_eq!(after - before, expected.1);
+    iteration
+}
+
+fn bump_rust(counter: Entity<Counter>) -> impl FnMut(&mut Cx) {
+    move |cx| {
+        cx.update(|cx| {
+            counter.update(cx, |counter, cx| {
+                counter.count += 1;
+                cx.notify();
+            })
+        })
+    }
+}
+
 /// g. One of 100 counters changes: the counters built by one window render
-/// function, as Lua components, and as gpui entities with and without gpui's
-/// view caching.
+/// function, as Lua components, and as gpui entities, the last two with and
+/// without gpui's view caching.
 fn counters(c: &mut C) {
     for (name, render, bump, renders) in [
         ("lua_window", "counters_window", "bump_window", (1, 0)),
@@ -327,21 +363,15 @@ fn counters(c: &mut C) {
             "bump_component",
             (0, 1),
         ),
+        (
+            "lua_components_cached",
+            "counters_cached",
+            "bump_component",
+            (0, 1),
+        ),
     ] {
         bench(c, &format!("one_of_100_counters/{name}"), |cx| {
-            let (rt, _) = open_lua(cx, 1, render);
-            let globals = rt.lua().globals();
-            let bump: Function = globals.get(bump).unwrap();
-            let runtime = rt.clone();
-            let mut iteration = move |cx: &mut Cx| {
-                bump.call::<()>(()).unwrap();
-                cx.update(|cx| runtime.flush(cx));
-            };
-            let before: i64 = globals.get("component_renders").unwrap();
-            check_renders(cx, &rt, renders.0, &mut iteration);
-            let after: i64 = globals.get("component_renders").unwrap();
-            assert_eq!(after - before, renders.1);
-            iteration
+            bump_lua(cx, render, bump, renders)
         });
     }
     for (name, cached) in [("rust_entities", false), ("rust_entities_cached", true)] {
@@ -349,14 +379,22 @@ fn counters(c: &mut C) {
             let view = cx.update(|cx| CountersView::new(cached, cx));
             let counter = view.counters[49].clone();
             open_rust(cx, view);
-            move |cx: &mut Cx| {
-                cx.update(|cx| {
-                    counter.update(cx, |counter, cx| {
-                        counter.count += 1;
-                        cx.notify();
-                    })
-                })
-            }
+            bump_rust(counter)
+        });
+    }
+}
+
+/// h. A counter changes next to a pane of 1,000 nodes that doesn't.
+fn pane(c: &mut C) {
+    for (name, cached) in [("", false), ("_cached", true)] {
+        bench(c, &format!("beside_1000_nodes/lua{name}"), |cx| {
+            bump_lua(cx, &format!("pane{name}"), "bump_beside", (0, 1))
+        });
+        bench(c, &format!("beside_1000_nodes/rust{name}"), |cx| {
+            let view = cx.update(|cx| PaneView::new(cached, cx));
+            let counter = view.beside.clone();
+            open_rust(cx, view);
+            bump_rust(counter)
         });
     }
 }
@@ -394,7 +432,7 @@ criterion_group! {
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = lua_tree, parts, build, frame, event, list, async_callback, counters
+    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane
 }
 
 fn main() {

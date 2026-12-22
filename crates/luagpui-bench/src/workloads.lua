@@ -168,6 +168,38 @@ function counters_components()
   return counters(function(i) return Counter({ key = i }) end)
 end
 
+-- The same with gpui's view caching.
+local CACHED = { cached = { w = "full", h = 7 } }
+function counters_cached()
+  return counters(function(i) return Counter({ key = i }, CACHED) end)
+end
+
 function bump_component()
   selves[50]:set({ count = selves[50].count + 1 })
+end
+
+-- A pane of 1,000 nodes next to a counter that bump_beside() changes.
+local Pane = gpui.component({ name = "Pane", render = function() return tree(1000) end })
+local Beside = gpui.component({
+  name = "Beside",
+  init = function() return { count = 0 } end,
+  render = function(self)
+    selves.beside, component_renders = self, component_renders + 1
+    return counter(0, self.count)
+  end,
+})
+
+local function beside_pane(opts)
+  return ui.div({ style = { flex = true, size = "full" } }, {
+    ui.div({ style = { w = "200px", flex_none = true } }, { Beside() }),
+    ui.div({ style = { flex_1 = true, h = "full" } }, { Pane(nil, opts) }),
+  })
+end
+
+function pane() return beside_pane() end
+
+function pane_cached() return beside_pane({ cached = { size = "full" } }) end
+
+function bump_beside()
+  selves.beside:set({ count = selves.beside.count + 1 })
 end
