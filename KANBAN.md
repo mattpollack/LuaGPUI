@@ -21,6 +21,27 @@ the block is lifted.
 -->
 
 ## Backlog
+- [~] **T-001** Install the Rust toolchain on this Mac (LuaGPUI needs cargo)
+  Blocked: no cargo/rustc/rustup on the machine; installing system tools is the person's call (rustup.rs). LuaJIT and Xcode are present.
+- [~] **T-002** Choose the Lua runtime and API style for LuaGPUI
+  Blocked: waiting on the person's answer (LuaJIT vs Lua 5.4 vs Luau via mlua; declarative tables vs fluent builder API).
+- [ ] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
+  Crates: `luagpui` (bindings library, gpui + mlua), `luagpui-cli` (runs `luagpui app.lua`), `examples/`. Pin gpui version.
+- [ ] **T-004** Spike: open a gpui window and render text from a Lua script
+  Proves the core model: one Lua state on gpui's main thread, Lua render fn → gpui element tree each frame.
+- [ ] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
+  Mirror gpui's Styled/ParentElement API so gpui docs carry over.
+- [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
+- [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
+- [ ] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
+- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
+- [ ] **T-010** Embedding API: Rust gpui apps expose their own APIs to Lua extensions
+  The "extended in Lua" half of the goal: a host app loads Lua plugins that add views/commands.
+- [ ] **T-011** Hot reload of Lua UI code without restarting the app
+- [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
+- [ ] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
+- [ ] **T-014** Example Lua apps: counter, todo list, file browser
+- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
 
 ## In Progress
 
