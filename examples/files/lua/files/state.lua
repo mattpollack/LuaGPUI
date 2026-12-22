@@ -72,7 +72,7 @@ local function load(dir, name)
     if request ~= S.request then return end    -- the user went elsewhere meanwhile
     S.loading = nil
     if not entries then
-      S.error = fs.utf8(dir) .. ": " .. err
+      S.error = dir .. ": " .. err
       changed()
       return
     end

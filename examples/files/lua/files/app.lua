@@ -34,7 +34,7 @@ local function breadcrumb(dir)
       children[#children + 1] = gpui.ui.text(i == first and "… ›" or "›",
         { style = { flex_none = true, text_color = theme.muted } })
     end
-    children[#children + 1] = crumb(fs.utf8(name), paths[i])
+    children[#children + 1] = crumb(name, paths[i])
   end
   return gpui.ui.div({
     style = { flex_1 = true, min_w = 0, overflow_hidden = true, flex = true, items_center = true, gap = 0.5 },
@@ -72,7 +72,7 @@ local function status_bar(s)
     left = gpui.ui.text(s.error, { style = { flex_1 = true, min_w = 0, truncate = true, text_color = theme.error } })
   else
     local text = ("%d of %d entries"):format(#s.shown, #s.entries)
-    if s.loading then text = "Reading " .. fs.utf8(s.loading) .. " …" end
+    if s.loading then text = "Reading " .. s.loading .. " …" end
     left = gpui.ui.text(text, { style = { flex_1 = true, min_w = 0, truncate = true } })
   end
   return gpui.ui.div({
