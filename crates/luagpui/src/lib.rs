@@ -20,8 +20,11 @@ pub mod fs;
 mod fs_path;
 mod history;
 pub mod host;
+mod http;
+mod http_client;
 mod image;
 pub mod input;
+mod json;
 pub mod keymap;
 pub mod list;
 mod open;
@@ -58,9 +61,13 @@ mod fs_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
+mod http_tests;
+#[cfg(test)]
 mod image_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod json_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]

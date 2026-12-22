@@ -9,6 +9,11 @@
 //! file again. The old picture is drawn until then, and then freed, so an
 //! entry holds at most two pictures however often its file changes.
 //!
+//! **The web.** gpui fetches pictures with the app's HTTP client, at most 32 MB
+//! each. Nothing tells whether one has changed, so it is loaded once; [`reload`]
+//! loads it again, also after an error. It changes the note ([`Stamp`]), which
+//! then does what it does for a changed file.
+//!
 //! **Memory.** Decoded pictures (and their GPU textures) are kept under a limit
 //! of decoded bytes (width × height × 4, all frames), 256 MB unless
 //! [`Images::set_max_bytes`] says otherwise. At the end of a window's frame
@@ -36,14 +41,18 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, ImageCacheError, ImageCacheItem, RenderImage, Resource, SharedUri, Window, WindowId,
+    App, ImageCacheError, ImageCacheItem, RenderImage, Resource, SharedUri, WeakEntity, Window,
+    WindowId,
 };
+use mlua::{Lua, LuaString};
 
-use crate::element::ImgSource;
-use crate::runtime::SharedRef;
+use crate::api;
+use crate::element::{ImgSource, rt_err};
+use crate::runtime::{Command, SharedRef};
 use crate::view::LuaView;
 
-/// Identifies a version of a file.
+/// Identifies a version of a file. For a web address, `len` is the number of
+/// the [`reload`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     modified: Option<SystemTime>,
@@ -51,7 +60,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    /// `None` if there is no such file, or for a URL.
+    /// `None` if there is no such file.
     fn of(path: &Path) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
         Some(Self {
@@ -162,6 +171,7 @@ fn decoded_bytes(image: &RenderImage) -> u64 {
 fn explain(source: &ImgSource, stamp: Option<Stamp>, error: &ImageCacheError) -> String {
     match error {
         _ if stamp.is_some_and(|s| s.len == 0) => "the file is empty".into(),
+        ImageCacheError::BadStatus { status, .. } => format!("the server answered {status}"),
         // gpui takes whatever isn't a bitmap format it knows for an svg, so
         // this is also the error for a broken png.
         ImageCacheError::Usvg(_) if !is_svg_name(source) => {
@@ -279,6 +289,17 @@ impl Images {
         }
     }
 
+    /// Has a picture from the web loaded again. Returns whether it is known.
+    fn renew(&mut self, source: &ImgSource) -> bool {
+        self.last_load += 1;
+        let stamp = Stamp {
+            modified: None,
+            len: self.last_load,
+        };
+        let entry = self.entries.get_mut(source);
+        entry.map(|entry| entry.stamp = Some(stamp)).is_some()
+    }
+
     pub(crate) fn status(&self, source: &ImgSource) -> Status {
         let Some(entry) = self.entries.get(source) else {
             return Status::Loading;
@@ -381,6 +402,42 @@ pub(crate) fn load(
     loaded
 }
 
+/// `gpui.api.reload_image(url)`: loads a picture from the web again, and draws
+/// the views that show it.
+pub(crate) fn reload(lua: &Lua, url: &LuaString) -> mlua::Result<()> {
+    let url = url.to_string_lossy();
+    if !url.contains("://") {
+        let message = format!(
+            "reload_image: '{url}' is not a web address (changed files are loaded again anyway)"
+        );
+        return Err(rt_err(message));
+    }
+    let source = ImgSource::Uri(url.into());
+    let shared = api::shared(lua);
+    if !shared.borrow_mut().images.renew(&source) {
+        return Ok(());
+    }
+    let command = Command::App(Box::new(move |cx| {
+        for view in views(&shared) {
+            // Fails only if the view is gone.
+            let _ = view.update(cx, |view, cx| {
+                if view.images().iter().any(|d| d.source == source) {
+                    view.redraw(cx);
+                }
+            });
+        }
+    }));
+    api::push(lua, command);
+    Ok(())
+}
+
+/// The windows and the live components.
+fn views(shared: &SharedRef) -> Vec<WeakEntity<LuaView>> {
+    let shared = shared.borrow();
+    let views = shared.windows.values().chain(shared.components.values());
+    views.cloned().collect()
+}
+
 /// The end of a window's frame: evicts pictures while over the limit, and has the
 /// views that show an outdated picture drawn again. The window's view may be
 /// borrowed, but no component.
@@ -416,15 +473,13 @@ fn held(shared: &SharedRef, cx: &App) -> HashSet<ImgSource> {
 /// Redraws the views that show a version of one of `sources` before the current
 /// one: in cached components, and in windows that had no reason to draw.
 fn redraw_outdated(shared: &SharedRef, sources: &HashSet<ImgSource>, cx: &mut App) {
-    let (views, current) = {
+    let current = {
         let shared = shared.borrow();
-        let views = shared.windows.values().chain(shared.components.values());
         let entries = &shared.images.entries;
-        let current: HashMap<&ImgSource, u64> = sources
+        sources
             .iter()
             .filter_map(|s| Some((s, entries.get(s)?.load.as_ref()?.id)))
-            .collect();
-        (views.cloned().collect::<Vec<_>>(), current)
+            .collect::<HashMap<&ImgSource, u64>>()
     };
     let outdated = |view: &LuaView| {
         view.images().iter().any(|d| {
@@ -432,7 +487,7 @@ fn redraw_outdated(shared: &SharedRef, sources: &HashSet<ImgSource>, cx: &mut Ap
             d.load.get() != 0 && current.is_some_and(|id| *id != d.load.get())
         })
     };
-    for view in views {
+    for view in views(shared) {
         // Fails only if the view is gone.
         let _ = view.update(cx, |view, cx| {
             if outdated(view) {
