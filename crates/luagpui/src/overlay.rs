@@ -146,7 +146,7 @@ fn message(err: &mlua::Error) -> String {
     }
 }
 
-fn without_traceback(message: &str) -> String {
+pub(crate) fn without_traceback(message: &str) -> String {
     let end = message.find("\nstack traceback:");
     message[..end.unwrap_or(message.len())].trim().to_string()
 }

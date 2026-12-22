@@ -38,7 +38,7 @@ end
 local function row(i)
   local todo = todos[i]
   return gpui.ui.div({
-    style = { size_full = true, flex = true, items_center = true, justify_between = true, px = 3,
+    style = { size_full = true, flex = true, items_center = true, rounded_sm = true, justify_between = true, gap = 2, px = 3,
               hover = { bg = 0x313244 } },
   }, {
     gpui.ui.div({
@@ -71,7 +71,8 @@ local function render()
     }),
     gpui.ui.list({
       id = "todos", count = #todos, render_item = row, item_height = "32px",
-      style = { flex_1 = true, rounded_md = true, border_1 = true, border_color = 0x45475a },
+      -- The padding keeps the rows' backgrounds off the rounded corners.
+      style = { flex_1 = true, p = 1, rounded_md = true, border_1 = true, border_color = 0x45475a },
     }),
     gpui.ui.div({ style = { flex = true, justify_between = true, items_center = true, text_sm = true } }, {
       ("%d of %d left"):format(left, #todos),

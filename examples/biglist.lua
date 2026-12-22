@@ -41,7 +41,7 @@ end
 local function row(i)
   built = built + 1
   return gpui.ui.div({
-    style = { size_full = true, flex = true, items_center = true, px = 3, cursor_pointer = true,
+    style = { size_full = true, flex = true, items_center = true, rounded_sm = true, px = 3, cursor_pointer = true,
               bg = i == selected and 0x45475a or 0x1e1e2e, hover = { bg = 0x313244 } },
     on_click = function() selected = i end,
   }, { shown[i] })
@@ -82,7 +82,8 @@ local function render()
     }),
     gpui.ui.list({
       id = "rows", count = #shown, render_item = row, item_height = "24px",
-      style = { flex_1 = true, rounded_md = true, border_1 = true, border_color = 0x45475a },
+      -- The padding keeps the rows' backgrounds off the rounded corners.
+      style = { flex_1 = true, p = 1, rounded_md = true, border_1 = true, border_color = 0x45475a },
     }),
     ("%d of %d rows, %d built for the last frame"):format(#shown, TOTAL, built_last),
   })
