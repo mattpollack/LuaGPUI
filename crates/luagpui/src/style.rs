@@ -29,6 +29,9 @@
 //! All setters operate on gpui's `StyleRefinement` (which is itself `Styled`),
 //! so the same tables serve `div`, `img`, `svg` and the nested styles.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use gpui::{
     AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, SharedString,
     StyleRefinement, Styled, px, relative, rems, rgba,
@@ -611,8 +614,13 @@ fn parse_style_in(table: &Table, path: &str) -> mlua::Result<Vec<StyleOp>> {
     // Lua table iteration order is unspecified, so apply in a fixed order:
     // flags, then lengths from general to specific (table order), then the
     // rest. The Debug form breaks ties (e.g. `p_4` and `p` both set `p`).
-    ops.sort_by_cached_key(|op| (rank(op), format!("{op:?}")));
-    Ok(ops)
+    // Ties are rare and formatting is slow, so only they are formatted.
+    let mut ranked: Vec<_> = ops.into_iter().map(|op| (rank(&op), op)).collect();
+    ranked.sort_by(|(a, x), (b, y)| {
+        a.cmp(b)
+            .then_with(|| format!("{x:?}").cmp(&format!("{y:?}")))
+    });
+    Ok(ranked.into_iter().map(|(_, op)| op).collect())
 }
 
 fn rank(op: &StyleOp) -> (u8, usize) {
@@ -635,6 +643,26 @@ fn rank(op: &StyleOp) -> (u8, usize) {
         StyleOp::Active(_) => (5, 1),
         StyleOp::Focus(_) => (5, 2),
     }
+}
+
+/// The op of a flag or preset key, `None` for any other key. Searching the
+/// tables is slow and render functions use the same few keys every frame, so
+/// the results are remembered. (Unknown keys are errors, so there are few.)
+fn flag_op(key: &str) -> Option<StyleOp> {
+    thread_local! {
+        static KNOWN: RefCell<HashMap<String, Option<StyleOp>>> = RefCell::default();
+    }
+    if let Some(op) = KNOWN.with_borrow(|known| known.get(key).cloned()) {
+        return op;
+    }
+    let op = FLAGS
+        .iter()
+        .chain(SCROLL_FLAGS)
+        .find(|(n, _)| *n == key)
+        .map(|(n, _)| StyleOp::Flag(n))
+        .or_else(|| decode_preset(key).map(|(n, l)| StyleOp::Length(n, l)));
+    KNOWN.with_borrow_mut(|known| known.insert(key.to_string(), op.clone()));
+    op
 }
 
 fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Result<Option<StyleOp>> {
@@ -661,13 +689,7 @@ fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Resul
         };
     }
 
-    let flag = FLAGS
-        .iter()
-        .chain(SCROLL_FLAGS)
-        .find(|(n, _)| *n == key)
-        .map(|(n, _)| StyleOp::Flag(n))
-        .or_else(|| decode_preset(key).map(|(n, l)| StyleOp::Length(n, l)));
-    if let Some(op) = flag {
+    if let Some(op) = flag_op(key) {
         return match value {
             Value::Boolean(true) => Ok(Some(op)),
             Value::Boolean(false) | Value::Nil => Ok(None),
