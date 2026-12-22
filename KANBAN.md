@@ -21,11 +21,22 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
+  File browser needed ~60 lines of find/stat parsing. Later: directory watcher.
+- [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
+  Coroutines re-render every window; component work should re-render only itself and stop on unmount.
+- [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
+  Today every action touching shared state must call gpui.api.notify(win).
+- [ ] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
+  Plus error locations for gpui.ui.text; changed images stay stale after refresh.
+- [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
+  Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
+- [ ] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
+  `luagpui init.lua /tmp` exits with usage; bad cwd reported as missing program.
+- [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
+  Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
-- [ ] **T-014** Example Lua apps: file browser (counter, todo exist)
-  After T-006: a realistic app using components, input, list, gpui.system, keymaps, hot reload.
-  Worker luagpui-file-browser-exa-92ac: examples/files/ in pure Lua; reports API rough edges ranked.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
   Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
@@ -33,6 +44,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-014** Example Lua apps: file browser (counter, todo exist)
+  examples/files/: two-pane browser, filter, previews, keymaps, :Cd/:Refresh, reload-safe; tested in a real window. 12 API rough edges → T-016..T-022; harness now auto-discovers examples/*/init.lua. Merged 2026-12-22.
 - [x] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
   gpui.component{init,render,mount,unmount}; each instance a LuaView entity keyed by parent+def+key; self:set/update/notify/wrap/on_cleanup; views cache Lua output and only re-run Lua when notified; reload keeps state. Left: layout/paint still whole-window. Merged 2026-12-22.
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
