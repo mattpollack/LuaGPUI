@@ -21,16 +21,17 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
-  Coroutines re-render every window; component work should re-render only itself and stop on unmount.
-- [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
-  Today every action touching shared state must call gpui.api.notify(win).
 - [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
+- [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
+  Coroutines re-render every window; component work should re-render only itself and stop on unmount.
+- [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
+  Today every action touching shared state must call gpui.api.notify(win).
+  Worker luagpui-component-scoped-7454 does T-017 + T-018 together.
 - [ ] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
   Plus error locations for gpui.ui.text; changed images stay stale after refresh.
   Worker luagpui-robust-text-and--f94a.
