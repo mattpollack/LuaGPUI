@@ -81,6 +81,10 @@ pub(crate) struct Shared {
     pub pending_focus: HashMap<WindowId, crate::focus::PendingFocus>,
     /// The running event handler called `ev:stop_propagation()`.
     pub stopped: bool,
+    /// How many times a window's view has rendered. A `set_value` or
+    /// `scroll_to` call waits for a frame that began after it (see
+    /// [`Shared::stamp`]).
+    pub renders: u64,
     /// The text of inputs, and pending `gpui.api.set_value` calls.
     pub input_values: crate::input::Values,
     /// Pending `gpui.api.scroll_to` calls.
@@ -90,6 +94,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// What a pending request records: a frame whose render began after it
+    /// has [`Shared::renders`] above this.
+    pub fn stamp(&self) -> u64 {
+        self.renders
+    }
+
     pub fn alloc_window(&mut self) -> WindowId {
         self.next_window += 1;
         self.next_window

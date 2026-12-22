@@ -324,3 +324,58 @@ fn form_example_works() {
     assert_eq!(texts()[0], "B", "ready for the next one");
     assert!(take_reported().is_empty());
 }
+
+/// A window with a key binding that creates what `set_value` and `scroll_to`
+/// name, in the same callback.
+const LATE: &str = r#"
+    show(function()
+      return gpui.ui.div({ id = "root", focusable = true, key_context = "App",
+                           style = { size_full = true } }, {
+        gpui.ui.input({ id = "name" }),
+        made and gpui.ui.input({ id = "late" }),
+        made and gpui.ui.list({ id = "rows", count = 100, item_height = "20px",
+                                style = { h = "100px" },
+                                render_item = function(i) seen = i; return "row " .. i end }),
+        made and Late({ shown = true }),
+      })
+    end)
+    gpui.keymap.set("App", "m", function()
+      made = true
+      gpui.api.set_value(win, "late", "hi")
+      gpui.api.scroll_to(win, "rows", 50)
+    end)
+    gpui.api.focus(win, "root")
+"#;
+
+#[test]
+fn set_value_and_scroll_to_wait_for_an_element_that_a_key_creates() {
+    let (rt, mut vcx) = open(&format!(
+        "Late = gpui.component({{ render = function() return gpui.ui.input({{ id = 'inner' }}) end }})\n{LATE}"
+    ));
+    keys_without_frames(&mut vcx, "m x");
+    assert_eq!(
+        eval::<String>(&rt, "return gpui.api.get_value(win, 'late')"),
+        "hi"
+    );
+    assert!(eval::<i64>(&rt, "return seen") >= 50, "scrolled");
+    let errors = take_reported();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn set_value_for_an_element_the_next_render_adds() {
+    let (rt, mut vcx) = open(&format!(
+        "Late = gpui.component({{ render = function() return gpui.ui.input({{ id = 'inner' }}) end }})\n{LATE}"
+    ));
+    exec(
+        &rt,
+        &mut vcx,
+        "made = true; gpui.api.set_value(win, 'late', 'hi')",
+    );
+    assert_eq!(
+        eval::<String>(&rt, "return gpui.api.get_value(win, 'late')"),
+        "hi"
+    );
+    let errors = take_reported();
+    assert!(errors.is_empty(), "{errors:?}");
+}

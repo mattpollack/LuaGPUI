@@ -477,6 +477,9 @@ impl Render for LuaView {
         };
         self.output = Some(output.clone());
         let is_window = matches!(self.source, Source::Window(_));
+        if is_window {
+            self.rt.shared.borrow_mut().renders += 1;
+        }
         let element = match output {
             Ok(node) => {
                 if self.kept.begin_frame() {
