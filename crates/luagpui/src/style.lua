@@ -18,7 +18,11 @@ local MAX_NODES = 10000
 -- Tables nested deeper than this (`hover` is 2) are left to Rust.
 local MAX_DEPTH = 4
 
-local root, nodes = {}, 0
+-- The tree's `root`, and its number of `nodes`. Not two local variables that are
+-- assigned to: LuaJIT 2.1 on ARM64 miscompiles reads of such an upvalue if it was
+-- allocated less than 256 bytes before the global state (asm_fuseahuref takes the
+-- negative offset for a register), and crashes. This is read for every element.
+local tree = { root = {}, nodes = 0 }
 
 -- The node of the contents of `t`. If there is none, adds the first one that
 -- is missing on the way to it, and returns nil. So a table's node exists only
@@ -26,7 +30,7 @@ local root, nodes = {}, 0
 -- time (an animated length) costs one node, not one for each key, and is never
 -- parsed to be kept.
 local function find(t, depth)
-  local node = root
+  local node = tree.root
   for key, value in next, t do
     if type(value) == "table" then
       -- The node stands for the contents, too.
@@ -36,13 +40,13 @@ local function find(t, depth)
     local by_value = node[key]
     if not by_value then
       node[key] = { [value] = {} }
-      nodes = nodes + 1
+      tree.nodes = tree.nodes + 1
       return nil
     end
     node = by_value[value]
     if not node then
       by_value[value] = {}
-      nodes = nodes + 1
+      tree.nodes = tree.nodes + 1
       return nil
     end
   end
@@ -50,7 +54,7 @@ local function find(t, depth)
 end
 
 local function parsed(style)
-  if nodes > MAX_NODES then root, nodes = {}, 0 end
+  if tree.nodes > MAX_NODES then tree.root, tree.nodes = {}, 0 end
   local node = find(style, 1)
   if not node then return nil end
   local known = node[PARSED]

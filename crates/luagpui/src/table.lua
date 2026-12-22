@@ -48,31 +48,32 @@ local arrows = {
 }
 
 -- The styles of a column's cells and of its header, by what it looks like.
-local styles, made = {}, 0
+-- (In a table for the reason given in style.lua.)
+local known = { styles = {}, count = 0 }
 local JUSTIFY = { center = "justify_center", right = "justify_end" }
 
 local function column_styles(column)
   local width, flex, align = column.width, column.flex, column.align or "left"
   local min = column.min_width or MIN_WIDTH
   local key = (width or "") .. "|" .. (flex or "") .. "|" .. min .. "|" .. align
-  local known = styles[key]
-  if known then return known end
+  local look = known.styles[key]
+  if look then return look end
   -- Every width that a column has while it is dragged adds one.
-  if made > 500 then styles, made = {}, 0 end
-  made = made + 1
+  if known.count > 500 then known.styles, known.count = {}, 0 end
+  known.count = known.count + 1
   local place = width and { flex_none = true, w = width .. "px" }
     or { flex_grow = flex or 1, flex_shrink = 1, flex_basis = 0, min_w = min .. "px" }
   local header = {
     place, px = "8px", h_full = true, flex = true, items_center = true, gap = "4px", relative = true,
     [JUSTIFY[align] or "justify_start"] = true,
   }
-  known = {
+  look = {
     cell = gpui.style({ place, px = "8px", truncate = true, ["text_" .. align] = true }),
     header = gpui.style(header),
     sortable = gpui.style({ header, cursor_pointer = true, hover = { text_color = "@text" } }),
   }
-  styles[key] = known
-  return known
+  known.styles[key] = look
+  return look
 end
 
 local function read_columns(columns)

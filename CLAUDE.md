@@ -104,6 +104,10 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - The Lua runtime is LuaJIT (the person decided this). It is selected only in
   `crates/luagpui/Cargo.toml` (`[features] default = ["luajit"]`). mlua's
   `vendored` feature builds it, so no system Lua is needed.
+- In the embedded Lua files, keep state that changes in a field of a table (`tree.root`),
+  not in a file-level local that functions assign to, if it is read for every element.
+  LuaJIT's ARM64 compiler can crash on such an upvalue, rarely and depending on
+  the heap (see `style.lua`). Apps' own Lua code can still run into it.
 - `gpui_platform` uses `runtime_shaders`, so the build doesn't need Xcode's
   Metal Toolchain component.
 - Threading:

@@ -203,7 +203,7 @@ place of the icon. One run on a busy machine:
 
 The table costs what it costs by hand. A frame took about 0.9 ms.
 
-A closed dropdown costs 1.9 buttons, or 115k instructions (about 14 µs). Most of that is what it shows:
+A closed dropdown costs 1.9 buttons, or 115k instructions (roughly 15 µs). Most of that is what it shows:
 two elements and an icon in a third, which by hand cost 1.4 buttons. The rest is checking the
 options, two handlers, and the anchor that remembers where the element is. It checks
 all its options in every frame, so one with hundreds of them costs more.
