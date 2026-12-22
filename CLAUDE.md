@@ -43,14 +43,16 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`).
-  - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
+  - `events.rs`: gpui input events to the Lua tables handlers get.
+  - `keymap.rs`: `gpui.keymap` and `Runtime::set_keymap`. All Lua bindings share one gpui action carrying a binding id, handled by one app-wide `cx.on_action`. `sync` rebuilds gpui's keymap after a change (gpui can't remove a binding), keeping the host's bindings.
+  - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`/`focus`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
   - `async_api.rs`: installs `gpui.uv`, `gpui.system` and `gpui.async`. Holds `AsyncState` (Lua app data): the running timer/process tasks by id, the running processes, and the app-quit hook that drops the tasks and kills the processes. Also the coroutine driver (`drive`).
   - `async.lua`: the Lua half of the async API (`gpui.async.run/await/sleep/system`, the `gpui.system` object with `:kill`/`:wait`), embedded with `include_str!`. Its chunk name is `gpui.async`; `located_user` skips its frames so errors point at the user's line.
   - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
   - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua.
-  - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements.
+  - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements. Handlers go through `handle_event`. It keeps the focus handles of focusable elements by element id, and drops those a render no longer uses.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
@@ -93,6 +95,9 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - Windows are integer handles.
   - Unknown option or style keys are errors. Wrap API errors with
     `api::located` so they point at the user's line.
+- Every handler or key binding re-renders unless it returns `false`
+  (`Runtime::wants_render`). New element handlers go in `HANDLERS`
+  (`element.rs`), `events.rs` and `Builder::finish`, and in `types/gpui.lua`.
 - Style keys are named exactly after gpui `Styled` methods.
 - Report Lua errors with `report_error` (message and traceback to stderr).
   Never panic on bad Lua input.

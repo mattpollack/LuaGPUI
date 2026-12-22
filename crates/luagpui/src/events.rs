@@ -1,0 +1,111 @@
+//! gpui input events → the Lua tables passed to element handlers.
+//!
+//! Positions (`x`, `y`) are pixels from the window's top left corner. Every
+//! table has `modifiers = { shift, ctrl, alt, cmd, platform, fn }` (booleans;
+//! `platform` is gpui's name for `cmd`).
+
+use gpui::{
+    ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window,
+};
+use mlua::{Lua, Table};
+
+/// Builds the Lua table for a gpui event `E`.
+pub(crate) type ToTable<E> = fn(&Lua, &E, &Window) -> mlua::Result<Table>;
+
+fn modifiers(lua: &Lua, m: &Modifiers) -> mlua::Result<Table> {
+    let t = lua.create_table_with_capacity(0, 6)?;
+    t.raw_set("shift", m.shift)?;
+    t.raw_set("ctrl", m.control)?;
+    t.raw_set("alt", m.alt)?;
+    t.raw_set("cmd", m.platform)?;
+    t.raw_set("platform", m.platform)?;
+    t.raw_set("fn", m.function)?;
+    Ok(t)
+}
+
+fn button_name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "left",
+        MouseButton::Right => "right",
+        MouseButton::Middle => "middle",
+        MouseButton::Navigate(NavigationDirection::Back) => "back",
+        MouseButton::Navigate(NavigationDirection::Forward) => "forward",
+    }
+}
+
+fn pointer(lua: &Lua, pos: Point<Pixels>, m: &Modifiers) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("x", f32::from(pos.x))?;
+    t.raw_set("y", f32::from(pos.y))?;
+    t.raw_set("modifiers", modifiers(lua, m)?)?;
+    Ok(t)
+}
+
+/// A pointer table at the window's current mouse position, for gpui
+/// callbacks that carry no event (hover, drag, drop).
+pub(crate) fn at_mouse(lua: &Lua, window: &Window) -> mlua::Result<Table> {
+    pointer(lua, window.mouse_position(), &window.modifiers())
+}
+
+pub(crate) fn click(lua: &Lua, e: &ClickEvent, _: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position(), &e.modifiers())?;
+    t.raw_set("click_count", e.click_count())?;
+    // Enter or space on a focused element also clicks: no button then.
+    if let ClickEvent::Mouse(e) = e {
+        t.raw_set("button", button_name(e.up.button))?;
+    }
+    Ok(t)
+}
+
+pub(crate) fn mouse_down(lua: &Lua, e: &MouseDownEvent, _: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    t.raw_set("button", button_name(e.button))?;
+    t.raw_set("click_count", e.click_count)?;
+    Ok(t)
+}
+
+pub(crate) fn mouse_up(lua: &Lua, e: &MouseUpEvent, _: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    t.raw_set("button", button_name(e.button))?;
+    t.raw_set("click_count", e.click_count)?;
+    Ok(t)
+}
+
+pub(crate) fn mouse_move(lua: &Lua, e: &MouseMoveEvent, _: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    t.raw_set("button", e.pressed_button.map(button_name))?;
+    Ok(t)
+}
+
+pub(crate) fn scroll(lua: &Lua, e: &ScrollEvent, window: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    let delta = e.delta.pixel_delta(window.line_height());
+    t.raw_set("dx", f32::from(delta.x))?;
+    t.raw_set("dy", f32::from(delta.y))?;
+    t.raw_set("precise", e.delta.precise())?;
+    Ok(t)
+}
+
+pub(crate) fn hover(lua: &Lua, hovered: &bool, window: &Window) -> mlua::Result<Table> {
+    let t = at_mouse(lua, window)?;
+    t.raw_set("hovered", *hovered)?;
+    Ok(t)
+}
+
+fn key(lua: &Lua, k: &Keystroke, is_held: bool) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("key", k.key.as_str())?;
+    t.raw_set("key_char", k.key_char.as_deref())?;
+    t.raw_set("modifiers", modifiers(lua, &k.modifiers)?)?;
+    t.raw_set("is_held", is_held)?;
+    Ok(t)
+}
+
+pub(crate) fn key_down(lua: &Lua, e: &KeyDownEvent, _: &Window) -> mlua::Result<Table> {
+    key(lua, &e.keystroke, e.is_held)
+}
+
+pub(crate) fn key_up(lua: &Lua, e: &KeyUpEvent, _: &Window) -> mlua::Result<Table> {
+    key(lua, &e.keystroke, false)
+}

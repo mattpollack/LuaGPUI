@@ -22,19 +22,15 @@ the block is lifted.
 
 ## Backlog
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
-- [ ] **T-011** Hot reload of Lua UI code without restarting the app
 - [ ] **T-014** Example Lua apps: counter, todo list, file browser
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
-- [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
-  Worker luagpui-mouse-keyboard-f-4da6: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
-
-## Review
-
-## Done
+- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
+  Worker luagpui-text-input-and-v-e252: gpui.ui.input (EntityInputHandler), gpui.ui.list (uniform_list), examples todo.lua + biglist.lua.
+- [ ] **T-011** Hot reload of Lua UI code without restarting the app
+  Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload.
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI

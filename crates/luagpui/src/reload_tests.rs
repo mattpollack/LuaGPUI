@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext};
 
 use crate::host_tests::TempDir;
 use crate::reload::Target;
@@ -57,6 +57,13 @@ impl TestApp {
         self.cx
             .update(|cx| self.rt.reload_target(Target::Changed(vec![path]), cx));
         self.cx.run_until_parked();
+    }
+
+    /// Presses keys in the first window.
+    fn press(&self, keys: &str) {
+        let mut vcx = VisualTestContext::from_window(self.cx.windows()[0], &self.cx);
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
     }
 
     fn windows(&self) -> usize {
@@ -265,6 +272,95 @@ fn an_open_window_id_is_reused() {
     assert_eq!(app.eval::<i64>("win"), win);
     assert_eq!(app.eval::<String>("out"), "b");
     assert_eq!(app.eval::<i64>("other"), 2);
+}
+
+#[test]
+fn focus_survives_reloads_and_the_error_banner() {
+    // Handlers return false: only the reload itself may re-render.
+    let script = |tag: &str| {
+        format!(
+            r#"
+            function box(id)
+              return gpui.ui.div({{ id = id, focusable = true, on_key_down = function(ev)
+                keys = (keys or "") .. "{tag}" .. id .. ev.key .. " "
+                return false
+              end }})
+            end
+            win = gpui.api.open_window({{ id = "main", render = function()
+              renders = (renders or 0) + 1
+              return gpui.ui.div({{}}, {{ box("a"), box("b") }})
+            end }})
+            "#
+        )
+    };
+    let app = TestApp::start("reload-focus", &[("init.lua", &script("1"))]);
+    app.lua("gpui.api.focus(win, 'b')");
+    app.press("x");
+    app.save("init.lua", &script("2"));
+    let renders: i64 = app.eval("renders");
+    app.press("x");
+    assert_eq!(
+        app.eval::<i64>("renders"),
+        renders,
+        "false skips the render"
+    );
+
+    app.save("init.lua", "error('broken')");
+    assert!(app.rt.reload_error().is_some());
+    take_reported();
+    app.press("y");
+    app.save("init.lua", &script("3"));
+    app.press("z");
+    assert_eq!(app.eval::<String>("keys"), "1bx 2bx 2by 3bz ");
+    assert_eq!(app.windows(), 1);
+    assert!(take_reported().is_empty());
+}
+
+#[test]
+fn reloaded_key_bindings_replace_the_old_ones() {
+    let script = |tag: &str| {
+        format!(
+            r#"
+            gpui.keymap.set("global", "ctrl-k", function() log = (log or "") .. "{tag}" end)
+            gpui.keymap.set("global", "ctrl-r", "Say")
+            gpui.api.create_user_command("Say", function() log = (log or "") .. "say{tag}" end)
+            "#
+        )
+    };
+    let window = "gpui.api.open_window({ render = function() return 'x' end })";
+    let app = TestApp::start(
+        "reload-keymap",
+        &[("init.lua", window), ("plugin/keys.lua", &script("1"))],
+    );
+    let bindings = |app: &TestApp| {
+        app.cx
+            .update(|cx| cx.key_bindings().borrow().bindings().count())
+    };
+    assert_eq!(bindings(&app), 2);
+    app.press("ctrl-k ctrl-r");
+    for tag in ["2", "3"] {
+        app.save("plugin/keys.lua", &script(tag));
+        app.press("ctrl-k ctrl-r");
+    }
+    assert_eq!(app.eval::<String>("log"), "1say12say23say3");
+    assert_eq!(app.eval::<i64>("#gpui.keymap.list()"), 2);
+    assert_eq!(bindings(&app), 2);
+
+    // A failed reload keeps the old bindings and commands working.
+    app.lua("log = ''");
+    app.save(
+        "plugin/keys.lua",
+        &(script("bad") + "gpui.keymap.set('global', 'ctrl-n', 'Say') error('late')"),
+    );
+    assert!(take_reported()[0].contains("late"));
+    app.press("ctrl-k ctrl-r ctrl-n");
+    assert_eq!(app.eval::<String>("log"), "3say3");
+    assert_eq!(bindings(&app), 2);
+
+    // And bindings can still change afterwards.
+    app.save("plugin/keys.lua", &script("4"));
+    app.press("ctrl-k ctrl-r");
+    assert_eq!(app.eval::<String>("log"), "3say34say4");
 }
 
 #[test]

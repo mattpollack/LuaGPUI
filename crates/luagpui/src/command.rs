@@ -20,12 +20,13 @@ use crate::api::located;
 use crate::element::rt_err;
 use crate::runtime::Runtime;
 
+#[derive(Clone)]
 struct UserCommand {
     callback: Function,
     desc: String,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Commands(BTreeMap<String, UserCommand>);
 
 /// A registered command, as listed by [`Runtime::commands`].
@@ -98,6 +99,18 @@ pub(crate) fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
 fn commands_mut(lua: &Lua) -> mlua::Result<mlua::AppDataRefMut<'_, Commands>> {
     lua.app_data_mut::<Commands>()
         .ok_or_else(|| rt_err("luagpui command table missing".into()))
+}
+
+/// The current commands, for [`restore`].
+pub(crate) fn snapshot(lua: &Lua) -> mlua::Result<Commands> {
+    Ok(commands_mut(lua)?.clone())
+}
+
+/// Undoes every change since the [`snapshot`], after a file failed to reload.
+pub(crate) fn restore(lua: &Lua, commands: Commands) -> mlua::Result<()> {
+    let changed = std::mem::replace(&mut *commands_mut(lua)?, commands);
+    drop(changed);
+    Ok(())
 }
 
 fn unknown(name: &str) -> mlua::Error {

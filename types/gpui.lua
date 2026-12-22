@@ -5,7 +5,7 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv and gpui.async are checked against the runtime too.
+-- gpui.uv, gpui.async and gpui.keymap are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -15,6 +15,7 @@
 ---@field async gpui.async
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
+---@field keymap gpui.keymap
 gpui = {}
 
 -- ===========================================================================
@@ -48,6 +49,8 @@ gpui = {}
 ---@field hover gpui.StyleBase?
 ---Applies while the element is pressed (gives it an id automatically).
 ---@field active gpui.StyleBase?
+---Applies while the element has keyboard focus. Needs `focusable = true`.
+---@field focus gpui.StyleBase?
 
 -- BEGIN GENERATED gpui.StyleBase (from crates/luagpui/src/style.rs; UPDATE_TYPES=1 cargo test -p luagpui types_)
 ---@alias gpui.Cursor "default"|"pointer"|"text"|"move"|"not_allowed"|"context_menu"|"crosshair"|"vertical_text"|"alias"|"copy"|"no_drop"|"grab"|"grabbing"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|"n_resize"|"e_resize"|"s_resize"|"w_resize"
@@ -3266,11 +3269,58 @@ gpui = {}
 -- Events
 -- ===========================================================================
 
----Passed to `on_click`.
----@class gpui.ClickEvent
+---The modifier keys held during an event.
+---@class gpui.Modifiers
+---@field shift boolean
+---@field ctrl boolean
+---@field alt boolean
+---@field cmd boolean The platform key: cmd, the Windows key or super.
+---@field platform boolean Same as `cmd` (gpui's name for it).
+---@field fn boolean
+
+---@alias gpui.MouseButton "left"|"right"|"middle"|"back"|"forward"
+
+---What every mouse event has. `x` and `y` are pixels from the window's top
+---left corner.
+---@class gpui.PointerEvent
 ---@field x number
 ---@field y number
+---@field modifiers gpui.Modifiers
+
+---Passed to `on_click`.
+---@class gpui.ClickEvent: gpui.PointerEvent
+---@field button gpui.MouseButton? `nil` when enter or space clicked a focused element.
 ---@field click_count integer
+
+---Passed to `on_mouse_down` and `on_mouse_up`.
+---@class gpui.MouseButtonEvent: gpui.PointerEvent
+---@field button gpui.MouseButton
+---@field click_count integer
+
+---Passed to `on_mouse_move`.
+---@class gpui.MouseMoveEvent: gpui.PointerEvent
+---@field button gpui.MouseButton? The button held down, if any.
+
+---Passed to `on_hover`.
+---@class gpui.HoverEvent: gpui.PointerEvent
+---@field hovered boolean `true` when the mouse enters, `false` when it leaves.
+
+---Passed to `on_scroll_wheel`.
+---@class gpui.ScrollWheelEvent: gpui.PointerEvent
+---@field dx number Pixels.
+---@field dy number Pixels.
+---@field precise boolean `true` for a trackpad, `false` for wheel notches (converted from lines).
+
+---Passed to `on_drop`.
+---@class gpui.DropEvent: gpui.PointerEvent
+---@field value any What the drag's `on_drag` returned.
+
+---Passed to `on_key_down` and `on_key_up`.
+---@class gpui.KeyEvent
+---@field key string The key, as in key bindings: `"a"`, `"enter"`, `"f1"`.
+---@field key_char string? The text the key types, if any.
+---@field modifiers gpui.Modifiers
+---@field is_held boolean A key repeat. Always `false` in `on_key_up`.
 
 ---Passed to a user command's function.
 ---@class gpui.CommandEvent
@@ -3298,12 +3348,29 @@ gpui = {}
 
 ---@alias gpui.Child gpui.Element|string|false|nil
 
----Options shared by every element.
+---Options shared by every element. The window re-renders after a handler runs,
+---unless the handler returns `false`.
 ---@class gpui.ElementOpts
 ---@field style gpui.Style?
----@field on_click fun(ev: gpui.ClickEvent)? The window re-renders afterwards.
----An id (string or integer). `*_scroll` and `active` give one automatically;
----pass one to keep the scroll offset stable when the tree changes shape.
+---@field on_click (fun(ev: gpui.ClickEvent): boolean?)?
+---@field on_mouse_down (fun(ev: gpui.MouseButtonEvent): boolean?)? Any button.
+---@field on_mouse_up (fun(ev: gpui.MouseButtonEvent): boolean?)? Only over the element.
+---@field on_mouse_move (fun(ev: gpui.MouseMoveEvent): boolean?)? Only over the element.
+---@field on_hover (fun(ev: gpui.HoverEvent): boolean?)?
+---@field on_scroll_wheel (fun(ev: gpui.ScrollWheelEvent): boolean?)?
+---Keys go to the focused element, then to its ancestors.
+---@field on_key_down (fun(ev: gpui.KeyEvent): boolean?)?
+---@field on_key_up (fun(ev: gpui.KeyEvent): boolean?)?
+---Called when a drag of the element starts. Returns the value to carry, and
+---an element to draw under the mouse. Always re-renders.
+---@field on_drag (fun(ev: gpui.PointerEvent): any, gpui.Child)?
+---@field on_drop (fun(ev: gpui.DropEvent): boolean?)?
+---Can receive keyboard focus: by a click, or with `gpui.api.focus`.
+---@field focusable boolean?
+---Names and `key=value` pairs for `gpui.keymap.set`: `"Editor mode=insert"`.
+---@field key_context string?
+---An id (string or integer). Elements that need one get a positional one; pass
+---one to keep focus and scroll offset when the tree changes shape.
 ---@field id string|integer?
 
 ---@class gpui.ImgOpts: gpui.ElementOpts
@@ -3370,6 +3437,13 @@ function gpui.api.open_window(opts) end
 ---Re-renders a window. Only needed from code gpui doesn't call back.
 ---@param win gpui.WindowId
 function gpui.api.notify(win) end
+
+---Moves keyboard focus to the element with this id (it needs
+---`focusable = true`), or away from any element without `id`. Takes effect
+---with the window's next render.
+---@param win gpui.WindowId
+---@param id (string|integer)?
+function gpui.api.focus(win, id) end
 
 ---Quits the app.
 function gpui.api.quit() end
@@ -3575,3 +3649,40 @@ function gpui.async.await(start) end
 ---True inside a `gpui.async.run` coroutine.
 ---@return boolean
 function gpui.async.running() end
+
+-- ===========================================================================
+-- gpui.keymap
+-- ===========================================================================
+
+---@class gpui.KeymapOpts
+---@field desc string?
+
+---@class gpui.KeymapInfo
+---@field context string
+---@field keys string
+---@field rhs (fun(): any)|string
+---@field desc string
+
+---Key bindings, like `vim.keymap`.
+---@class gpui.keymap
+gpui.keymap = {}
+
+---Binds `keys` (`"cmd-s"`, or a sequence: `"ctrl-k ctrl-c"`), replacing the
+---binding of the same keys and context. `context` is `"global"`, or matches
+---elements' `key_context` around the focused element. `rhs` is a function, or
+---a user command with its arguments (`"Save"`, `"Open a.txt"`). Every window
+---re-renders afterwards, unless `rhs` returns `false`.
+---@param context string
+---@param keys string
+---@param rhs (fun(): any)|string
+---@param opts gpui.KeymapOpts?
+function gpui.keymap.set(context, keys, rhs, opts) end
+
+---Removes a binding. An error if there is none.
+---@param context string
+---@param keys string
+function gpui.keymap.del(context, keys) end
+
+---The bindings, in the order they were set.
+---@return gpui.KeymapInfo[]
+function gpui.keymap.list() end

@@ -6,8 +6,9 @@
 //!   `UPDATE_TYPES=1 cargo test -p luagpui types_` to rewrite the block.
 //! * Every generated key is also fed to `parse_style`, so the file can't list
 //!   a key the runtime rejects.
-//! * Every function the runtime installs in `gpui.api`, `gpui.ui`, `gpui.uv`
-//!   and `gpui.async` must be declared in the file, and the reverse.
+//! * Every function the runtime installs in `gpui.api`, `gpui.ui`, `gpui.uv`,
+//!   `gpui.async` and `gpui.keymap` must be declared in the file, and the
+//!   reverse. So must every event handler option of elements.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -235,8 +236,7 @@ fn declared_functions(text: &str, module: &str) -> BTreeSet<String> {
 #[test]
 fn types_declare_exactly_the_runtime_functions() {
     let text = read_types();
-    // `gpui.keymap` and friends are checked by their own cards.
-    for module in ["api", "ui", "uv", "async"] {
+    for module in ["api", "ui", "uv", "async", "keymap"] {
         let runtime = runtime_functions(module);
         let declared = declared_functions(&text, module);
         let missing: Vec<_> = runtime.difference(&declared).collect();
@@ -257,4 +257,25 @@ fn types_declare_the_top_level_functions() {
             "gpui.{name} is not declared in types/gpui.lua"
         );
     }
+}
+
+#[test]
+fn types_declare_every_element_handler() {
+    let text = read_types();
+    let opts = text
+        .split("---@class gpui.ElementOpts\n")
+        .nth(1)
+        .and_then(|t| t.split("\n\n").next())
+        .expect("gpui.ElementOpts is missing in types/gpui.lua");
+    let declared: BTreeSet<&str> = opts
+        .lines()
+        .filter_map(|l| l.strip_prefix("---@field on_"))
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    let runtime: BTreeSet<&str> = crate::element::HANDLERS
+        .iter()
+        .filter_map(|(name, _)| name.strip_prefix("on_"))
+        .chain(["click"])
+        .collect();
+    assert_eq!(declared, runtime, "gpui.ElementOpts on_* handlers");
 }

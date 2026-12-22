@@ -3,7 +3,9 @@
 //! ```text
 //! gpui.api.open_window(opts) -> win     low-level functions implemented in Rust
 //! gpui.api.notify(win)                  (like vim.api.*)
+//! gpui.api.focus(win, id?)
 //! gpui.api.quit()
+//! gpui.keymap.set(context, keys, rhs, opts?)   key bindings, see crate::keymap
 //! gpui.ui.div(opts?, children?) -> el   element constructors
 //! gpui.ui.text(content, opts?) -> el
 //! gpui.ui.img(opts) -> el
@@ -18,8 +20,6 @@
 //!
 //! `gpui.g` and `gpui.api.reload` live in [`crate::reload`], and event hooks
 //! (`gpui.api.create_autocmd`) in [`crate::autocmd`].
-//!
-//! Reserved for later cards: `gpui.keymap.set(...)` (T-007).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -42,6 +42,16 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         "notify",
         lua.create_function(|lua, win: WindowId| {
             push(lua, Command::Notify(win));
+            Ok(())
+        })?,
+    )?;
+    api.set(
+        "focus",
+        lua.create_function(|lua, (win, id): (WindowId, Option<String>)| {
+            if win == 0 || win > shared(lua).borrow().windows_requested() {
+                return Err(located(lua, rt_err(format!("focus: no window {win}"))));
+            }
+            push(lua, Command::Focus(win, id));
             Ok(())
         })?,
     )?;
@@ -102,6 +112,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
 
     crate::async_api::install(lua, &gpui)?;
+    crate::keymap::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
     lua.globals().set("gpui", gpui.clone())?;

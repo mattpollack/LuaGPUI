@@ -25,8 +25,8 @@
 //!   window explicitly. See [`window_handle`].
 //! * **Autocmds** created by the old version of a file are removed.
 //!
-//! A file that fails to load changes nothing: its old module is put back, what
-//! it queued is dropped, and the error is reported and shown over every window
+//! A file that fails to load changes nothing: its old module, user commands and
+//! key bindings are put back, what it queued is dropped, and the error is reported and shown over every window
 //! until a reload succeeds. Failed files are tried again on every reload.
 
 use std::collections::HashMap;
@@ -38,7 +38,9 @@ use mlua::{Function, Lua, Table, Value};
 
 use crate::api::{located, push, shared};
 use crate::autocmd;
+use crate::command;
 use crate::element::rt_err;
+use crate::keymap;
 use crate::runtime::{Command, Runtime, WindowId, report_error};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,11 +408,7 @@ impl Runtime {
         }
 
         for file in files.iter().filter(|f| f.kind == Kind::Script) {
-            let queued = self.shared.borrow().pending.len();
-            let result = self.source(&file.path);
-            if result.is_err() {
-                self.drop_queued(queued);
-            }
+            let result = self.load_or_undo(|| self.source(&file.path))?;
             finish(file, result);
         }
 
@@ -509,15 +507,29 @@ impl Runtime {
         autocmd::settle(&self.lua, &file.path, mark, failed);
     }
 
-    /// Drops the commands queued after the first `keep`: those of a file that
-    /// failed to load.
-    fn drop_queued(&self, keep: usize) {
-        let dropped = {
-            let pending = &mut self.shared.borrow_mut().pending;
-            let keep = keep.min(pending.len());
-            pending.split_off(keep)
-        };
-        drop(dropped);
+    /// Runs `load`. If it fails, undoes its user commands and key bindings and
+    /// drops what it queued. The outer error is about undoing, not `load`'s.
+    fn load_or_undo(
+        &self,
+        load: impl FnOnce() -> mlua::Result<()>,
+    ) -> mlua::Result<mlua::Result<()>> {
+        let queued = self.shared.borrow().pending.len();
+        let commands = command::snapshot(&self.lua)?;
+        let keymaps = keymap::snapshot(&self.lua)?;
+        let result = load();
+        if result.is_err() {
+            command::restore(&self.lua, commands)?;
+            keymap::restore(&self.lua, keymaps)?;
+            let dropped = self.shared.borrow_mut().pending.split_off(queued);
+            // The keymap queues this once until it runs, so losing it would
+            // stop every later sync.
+            let (keep, dropped): (Vec<_>, Vec<_>) = dropped
+                .into_iter()
+                .partition(|c| matches!(c, Command::SyncKeymap));
+            self.shared.borrow_mut().pending.extend(keep);
+            drop(dropped);
+        }
+        Ok(result)
     }
 
     /// `require`s a forgotten module and moves the users of its `old` value to
@@ -532,12 +544,8 @@ impl Runtime {
         // Another reloaded module may have loaded it already.
         if !is_live(&loaded.raw_get(name)?) {
             loaded.raw_set(name, Value::Nil)?;
-            let queued = self.shared.borrow().pending.len();
             let require: Function = self.lua.globals().get("require")?;
-            if let Err(e) = require.call::<Value>(name) {
-                self.drop_queued(queued);
-                return Err(e);
-            }
+            self.load_or_undo(|| require.call::<Value>(name).map(drop))??;
         }
         let new: Value = loaded.raw_get(name)?;
         self.repoint_windows(old, &new, cx);
