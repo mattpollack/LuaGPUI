@@ -413,9 +413,9 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv`,
-`gpui.async` and `gpui.keymap` must be
-declared there. Declare new API in `types/gpui.lua` when you add it.
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async` and
+`gpui.keymap` must be declared there. Declare new API in `types/gpui.lua` when
+you add it.
 
 ## Runtime path and plugins
 

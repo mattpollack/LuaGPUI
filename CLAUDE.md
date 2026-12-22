@@ -15,6 +15,14 @@ cargo fmt --all
 cargo run -p luagpui-cli -- examples/hello.lua
 ```
 
+Every example is covered by `cargo test` (`example_tests.rs`): it starts each
+`examples/*.lua`, `examples/app/init.lua` and the Lua side of `examples/host-app`
+(with a stub `myapp` module) headless, renders, advances the clock 4 s, renders
+again, and fails on any reported Lua error, naming the example. New
+`examples/*.lua` files are found by glob. To opt one out, add
+`("name.lua", "reason")` to `SKIP` in that file. Examples that spawn processes
+only do so on click, which the test doesn't do.
+
 A clean build of gpui takes several minutes. Run long builds detached.
 
 To smoke-test an example, run `target/debug/luagpui examples/x.lua 2>err &`
@@ -40,6 +48,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
   - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua.
   - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements. Handlers go through `handle_event`. It keeps the focus handles of focusable elements by element id, and drops those a render no longer uses.
+  - `example_tests.rs`: the one test that runs every example (see Commands).
   - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `host_tests.rs`, `async_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`).
