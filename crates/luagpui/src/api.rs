@@ -22,6 +22,8 @@
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
 //! gpui.fs.*                             files and paths, see crate::fs
+//! gpui.clipboard.*, gpui.dialog.*       see crate::clipboard and crate::dialog
+//! gpui.api.open_url, open_path, reveal_path   other apps, see crate::open
 //! ```
 //!
 //! Runtime path and user commands live in [`crate::plugin`] and
@@ -83,6 +85,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::plugin::install(lua, &api)?;
     crate::command::install(lua, &api)?;
     crate::autocmd::install(lua, &api)?;
+    crate::open::install(lua, &api)?;
     crate::reload::install(lua, &gpui, &api)?;
 
     let ui = lua.create_table()?;
@@ -142,6 +145,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::store::install(lua, &gpui)?;
     crate::style::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
+    crate::clipboard::install(lua, &gpui)?;
+    crate::dialog::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
     crate::overlay::install(lua, &gpui)?;
 

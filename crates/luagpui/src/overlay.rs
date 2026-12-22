@@ -152,7 +152,7 @@ pub(crate) fn without_traceback(message: &str) -> String {
 }
 
 /// The window an overlay goes in: `win`, else the active one, else the only one.
-fn target(rt: &Runtime, win: Option<WindowId>, cx: &App) -> Result<WindowId, String> {
+pub(crate) fn target(rt: &Runtime, win: Option<WindowId>, cx: &App) -> Result<WindowId, String> {
     let shared = rt.shared.borrow();
     let usable = shared.usable_windows();
     if let Some(win) = win {

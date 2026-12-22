@@ -370,12 +370,12 @@ fn to_path(bytes: &[u8]) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn to_bytes(path: &Path) -> Vec<u8> {
+pub(crate) fn to_bytes(path: &Path) -> Vec<u8> {
     std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec()
 }
 
 #[cfg(not(unix))]
-fn to_bytes(path: &Path) -> Vec<u8> {
+pub(crate) fn to_bytes(path: &Path) -> Vec<u8> {
     path.to_string_lossy().into_owned().into_bytes()
 }
 
@@ -383,10 +383,27 @@ fn to_bytes(path: &Path) -> Vec<u8> {
 struct ErrorMeta(Table);
 
 fn error_table(lua: &Lua, error: &FsError) -> mlua::Result<Table> {
+    error_value(lua, error.code, &error.message, Some(&error.path))
+}
+
+/// An error table for an I/O error of `path`.
+pub(crate) fn io_error_value(lua: &Lua, path: &Path, error: &io::Error) -> mlua::Result<Table> {
+    error_table(lua, &FsError::new(path, error))
+}
+
+/// `{ code, message, path? }`, which `tostring` makes readable.
+pub(crate) fn error_value(
+    lua: &Lua,
+    code: &str,
+    message: &str,
+    path: Option<&Path>,
+) -> mlua::Result<Table> {
     let t = lua.create_table()?;
-    t.set("code", error.code)?;
-    t.set("message", error.message.as_str())?;
-    t.set("path", lua.create_string(to_bytes(&error.path))?)?;
+    t.set("code", code)?;
+    t.set("message", message)?;
+    if let Some(path) = path {
+        t.set("path", lua.create_string(to_bytes(path))?)?;
+    }
     if let Some(meta) = lua.app_data_ref::<ErrorMeta>() {
         t.set_metatable(Some(meta.0.clone()))?;
     }
@@ -833,9 +850,12 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
         "__tostring",
         lua.create_function(|lua, e: Table| {
             let mut text = Vec::new();
-            for (key, separator) in [("code", ": "), ("message", ": "), ("path", "")] {
-                text.extend_from_slice(&e.raw_get::<LuaString>(key)?.as_bytes());
-                text.extend_from_slice(separator.as_bytes());
+            for (separator, key) in [("", "code"), (": ", "message"), (": ", "path")] {
+                // Only errors about a file have a path.
+                if let Some(part) = e.raw_get::<Option<LuaString>>(key)? {
+                    text.extend_from_slice(separator.as_bytes());
+                    text.extend_from_slice(&part.as_bytes());
+                }
             }
             lua.create_string(text)
         })?,
