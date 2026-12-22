@@ -27,10 +27,8 @@ the block is lifted.
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
-- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
-  Worker luagpui-text-input-and-v-e252: gpui.ui.input (EntityInputHandler), gpui.ui.list (uniform_list), examples todo.lua + biglist.lua.
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
-  Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload.
+  Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload. Sent back to merge main (conflicts with T-007, then T-009).
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
