@@ -18,7 +18,10 @@
 //! Every async callback runs through [`Runtime::call_async`], which re-renders
 //! every Lua window (unless the callback returns `false`) and flushes the
 //! command queue, so callbacks that change
-//! state don't need `gpui.api.notify`.
+//! state don't need `gpui.api.notify`. Plain Lua variables can't be observed, so
+//! that is the only safe default. Code that knows better returns `false`: the
+//! resumes of a component's coroutine (`self:async`) do, after re-rendering
+//! that component.
 //!
 //! Lifetimes: running timers and process readers are gpui tasks owned by
 //! [`AsyncState`]; dropping a task cancels it. `timer:stop()`/`:close()` drop
@@ -32,8 +35,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui::{App, Task};
-use mlua::{Function, Lua, MultiValue, Table, Thread};
+use mlua::{Function, Lua, MultiValue, Table, Thread, Value};
 
+use crate::component::COMPONENT_CHUNK;
 use crate::element::rt_err;
 use crate::runtime::{Runtime, report_error};
 
@@ -127,7 +131,8 @@ pub(crate) fn ensure_quit_hook(rt: &Runtime, cx: &mut App) {
 }
 
 /// Installs `gpui.uv`, `gpui.system` and `gpui.async` into the `gpui` table.
-pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
+/// Returns `run_in(scope, fn, ...)`, see `async.lua`.
+pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<Function> {
     lua.set_app_data::<AsyncRef>(Rc::default());
 
     let uv = lua.create_table()?;
@@ -135,29 +140,34 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
     gpui.set("uv", uv)?;
     gpui.set("system", crate::system::create(lua)?)?;
 
-    let drive = lua.create_function(|_, (thread, args): (Thread, MultiValue)| {
-        drive(&thread, args);
-        Ok(())
-    })?;
-    let (async_mod, system_obj): (Table, Function) = lua
+    let drive =
+        lua.create_function(|_, (thread, args): (Thread, MultiValue)| Ok(drive(&thread, args)))?;
+    let (async_mod, system_obj, run_in): (Table, Function, Function) = lua
         .load(ASYNC_LUA)
         .set_name(format!("={ASYNC_CHUNK}"))
         .call((gpui.clone(), drive))?;
     lua.set_app_data(SystemObjCtor(system_obj));
     gpui.set("async", async_mod)?;
-    Ok(())
+    Ok(run_in)
 }
 
 /// Resumes a `gpui.async.run` coroutine. An error ends the coroutine and is
-/// reported; mlua appends the coroutine's own traceback to it.
-fn drive(thread: &Thread, args: MultiValue) {
-    if let Err(e) = thread.resume::<MultiValue>(args) {
-        report_error("gpui.async coroutine", &e);
+/// reported; mlua appends the coroutine's own traceback to it. Returns
+/// `Some(false)` if the coroutine ended by returning `false`.
+fn drive(thread: &Thread, args: MultiValue) -> Option<bool> {
+    match thread.resume::<MultiValue>(args) {
+        // `await` yields nothing, so these are the function's results.
+        Ok(results) => matches!(results.front(), Some(Value::Boolean(false))).then_some(false),
+        Err(e) => {
+            report_error("gpui.async coroutine", &e);
+            None
+        }
     }
 }
 
-/// Like [`crate::api::located`], but skips the frames of the async Lua layer,
-/// so an error in `gpui.async.system(...)` points at the user's line.
+/// Like [`crate::api::located`], but skips the frames of LuaGPUI's own Lua, so
+/// an error in `gpui.async.system(...)` or `self:system(...)` points at the
+/// user's line.
 pub(crate) fn located_user(lua: &Lua, err: mlua::Error) -> mlua::Error {
     let mlua::Error::RuntimeError(msg) = &err else {
         return err;
@@ -169,7 +179,7 @@ pub(crate) fn located_user(lua: &Lua, err: mlua::Error) -> mlua::Error {
         });
         let Some((src, line)) = frame else { break };
         match (src, line) {
-            (Some(src), _) if src == ASYNC_CHUNK => continue,
+            (Some(src), _) if src == ASYNC_CHUNK || src == COMPONENT_CHUNK => continue,
             (Some(src), Some(line)) => return rt_err(format!("{src}:{line}: {msg}")),
             _ => break,
         }

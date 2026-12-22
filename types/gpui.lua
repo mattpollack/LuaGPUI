@@ -3629,12 +3629,38 @@ function ComponentSelf:notify() end
 ---@return fun(...): boolean
 function ComponentSelf:wrap(fn) end
 
----Calls `fn` after unmount, the last added first: close timers here.
+---Runs `fn(...)` as a coroutine, like `gpui.async.run`. Each time it resumes, it
+---re-renders just this component. After unmount it is never resumed again, and
+---the process that it waits for in `gpui.async.system` is killed.
+---@param fn fun(...): any Returning `false` skips the last re-render.
+---@param ... any
+function ComponentSelf:async(fn, ...) end
+
+---Starts a timer that is closed on unmount: fires after `timeout` ms, then
+---every `repeat_ms` (0 fires once, and closes it). Re-renders just this
+---component, unless `fn` returns `false`.
+---@param timeout integer
+---@param repeat_ms integer
+---@param fn fun(): any
+---@return gpui.Timer timer Close it to stop earlier.
+function ComponentSelf:timer(timeout, repeat_ms, fn) end
+
+---`gpui.system` with a process that is killed on unmount. The callbacks,
+---those in `opts` included, re-render just this component, unless they return
+---`false`, and aren't called after unmount.
+---@param cmd string[]
+---@param opts gpui.SystemOpts?
+---@param on_exit (fun(result: gpui.SystemResult): boolean?)?
+---@return gpui.SystemObj
+function ComponentSelf:system(cmd, opts, on_exit) end
+
+---Calls `fn` after unmount, the last added first. Timers and processes started
+---with `self` are stopped by then.
 ---@param fn fun()
 function ComponentSelf:on_cleanup(fn) end
 
 ---@class gpui.ComponentDef
----Returns the component's elements. Use only `self` and `props` in it.
+---Returns the component's elements. Use only `self`, `props` and stores in it.
 ---@field render fun(self: gpui.ComponentSelf, props: table<string, any>): gpui.Child
 ---Returns the initial state. Called once per instance.
 ---@field init (fun(props: table<string, any>): table?)?
@@ -3652,6 +3678,18 @@ function ComponentSelf:on_cleanup(fn) end
 ---@param def gpui.ComponentDef
 ---@return fun(props: table<string, any>?): gpui.Element
 function gpui.component(def) end
+
+---Creates a store: shared state that re-renders what shows it. A window or
+---component whose latest render read `store.x` re-renders when `store.x` is set
+---to another value, or to a table (which may have been changed in place). Keep
+---it in `gpui.g` to survive hot reload.
+---
+---The result is a userdata with the fields of `initial`, which is copied. It
+---can't be iterated, and can't be changed while rendering.
+---@generic T: table
+---@param initial T?
+---@return T
+function gpui.store(initial) end
 
 -- ===========================================================================
 -- Scheduling, timers
@@ -3767,12 +3805,14 @@ function gpui.system(cmd, opts, on_exit) end
 -- ===========================================================================
 
 ---Coroutine helpers. `sleep`, `system` and `await` work only inside
----`gpui.async.run`.
+---`gpui.async.run` or a component's `self:async`.
 ---@class gpui.async
 gpui.async = {}
 
----Runs `fn(...)` as a coroutine, right away until its first wait.
----@param fn fun(...)
+---Runs `fn(...)` as a coroutine, right away until its first wait. Every window
+---re-renders each time it resumes, except for a last step that returns `false`.
+---In a component, use `self:async`.
+---@param fn fun(...): any
 ---@param ... any
 function gpui.async.run(fn, ...) end
 
@@ -3794,7 +3834,7 @@ function gpui.async.system(cmd, opts) end
 ---@return any ...
 function gpui.async.await(start) end
 
----True inside a `gpui.async.run` coroutine.
+---True inside a `gpui.async.run` or `self:async` coroutine.
 ---@return boolean
 function gpui.async.running() end
 

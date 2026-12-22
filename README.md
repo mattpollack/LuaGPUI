@@ -9,7 +9,7 @@ in Neovim.
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
 > trees with most of gpui's styles (including hover/active styles), use text
 > inputs and virtualized lists, build [components](#components) with their own
-> state, handle mouse, keyboard and drag events, bind
+> state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
 > runs ([hot reload](#hot-reload)). See `KANBAN.md` for the roadmap.
 
@@ -54,6 +54,7 @@ cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, key bindings, drag and drop
 cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on their own
+cargo run -p luagpui-cli -- examples/store.lua      # components that share a store
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
@@ -70,7 +71,7 @@ like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
 and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
 one). It lists directories with `gpui.fs` in a virtualized list, previews text
 and images, uses components for the panes and rows, and keeps its
-state in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
+state in a [store](#shared-state) in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
 backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
 refreshes.
@@ -110,6 +111,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
+| `gpui.store(initial?) -> store` | Shared state that re-renders what reads it. See [Shared state](#shared-state). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
@@ -134,10 +136,11 @@ The window re-renders on its
 own after any of its event handlers runs (unless the handler returns `false`,
 see [Events](#events)), and every Lua window re-renders after
 any async callback (timers, `gpui.schedule`, `gpui.defer_fn`, `gpui.system`
-callbacks, coroutine resumes), unless the callback returns `false`. gpui also
-re-renders it, for instance while a list scrolls. `gpui.api.notify(win)` is
+callbacks, coroutine resumes), unless the callback returns `false`. It also re-renders
+when a [store](#shared-state) field that `render` read changes, and when gpui
+asks for it, for instance while a list scrolls. `gpui.api.notify(win)` is
 needed from code that gpui doesn't call back, such as a host's Rust code, and
-from a [component](#components) that changed the window's state. When only a
+from a [component](#components) that changed plain variables the window shows. When only a
 component changed, `render` is not called.
 
 **Paths.** A relative `img` `src` or `svg` `path` is resolved against the
@@ -300,23 +303,26 @@ returns an element. Call it once per component, at the top of a file, not in
 | `self:update(fn)` | Calls `fn(self)`, then re-renders the component unless `fn` returned `false`. It can also set fields to `nil`. |
 | `self:notify()` | Re-renders the component. |
 | `self:wrap(fn)` | Returns a callback that calls `fn(...)` and re-renders just this component, unless `fn` returned `false`. Does nothing after unmount. |
+| `self:async(fn, ...)` | Runs `fn(...)` as a coroutine that re-renders just this component and ends with it. See below. |
+| `self:timer(timeout, repeat, fn) -> timer` | A [timer](#async), started, that re-renders just this component and is closed on unmount. |
+| `self:system(cmd, opts?, on_exit?) -> obj` | [`gpui.system`](#async), with callbacks that re-render just this component, and a process that is killed on unmount. |
 | `self:on_cleanup(fn)` | Calls `fn()` after unmount, last added first. |
 
-These names can't be state fields. `set`, `update`, `notify` and `on_cleanup`
-are errors while something is rendering.
+These names can't be state fields. All methods except `wrap` are errors while
+something is rendering.
 
 **What re-renders.** A component re-renders, by itself, when
 
 - one of its event handlers ran and didn't return `false`,
 - `self:set`, `self:update` or `self:notify` was called, from anywhere, or a
-  `self:wrap` callback ran,
+  callback of `self:wrap`, `self:async`, `self:timer` or `self:system` ran,
+- a [store](#shared-state) field that its `render` read was changed,
 - its parent re-rendered and passed other props,
 - gpui asks for it (its list scrolls, the mouse enters an element in it with a
   `hover` style), or Lua files were reloaded.
 
 Nothing else re-renders it: not `gpui.api.notify`, and not an async callback
-elsewhere. So `render` should use only `self` and `props`. Pass shared state in
-as props.
+elsewhere. So `render` should use only `self`, `props` and stores.
 
 - *Props are compared key by key, with `==` but without `__eq`.* A table that
   you changed in place is still the same table, so the component doesn't see
@@ -325,7 +331,8 @@ as props.
   child. That is correct, only slower; create it once if it matters.
 - *A callback in the props* runs in the child's handler, so it re-renders the
   child. If it changes the parent's state, say so: with `self:set` in a parent
-  component, or `gpui.api.notify(win)` for the window.
+  component, or `gpui.api.notify(win)` for the window. State in a store needs
+  neither.
 - *An element in the props* (`Card({ body = gpui.ui.div(...) })`) belongs to
   the code that built it: its handlers re-render that window or component too.
 
@@ -338,16 +345,33 @@ Pass a `key` when their number or order can change, and in lists, where the
 position is the row. A row that scrolls out of view is unmounted, so keep state
 that must survive that outside of it.
 
-**Timers.** `mount` starts them, `self:on_cleanup` stops them, and `self:wrap`
-keeps their ticks from re-rendering every window:
+**Async work.** Start it in `mount` or a handler with the methods of `self`. It
+then re-renders only the component, and stops when the component is gone:
 
 ```lua
 mount = function(self)
-  local timer = gpui.uv.new_timer()
-  timer:start(1000, 1000, self:wrap(function() self.seconds = self.seconds + 1 end))
-  self:on_cleanup(function() timer:close() end)
+  self:timer(1000, 1000, function() self.seconds = self.seconds + 1 end)
+  self:async(function()
+    self.text = gpui.fs.read(self.props.path)               -- shown when the next wait begins
+    local r = gpui.async.system({ "wc", "-l", self.props.path })
+    self.lines = r and r.stdout
+  end)
 end,
 ```
+
+- In `self:async`, everything that yields in [`gpui.async.run`](#async) works.
+  The component re-renders each time the coroutine has resumed and then waits
+  again or ends (not at the end if it returns `false`). The part before the
+  first wait runs in the call itself: if it changes something in `mount`, use
+  `self:set`.
+- After unmount, the coroutine is never resumed. The process it waits for in
+  `gpui.async.system` is killed, and the result of anything else is dropped. A
+  file operation that has started still finishes: a write is not undone. A
+  process from a plain `gpui.system` runs on; use `self:system`.
+- `self:timer` with `repeat = 0` closes the timer when it has fired. To stop one
+  earlier, close the timer that it returns.
+- `self:wrap` does the same for other callbacks, such as `gpui.fs.watch`. Undo
+  those with `self:on_cleanup`.
 
 **Elements inside.** `gpui.api.focus`, `get_value`, `set_value` and `scroll_to`
 also find elements in components, and re-render only the component that has
@@ -391,6 +415,51 @@ watch the file: call `gpui.api.notify(win)` when you know that it changed (and
 **URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
 there an image from a URL fails with an error. A host can set one with
 `cx.set_http_client`. An image from a URL is loaded once.
+
+## Shared state
+
+State that several components or windows show goes in a store:
+
+```lua
+local cart = gpui.store({ items = {}, open = false })
+
+local Badge = gpui.component({ render = function()
+  return "Items: " .. #cart.items              -- Badge now depends on cart.items
+end })
+
+local function add(item)                       -- call it from anywhere
+  cart.items[#cart.items + 1] = item
+  cart.items = cart.items                      -- changed in place: assign it again
+end
+```
+
+A store looks like a table with the fields of `initial`. Reading a field while
+rendering (in `render` or a list's `render_item`) makes that component or window
+depend on it. Assigning the field re-renders exactly its dependents, in the next
+frame, so nobody has to call `gpui.api.notify`. Outside of rendering, reading is
+just reading.
+
+- *Only assignments to the store count*, and it is one level deep. After
+  changing a table inside it, assign it again, as above. Assigning a table always
+  re-renders. Any other value does so only if it differs from the old one.
+- *Dependencies are those of the latest render.* A field read only inside an
+  `if`, or before it exists (`nil`), works as expected.
+- *A table passed on as a prop* follows the rules of [props](#components): a
+  child sees a new table, not a changed one. Let the child read the store
+  itself, or assign a new table.
+- *Assigning while rendering is an error*, as `self:set` is.
+- A store is not a real table: `pairs`, `ipairs`, `next` and `#` on it are
+  errors. Put lists and maps in a field.
+- Stores add re-renders and don't replace the usual ones: after a handler its
+  component still re-renders, and after an async callback every window. Return
+  `false` if only stores changed.
+
+For [hot reload](#hot-reload), keep it in `gpui.g`:
+`gpui.g.cart = gpui.g.cart or gpui.store({ items = {} })`. The fields keep their
+values, so give a field that you add later its default yourself:
+`if cart.open == nil then cart.open = false end`.
+
+`examples/store.lua` shows which parts re-render.
 
 ## Events
 
@@ -585,9 +654,11 @@ re-renders, then what the callback queued runs. A callback can't know which
 window shows the state it changed, so all of them redraw. gpui coalesces
 redraws into the next frame, so this costs at most one `render` per window per
 frame, however many callbacks run. A callback that returns `false` re-renders
-nothing. In a [component](#components), wrap callbacks in `self:wrap` to
-re-render only that component. A resumed coroutine always re-renders the
-windows.
+nothing. For a coroutine, each resumed step counts as a callback: the last step
+can return `false`, the others always re-render the windows, since what they
+did to plain variables can't be seen. In a [component](#components), use
+`self:async`, `self:timer`, `self:system` and `self:wrap`, which re-render only
+that component.
 
 **Timers.** `gpui.uv.new_timer()` returns a timer handle, as in Neovim:
 
@@ -664,7 +735,7 @@ thread when the work is done, so sequences read top to bottom:
 | `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
 | `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. Returns `nil, err` if the process can't start. |
 | `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
-| `gpui.async.running() -> bool` | True inside a `gpui.async.run` coroutine. |
+| `gpui.async.running() -> bool` | True inside a `gpui.async.run` or `self:async` coroutine. |
 
 ```lua
 gpui.async.run(function()
@@ -678,7 +749,7 @@ gpui.async.run(function()
 end)
 ```
 
-Calling them outside `gpui.async.run` is an error. An error in the coroutine
+Calling them outside `gpui.async.run` and a component's `self:async` is an error. An error in the coroutine
 ends it and is printed to stderr with the coroutine's traceback. Don't call
 `coroutine.yield` directly in one: it would never be resumed.
 
@@ -710,8 +781,8 @@ local text, err = gpui.fs.read_sync("settings.json")
 **Operations.** They run on a background thread. The callback is always the
 last argument, and `opts` can be left out. It follows the
 [re-rendering rule](#async) of async callbacks; in a component, pass
-`self:wrap(fn)`. Calling one without a callback outside `gpui.async.run` is an
-error. Each has a `_sync` form (`gpui.fs.stat_sync(path, opts?)`), which blocks
+`self:wrap(fn)`, or leave the callback out in `self:async`. Calling one without
+a callback outside a coroutine is an error. Each has a `_sync` form (`gpui.fs.stat_sync(path, opts?)`), which blocks
 the UI and returns `result, err`.
 
 | Lua | Result |
@@ -995,6 +1066,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

@@ -1,14 +1,15 @@
 -- What the browser shows, and the actions that change it. Key bindings,
 -- commands and clicks all come through here.
 --
--- It lives in gpui.g, so a reload of any file keeps the directory, the
--- selection and the filter.
+-- It is a store: whatever read a field while rendering re-renders when the
+-- field changes, so the actions just assign. It lives in gpui.g, so a reload of
+-- any file keeps the directory, the selection and the filter.
 
 local fs = require("files.fs")
 
 local S = gpui.g.files
 if not S then
-  S = {
+  S = gpui.store({
     win = nil,         -- the window handle
     dir = nil,         -- the directory that `entries` came from
     entries = {},      -- everything in it, sorted
@@ -20,17 +21,11 @@ if not S then
     error = nil,       -- shown in the status bar
     prompt = false,    -- the ":" command line is open
     request = 0,       -- counts reads, so that only the latest one counts
-  }
+  })
   gpui.g.files = S
 end
 
 local M = { data = S }
-
--- Actions may run in a component's handler, which re-renders only the
--- component. So they always ask for the window.
-local function changed()
-  gpui.api.notify(S.win)
-end
 
 function M.selected()
   return S.shown[S.index]
@@ -39,7 +34,6 @@ end
 local function select_index(i, align)
   S.index = math.max(1, math.min(i, #S.shown))
   gpui.api.scroll_to(S.win, "entries", S.index, { align = align })
-  changed()
 end
 
 --- Works out `shown` again, and selects the entry called `name` in it.
@@ -66,14 +60,12 @@ local function load(dir, name)
   S.request = S.request + 1
   local request = S.request
   S.loading, S.error = dir, nil
-  changed()
   gpui.async.run(function()
     local entries, err = fs.list(dir)
-    if request ~= S.request then return end    -- the user went elsewhere meanwhile
+    if request ~= S.request then return false end   -- the user went elsewhere meanwhile
     S.loading = nil
     if not entries then
       S.error = dir .. ": " .. err
-      changed()
       return
     end
     local moved = dir ~= S.dir
@@ -142,13 +134,11 @@ end
 function M.focus_list()
   S.prompt = false
   gpui.api.focus(S.win, "root")
-  changed()
 end
 
 function M.open_prompt()
   S.prompt, S.error = true, nil
   gpui.api.focus(S.win, "prompt")
-  changed()
 end
 
 --- Escape: closes the command line, or clears the filter.

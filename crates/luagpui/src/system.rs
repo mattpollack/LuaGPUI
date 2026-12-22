@@ -445,14 +445,14 @@ impl Exit {
                 Vec::new()
             }
         };
-        // A resumed coroutine may have changed anything.
-        let mut render = !waiters.is_empty();
+        let mut render = false;
         if let Some(on_exit) = &self.on_exit {
             let what = || "gpui.system on_exit".to_string();
             render |= rt.wants_render(&what, on_exit.call(result.clone()));
         }
         for resume in waiters {
-            rt.call_reporting("gpui.system wait", &resume, result.clone());
+            let what = || "gpui.system wait".to_string();
+            render |= rt.wants_render(&what, resume.call(result.clone()));
         }
         if render {
             rt.notify_all(cx);

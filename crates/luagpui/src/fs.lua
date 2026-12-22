@@ -21,7 +21,7 @@ for _, name in ipairs(names) do
         :format(name, name), 2)
     end
     return await(function(resume)
-      start(op, function(err, result, truncated) resume(result, err, truncated) end)
+      start(op, function(err, result, truncated) return resume(result, err, truncated) end)
     end)
   end
 end

@@ -1,18 +1,43 @@
 -- The Lua half of LuaGPUI's async API, loaded by async_api.rs.
 -- Receives the `gpui` table and `drive(co, ...)`, the Rust function that
--- resumes a coroutine and reports its errors with a traceback.
--- Returns the `gpui.async` table and the constructor of `gpui.system` objects.
+-- resumes a coroutine, reports its errors with a traceback, and returns false
+-- if the coroutine ended by returning false.
+-- Returns the `gpui.async` table, the constructor of `gpui.system` objects and
+-- `run_in(scope, fn, ...)`, which component.lua uses for `self:async`.
 
 local gpui, drive = ...
 
--- Coroutines started by gpui.async.run (weak keys: finished ones are collected).
+-- The scope of each coroutine started here (weak keys: finished ones are
+-- collected). A scope has
+--   processes     the set of running processes that gpui.async.system started
+--   dead          true once its coroutines must not be resumed anymore
+--   notify(scope) re-renders what the coroutines can change; without it, a
+--                 step re-renders the windows, like any async callback
 local threads = setmetatable({}, { __mode = "k" })
+local APP = { processes = {} }    -- of gpui.async.run
 
 local M = {}
 
 local function in_async()
   local co = coroutine.running()
-  return co ~= nil and threads[co] == true
+  return co ~= nil and threads[co] ~= nil
+end
+
+--- Resumes `co`. What it returns is for the async callback that called it:
+--- false if the windows need no re-render.
+local function step(co, ...)
+  local scope = threads[co]
+  if scope.dead then return false end
+  if drive(co, ...) == false then return false end
+  if not scope.notify then return end
+  scope.notify(scope)
+  return false
+end
+
+local function run_in(scope, fn, ...)
+  local co = coroutine.create(fn)
+  threads[co] = scope
+  drive(co, ...)
 end
 
 --- Runs `fn(...)` as a coroutine, right away, up to its first yield.
@@ -20,12 +45,10 @@ function M.run(fn, ...)
   if type(fn) ~= "function" then
     error("gpui.async.run: expected a function, got " .. type(fn), 2)
   end
-  local co = coroutine.create(fn)
-  threads[co] = true
-  drive(co, ...)
+  run_in(APP, fn, ...)
 end
 
---- True inside a gpui.async.run coroutine.
+--- True inside a gpui.async.run (or self:async) coroutine.
 M.running = in_async
 
 --- Calls `start(resume)` and yields until `resume(...)` is called; returns
@@ -47,7 +70,7 @@ function M.await(start)
       state, results = "done", { n = select("#", ...), ... }
     else
       state = "done"
-      drive(co, ...)
+      return step(co, ...)
     end
   end)
   if state == "done" then
@@ -78,12 +101,18 @@ function M.system(cmd, opts)
   local o = {}
   for k, v in pairs(opts or {}) do o[k] = v end
   local user_on_error = o.on_error
+  local processes = threads[coroutine.running()].processes
   return M.await(function(resume)
     o.on_error = function(err)
       if user_on_error then user_on_error(err) end
-      resume(nil, err)
+      return resume(nil, err)
     end
-    gpui.system(cmd, o, resume)
+    local process
+    process = gpui.system(cmd, o, function(result)
+      processes[process] = nil
+      return resume(result)
+    end)
+    if process.pid then processes[process] = true end
   end)
 end
 
@@ -102,6 +131,7 @@ local function system_obj(handle, pid, timeout)
         timed_out = true
         handle:kill()
       end
+      return false -- on_exit is what may change something
     end, ms)
   end
   if timeout then kill_on_timeout(timeout) end
@@ -139,4 +169,4 @@ local function system_obj(handle, pid, timeout)
   return obj, finish
 end
 
-return M, system_obj
+return M, system_obj, run_in

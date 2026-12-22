@@ -251,7 +251,7 @@ fn types_declare_exactly_the_runtime_functions() {
 #[test]
 fn types_declare_the_top_level_functions() {
     let text = read_types();
-    for name in ["schedule", "defer_fn", "system", "component"] {
+    for name in ["schedule", "defer_fn", "system", "component", "store"] {
         assert!(
             text.contains(&format!("function gpui.{name}(")),
             "gpui.{name} is not declared in types/gpui.lua"
@@ -278,4 +278,40 @@ fn types_declare_every_element_handler() {
         .chain(["click"])
         .collect();
     assert_eq!(declared, runtime, "gpui.ElementOpts on_* handlers");
+}
+
+/// The methods of a component's `self`, from the running Lua state.
+#[test]
+fn types_declare_the_component_methods() {
+    let rt = Runtime::new(None).unwrap();
+    let methods: Vec<String> = rt
+        .lua()
+        .load(
+            r#"
+            local self
+            local C = gpui.component({ render = function(s) self = s end })
+            gpui.api.open_window({ render = function() return C() end })
+            return function()
+              local names = {}
+              for name in pairs(getmetatable(self).__index) do names[#names + 1] = name end
+              return names
+            end
+            "#,
+        )
+        .eval::<mlua::Function>()
+        .map(|names| {
+            let cx = gpui::TestAppContext::single();
+            cx.update(|cx| rt.flush(cx));
+            cx.run_until_parked();
+            names.call(()).unwrap()
+        })
+        .unwrap();
+    let text = read_types();
+    let declared: BTreeSet<String> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("function ComponentSelf:"))
+        .filter_map(|l| l.split('(').next())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(declared, methods.into_iter().collect::<BTreeSet<_>>());
 }
