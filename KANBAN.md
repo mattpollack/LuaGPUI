@@ -22,12 +22,13 @@ the block is lifted.
 
 ## Backlog
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
 - [ ] **T-014** Example Lua apps: counter, todo list, file browser
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
+- [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
+  Worker luagpui-text-input-and-v-e252: gpui.ui.input (EntityInputHandler), gpui.ui.list (uniform_list), examples todo.lua + biglist.lua.
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
   Worker luagpui-hot-reload-of-lu-c95c: reload modules keep windows, gpui.g state, --watch, :Reload.
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
