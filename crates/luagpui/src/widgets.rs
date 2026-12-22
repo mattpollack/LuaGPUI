@@ -1,7 +1,8 @@
 //! The ready-made controls: `gpui.ui.button`, `checkbox`, `switch`,
 //! `radio_group`, `slider`, `progress` and `text_field` (`widgets.lua`); `dropdown`,
 //! `menu_button`, `dialog` and all menus in a window (`popups.lua`); `tabs` and
-//! `split` (`panes.lua`); `table` (`table.lua`).
+//! `split` (`panes.lua`); `table` (`table.lua`); `row`, `column` and the other
+//! elements for layout (`layout.lua`).
 //!
 //! They are Lua functions that build the elements an app could
 //! build itself. This module has what Lua lacks for that:
@@ -48,6 +49,7 @@ pub(crate) const WIDGETS_CHUNK: &str = "gpui.widgets";
 pub(crate) const POPUPS_CHUNK: &str = "gpui.popups";
 pub(crate) const PANES_CHUNK: &str = "gpui.panes";
 pub(crate) const TABLE_CHUNK: &str = "gpui.table";
+pub(crate) const LAYOUT_CHUNK: &str = "gpui.layout";
 
 /// Name, path in a box of 16 by 16, and stroke width.
 const ICONS: &[(&str, &str, &str)] = &[
@@ -154,7 +156,10 @@ pub(crate) fn install(lua: &Lua, gpui: &Table, element: Function) -> mlua::Resul
         .call::<()>((gpui, &host, &kit))?;
     lua.load(include_str!("table.lua"))
         .set_name(format!("={TABLE_CHUNK}"))
-        .call((gpui, &host, &kit))
+        .call::<()>((gpui, &host, &kit))?;
+    lua.load(include_str!("layout.lua"))
+        .set_name(format!("={LAYOUT_CHUNK}"))
+        .call((gpui, &host))
 }
 
 /// The functions of `host` for what floats, and the private options of elements.

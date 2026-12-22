@@ -75,6 +75,8 @@ mod input_tests;
 #[cfg(test)]
 mod json_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;

@@ -48,13 +48,14 @@ const ASYNC_LUA: &str = include_str!("async.lua");
 pub(crate) const ASYNC_CHUNK: &str = "gpui.async";
 
 /// LuaGPUI's own Lua code, which errors of the app's code don't point at.
-const SKIPPED: [&str; 6] = [
+const SKIPPED: [&str; 7] = [
     ASYNC_CHUNK,
     COMPONENT_CHUNK,
     crate::widgets::WIDGETS_CHUNK,
     crate::widgets::POPUPS_CHUNK,
     crate::widgets::PANES_CHUNK,
     crate::widgets::TABLE_CHUNK,
+    crate::widgets::LAYOUT_CHUNK,
 ];
 
 #[derive(Default)]
