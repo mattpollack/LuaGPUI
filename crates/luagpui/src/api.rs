@@ -9,6 +9,7 @@
 //! gpui.api.scroll_to(win, id, index, opts?)               see crate::list
 //! gpui.api.quit()
 //! gpui.keymap.set(context, keys, rhs, opts?)   key bindings, see crate::keymap
+//! gpui.menu.set(menus), get, update, default   the menu bar, see crate::menu
 //! gpui.ui.div(opts?, children?) -> el   element constructors
 //! gpui.ui.text(content, opts?) -> el
 //! gpui.ui.img(opts) -> el
@@ -150,6 +151,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::clipboard::install(lua, &gpui)?;
     crate::dialog::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
+    crate::menu::install(lua, &gpui)?;
     crate::overlay::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.

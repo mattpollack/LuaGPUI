@@ -23,12 +23,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId,
-    InspectorElementId, InteractiveElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, Styled, Task,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px, relative,
-    rgba, size,
+    Action, AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, ContentMask, Context,
+    DispatchPhase, Div, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    SharedString, Style, Styled, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    div, fill, point, px, relative, rgba, size,
 };
 use mlua::{Function, Lua, Table, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -312,6 +312,25 @@ pub(crate) struct InputState {
     /// Toggles `cursor_on`, while the input has the focus.
     blink: Option<Task<()>>,
     cursor_on: bool,
+}
+
+/// What the Edit menu does to an input.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The action of an item of the Edit menu (see [`crate::menu`]). No key is
+/// bound to it: [`InputState::key_down`] handles those.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = luagpui, no_json, no_register)]
+pub(crate) struct EditText {
+    pub edit: Edit,
 }
 
 impl InputState {
@@ -734,21 +753,13 @@ impl InputState {
                 };
                 self.edit(range, "", history::Kind::Delete, window, cx);
             }
-            "a" if command => self.select(0..len, window, cx),
-            "c" if command => self.copy(cx),
-            "x" if command => {
-                self.copy(cx);
-                let range = self.selected.clone();
-                self.edit(range, "", history::Kind::Other, window, cx);
-            }
-            "v" if command => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let (range, text) = (self.selected.clone(), clean(&text, multiline));
-                    self.edit(range, &text, history::Kind::Other, window, cx);
-                }
-            }
-            "z" if secondary => self.undo(m.shift, window, cx),
-            "y" if command && !mac => self.undo(true, window, cx),
+            "a" if command => self.perform(Edit::SelectAll, window, cx),
+            "c" if command => self.perform(Edit::Copy, window, cx),
+            "x" if command => self.perform(Edit::Cut, window, cx),
+            "v" if command => self.perform(Edit::Paste, window, cx),
+            "z" if secondary && m.shift => self.perform(Edit::Redo, window, cx),
+            "z" if secondary => self.perform(Edit::Undo, window, cx),
+            "y" if command && !mac => self.perform(Edit::Redo, window, cx),
             "enter" if multiline => {
                 if !m.control && !m.platform {
                     let range = self.selected.clone();
@@ -765,6 +776,35 @@ impl InputState {
             _ => return false,
         }
         true
+    }
+
+    fn perform(&mut self, edit: Edit, window: &Window, cx: &mut Context<Self>) {
+        match edit {
+            Edit::Undo => self.undo(false, window, cx),
+            Edit::Redo => self.undo(true, window, cx),
+            Edit::SelectAll => self.select(0..self.content.len(), window, cx),
+            Edit::Copy => self.copy(cx),
+            Edit::Cut => {
+                self.copy(cx);
+                let range = self.selected.clone();
+                self.edit(range, "", history::Kind::Other, window, cx);
+            }
+            Edit::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let text = clean(&text, self.opts.multiline);
+                    let range = self.selected.clone();
+                    self.edit(range, &text, history::Kind::Other, window, cx);
+                }
+            }
+        }
+    }
+
+    /// The window with the focus, if it is another Lua window. gpui sends menu
+    /// actions to the main window, which floating windows never are.
+    fn elsewhere(&self, window: &Window) -> Option<AnyWindowHandle> {
+        let shared = self.rt.shared.borrow();
+        let (active, _) = shared.window(shared.wins.active()?)?;
+        (active != window.window_handle()).then_some(active)
     }
 
     /// How many rows page up and page down move.
@@ -980,10 +1020,20 @@ pub(crate) fn container(opts: &InputOpts, input: &Entity<InputState>) -> Div {
 /// after Lua's own handlers were added: they run first and see every key,
 /// while the input keeps the keys it handles from the element's ancestors.
 pub(crate) fn interactive<E: InteractiveElement>(el: E, input: &Entity<InputState>) -> E {
-    let (keys, mouse) = (input.clone(), input.clone());
+    let (keys, mouse, menu) = (input.clone(), input.clone(), input.clone());
     el.on_key_down(move |e, window, cx| {
         if keys.update(cx, |input, cx| input.key_down(e, window, cx)) {
             cx.stop_propagation();
+        }
+    })
+    .on_action(move |action: &EditText, window, cx| {
+        match menu.read(cx).elsewhere(window) {
+            Some(other) => {
+                let action = action.boxed_clone();
+                // Fails only if the window was closed.
+                let _ = other.update(cx, |_, window, cx| window.dispatch_action(action, cx));
+            }
+            None => menu.update(cx, |input, cx| input.perform(action.edit, window, cx)),
         }
     })
     .on_mouse_down(MouseButton::Left, move |e, window, cx| {

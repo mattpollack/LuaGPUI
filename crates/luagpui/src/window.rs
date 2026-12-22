@@ -548,6 +548,42 @@ pub(crate) fn may_close(
     !matches!(answer, Some(Value::Boolean(false))) && !rt.shared.borrow().wins.is_closing(win)
 }
 
+/// Closes the window if its `on_close_request` agrees, like its close button.
+pub(crate) fn ask_to_close(rt: &Runtime, win: WindowId, cx: &mut App) {
+    let window = rt.shared.borrow().window(win);
+    if let Some((window, _)) = window
+        && may_close(rt, win, window, cx)
+    {
+        execute(rt, win, Action::Close, cx);
+    }
+}
+
+/// Quits the app, unless the `on_close_request` of a window refuses. That
+/// window comes to the front: what it asks may be hidden behind another one.
+pub(crate) fn ask_to_quit(rt: &Runtime, cx: &mut App) {
+    let open: Vec<_> = {
+        let shared = rt.shared.borrow();
+        let open = shared.wins.open.iter().filter(|(_, e)| !e.closing);
+        open.map(|(win, e)| (*win, e.window)).collect()
+    };
+    for (win, window) in open {
+        // An earlier handler may have closed it. A window whose handler calls
+        // `win_close` doesn't mind either.
+        let closing = || {
+            let shared = rt.shared.borrow();
+            shared.wins.open.get(&win).is_none_or(|e| e.closing)
+        };
+        if closing() || may_close(rt, win, window, cx) || closing() {
+            continue;
+        }
+        if rt.shared.borrow().wins.active() != Some(win) {
+            execute(rt, win, Action::Activate, cx);
+        }
+        return;
+    }
+    quit(rt, cx);
+}
+
 /// The window's view was released: gpui has removed the window.
 pub(crate) fn closed(rt: &Runtime, win: WindowId, cx: &mut App) {
     let entry = rt.shared.borrow_mut().wins.open.remove(&win);

@@ -24,6 +24,7 @@ mod image;
 pub mod input;
 pub mod keymap;
 pub mod list;
+mod menu;
 mod open;
 mod overlay;
 pub mod plugin;
@@ -62,6 +63,8 @@ mod host_tests;
 mod image_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]

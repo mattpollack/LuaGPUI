@@ -203,6 +203,7 @@ impl Host {
     /// and returns when the app quits. The app quits when its last window
     /// closes, on `gpui.api.quit()`, or right after startup if nothing opened
     /// a window. An error while starting up exits the process with status 1.
+    /// Unless Lua sets menus, the app gets the default ones (see README.md).
     pub fn run(self) {
         gpui_platform::application().run(move |cx| {
             let what = self
@@ -220,6 +221,7 @@ impl Host {
                 cx.quit();
                 return;
             }
+            crate::menu::install_default(&rt, cx);
             cx.on_window_closed(move |cx, _| {
                 // A window on its way counts: a handler may replace the last one.
                 if cx.windows().is_empty() && !rt.shared.borrow().opens_window() {
