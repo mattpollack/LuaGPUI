@@ -17,22 +17,27 @@ cargo run -p luagpui-cli -- examples/hello.lua
 
 A clean build of gpui takes several minutes. Run long builds detached.
 
-To smoke-test an example, run `target/debug/luagpui examples/x.lua 2>err &`,
+To smoke-test an example, run `target/debug/luagpui examples/x.lua 2>err &`
+(or `target/debug/host-app 2>err &`),
 kill it after about 5 seconds, then check that `err` is empty. Real windows
 need a GUI session. Tests use gpui's `TestAppContext` instead.
 
 ## Layout
 
 - `crates/luagpui/src/`
-  - `lib.rs`: `run(script)`, the app entry point. It starts gpui, runs the script, and quits when the last window closes.
+  - `lib.rs`: module list and re-exports (`Host`, `with_app`, `Runtime`, `gpui`, `mlua`). `run(script)` is `Host::new().init(script).run()`.
+  - `host.rs`: `Host`, the embedding builder (`init`, `runtime_path`, `module`, `function`, `build`, `attach`, `run`), and `with_app`, which queues a host callback as `Command::App`.
+  - `plugin.rs`: the runtime path (kept in Lua app data), the `require` searcher for `<rtp>/lua/`, `plugin/*.lua` sourcing, and `gpui.api.list_runtime_paths`.
+  - `command.rs`: user commands (`gpui.api.create_user_command`, `exec_command`, `del_user_command`, `get_commands`) and `Runtime::run_command`.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds.
   - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls. The `FLAGS`, `LENGTHS` and `COLORS` tables are where new style keys go.
   - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements.
-  - `tests.rs`, `view_tests.rs`: tests.
+  - `tests.rs`, `view_tests.rs`, `host_tests.rs`: tests.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`).
+- `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 
 ## Conventions
 
@@ -52,7 +57,9 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - Lua code never borrows `App` directly. API functions that need the app push a
   `Command`, and every place where gpui calls into Lua must call
   `Runtime::flush(cx)` afterwards. Those places are the script load, `render`
-  (through `App::defer`), event handlers and timers. Keep this queue model; it
+  (through `App::defer`), event handlers and timers. The Rust entry points
+  `Runtime::exec_file`, `exec_lua`, `run_command` and `load_plugins` flush
+  themselves. Host functions reach `App` only through `with_app`. Keep this queue model; it
   is why the binding needs no `unsafe`.
 - Lua API style follows Neovim:
   - One `gpui` global.
