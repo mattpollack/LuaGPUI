@@ -22,7 +22,7 @@ local function to_lines(data, cut)
       break
     end
     line = line:sub(1, MAX_COLUMNS):gsub("\r$", ""):gsub("\t", "    "):gsub("%c", "")
-    lines[#lines + 1] = fs.utf8(line)
+    lines[#lines + 1] = line
   end
   return lines, cut
 end
@@ -50,13 +50,22 @@ local function text_body(self, props)
   })
 end
 
-local function image_body(props)
-  -- img raises an error if the file is gone, which can happen before a refresh.
-  local ok, image = pcall(gpui.ui.img, {
-    src = props.path, object_fit = "scale_down", style = { size_full = true },
+local function image_body(self, props)
+  return gpui.ui.div({ style = { flex_1 = true, min_h = 0, p = 4 } }, {
+    gpui.ui.img({
+      src = props.path, object_fit = "scale_down", style = { size_full = true },
+      on_error = function(ev) self.problem = ev.message end,
+      -- Not an image, whatever its name says, or gone since the last refresh.
+      fallback = gpui.ui.div({
+        style = { size_full = true, flex = true, flex_col = true, gap = 3, items_center = true,
+                  justify_center = true, text_center = true, text_color = theme.muted },
+      }, {
+        listing.icon(props.entry, "72px"),
+        gpui.ui.text("This image can't be shown", { style = { text_color = theme.text } }),
+        self.problem and gpui.ui.text(self.problem, { style = { w_full = true, text_xs = true } }),
+      }),
+    }),
   })
-  return gpui.ui.div({ style = { flex_1 = true, min_h = 0, p = 4 } },
-    { ok and image or "This image can't be read" })
 end
 
 local function info_body(self, props)
@@ -71,7 +80,7 @@ local function info_body(self, props)
   row("Kind", self.description or entry.kind)
   if entry.kind ~= "directory" then row("Size", ("%s (%d bytes)"):format(fs.format_size(entry.size), entry.size)) end
   row("Modified", fs.format_time(entry.mtime))
-  row("Where", fs.utf8(props.dir))
+  row("Where", props.dir)
   return centered({
     listing.icon(entry, "72px"),
     gpui.ui.div({ style = { w_full = true, max_w = 96, flex = true, flex_col = true, gap = 1.5 } }, rows),
@@ -82,7 +91,7 @@ end
 local function describe(self)
   -- self:wrap re-renders this pane only; a coroutine would re-render the window.
   local process = gpui.system({ "file", "-b", self.props.path }, { timeout = 10000 }, self:wrap(function(result)
-    if result.code == 0 then self.description = fs.utf8(result.stdout):match("^[^\n]*") end
+    if result.code == 0 then self.description = result.stdout:match("^[^\n]*") end
     self.ready = true
   end))
   self:on_cleanup(function() process:kill() end)
@@ -119,7 +128,7 @@ return gpui.component({
     local entry = props.entry
     local body
     if entry.kind == "image" then
-      body = image_body(props)
+      body = image_body(self, props)
     elseif self.lines then
       body = text_body(self, props)
     elseif self.ready then

@@ -104,7 +104,7 @@ straight away if the script and its plugins open no window.
 | `gpui.api.quit()` | Quits the app. |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
-| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, the [element options](#events). |
+| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `fallback`, `loading`, `on_error` (see [Images](#images)), the [element options](#events). |
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
@@ -141,7 +141,14 @@ component changed, `render` is not called.
 
 **Paths.** A relative `img` `src` or `svg` `path` is resolved against the
 app's root (the directory of the main script), so `examples/styles.lua` uses
-`"assets/star.svg"`. A missing file is an error where the element is built.
+`"assets/star.svg"`. Paths are passed on as bytes. A missing `svg` file is an
+error where the element is built; for a missing `img` file, see
+[Images](#images).
+
+**Text.** Text should be UTF-8. Bytes that aren't are shown as `�` (U+FFFD),
+so a file name or a process's output needs no checking first. This goes for all
+text: children, runs, the value and placeholder of an input, window titles, font
+names.
 
 **Text runs.** `gpui.ui.text` takes a string, or a list whose items are strings
 or tables `{ "text", ...highlight }`. The highlight keys are the fields of
@@ -351,6 +358,38 @@ the component's place; everything around it keeps working, and the state is
 kept. The component tries again when it next re-renders. Two instances with the
 same `key` in one parent, and more than 32 components inside each other, are
 errors too.
+
+## Images
+
+```lua
+gpui.ui.img({
+  src = path,
+  style = { w = 60, h = 40 },
+  loading = "Loading…",
+  fallback = gpui.ui.div({ style = { text_color = 0xf38ba8 } }, { "No picture" }),
+  on_error = function(ev) print(ev.src, ev.message) end,
+})
+```
+
+Images are read and decoded in the background.
+
+| Option | |
+| --- | --- |
+| `fallback` | An element or a string, drawn inside the `img` if the image can't be loaded: the file is missing, or it isn't an image. |
+| `loading` | The same, while the image loads. It appears after 0.2 seconds, so fast images don't flicker. |
+| `on_error(ev)` | `src, message`. Called once per element each time loading fails. Like after other handlers, the window or component re-renders, unless it returns `false`. |
+
+With neither `fallback` nor `on_error`, the error goes to stderr, once.
+
+**Changed files.** Building an `img` element checks the file's modification time
+and size. If they changed, the file is loaded again, also after an error. The old
+picture stays until the new one is there, and is then freed. LuaGPUI doesn't
+watch the file: call `gpui.api.notify(win)` when you know that it changed (and
+`self:notify()` in a [component](#components) that shows it).
+
+**URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
+there an image from a URL fails with an error. A host can set one with
+`cx.set_http_client`. An image from a URL is loaded once.
 
 ## Events
 
@@ -822,7 +861,9 @@ dependency is enough. An error in `init.lua` when the app starts still ends
 - Watching covers the files LuaGPUI loads itself: `<dir>/*.lua`, `<dir>/lua/`
   and `<dir>/plugin/` of each runtime path directory. A new `plugin/*.lua` is
   loaded when it appears. Files loaded with `dofile` or through `package.path`
-  are not reloaded, and changed images are not noticed.
+  are not reloaded. A changed image file doesn't cause a re-render, but the next
+  one shows it (see [Images](#images)); a changed `gpui.ui.svg` file keeps its
+  old picture until the app restarts.
 - A deleted file keeps its loaded code.
 
 ## Editor support

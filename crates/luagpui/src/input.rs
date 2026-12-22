@@ -32,6 +32,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::api::{located, push, shared};
 use crate::element::{Content, Element as LuaElement, ElementDesc, Kind, parse_opts, rt_err};
 use crate::runtime::{Command, Runtime, SharedRef, WindowId, report_error};
+use crate::text::{self, Id};
 use crate::view::{Owners, handle_event};
 
 const CURSOR_WIDTH: Pixels = px(2.);
@@ -67,7 +68,8 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
     )?;
     api.set(
         "get_value",
-        lua.create_function(|lua, key: Key| {
+        lua.create_function(|lua, (win, Id(id)): (WindowId, Id)| {
+            let key: Key = (win, id);
             check_window(lua, "get_value", key.0).map_err(|e| located(lua, e))?;
             let shared = shared(lua);
             let shared = shared.borrow();
@@ -78,8 +80,15 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
     )?;
     api.set(
         "set_value",
-        lua.create_function(|lua, (win, id, text): (WindowId, String, String)| {
+        lua.create_function(|lua, (win, Id(id), text): (WindowId, Id, Value)| {
             check_window(lua, "set_value", win).map_err(|e| located(lua, e))?;
+            let text = text::coerce(&text).ok_or_else(|| {
+                let got = text.type_name();
+                located(
+                    lua,
+                    rt_err(format!("set_value: text must be a string, got {got}")),
+                )
+            })?;
             let shared = shared(lua);
             let key = (win, id);
             let text = clean(&text);
@@ -150,10 +159,12 @@ fn parse_input(opts: Option<Table>) -> mlua::Result<ElementDesc> {
     let mut input = InputOpts::default();
     parse_opts(&mut desc, opts, |_, key, value| {
         match (key, value) {
-            ("value", Value::String(s)) => input.value = Some(s.to_str()?.to_string().into()),
+            ("value", Value::String(s)) => input.value = Some(s.to_string_lossy().into()),
             ("value", Value::Integer(n)) => input.value = Some(n.to_string().into()),
             ("value", Value::Number(n)) => input.value = Some(n.to_string().into()),
-            ("placeholder", Value::String(s)) => input.placeholder = clean(&s.to_str()?).into(),
+            ("placeholder", Value::String(s)) => {
+                input.placeholder = clean(&s.to_string_lossy()).into()
+            }
             ("on_change", Value::Function(f)) => input.on_change = Some(f),
             ("on_submit", Value::Function(f)) => input.on_submit = Some(f),
             (key @ ("value" | "placeholder" | "on_change" | "on_submit"), v) => {

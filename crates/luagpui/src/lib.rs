@@ -15,6 +15,7 @@ mod events;
 pub mod fs;
 mod fs_path;
 pub mod host;
+mod image;
 pub mod input;
 pub mod keymap;
 pub mod list;
@@ -23,6 +24,7 @@ pub mod reload;
 pub mod runtime;
 pub mod style;
 pub mod system;
+mod text;
 pub mod timer;
 pub mod view;
 pub mod watch;
@@ -40,9 +42,13 @@ mod fs_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
+mod image_tests;
+#[cfg(test)]
 mod reload_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_tests;
 #[cfg(test)]
 mod types_tests;
 #[cfg(test)]

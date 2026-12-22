@@ -32,8 +32,11 @@ use std::time::Duration;
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::element::{Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err};
+use crate::element::{
+    Content, Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err,
+};
 use crate::runtime::{Command, SharedRef, WindowId, WindowSpec};
+use crate::text::{self, Id};
 
 pub fn install(lua: &Lua) -> mlua::Result<()> {
     let gpui = lua.create_table()?;
@@ -52,11 +55,11 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     api.set(
         "focus",
-        lua.create_function(|lua, (win, id): (WindowId, Option<String>)| {
+        lua.create_function(|lua, (win, id): (WindowId, Option<Id>)| {
             if win == 0 || win > shared(lua).borrow().windows_requested() {
                 return Err(located(lua, rt_err(format!("focus: no window {win}"))));
             }
-            push(lua, Command::Focus(win, id));
+            push(lua, Command::Focus(win, id.map(|id| id.0)));
             Ok(())
         })?,
     )?;
@@ -89,7 +92,11 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     ui.set(
         "img",
         lua.create_function(|lua, opts: Table| {
-            element(lua, parse_img(opts, script_root(lua).as_deref()))
+            let el = element(lua, parse_img(opts, script_root(lua).as_deref()))?;
+            if let Content::Img(img) = &el.0.content {
+                shared(lua).borrow_mut().images.note(&img.source);
+            }
+            Ok(el)
         })?,
     )?;
     ui.set(
@@ -189,14 +196,16 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
     let mut height = 600.0;
     let mut render = None;
     let mut name = None;
-    for pair in opts.pairs::<String, Value>() {
+    for pair in opts.pairs::<Value, Value>() {
         let (key, value) = pair?;
+        let key = text::coerce(&key).unwrap_or_else(|| key.type_name().into());
+        let bad = |e: mlua::Error| rt_err(format!("open_window: opts.{key}: {e}"));
         match key.as_str() {
-            "id" => name = Some(lua.unpack::<String>(value)?),
-            "title" => title = lua.unpack(value)?,
-            "width" => width = lua.unpack(value)?,
-            "height" => height = lua.unpack(value)?,
-            "render" => render = Some(lua.unpack::<Function>(value)?),
+            "id" => name = Some(lua.unpack::<Id>(value).map_err(bad)?.0),
+            "title" => title = text::option("open_window", "title", &value)?,
+            "width" => width = lua.unpack(value).map_err(bad)?,
+            "height" => height = lua.unpack(value).map_err(bad)?,
+            "render" => render = Some(lua.unpack::<Function>(value).map_err(bad)?),
             other => return Err(rt_err(format!("open_window: unknown option '{other}'"))),
         }
     }

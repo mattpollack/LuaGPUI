@@ -568,7 +568,7 @@ fn asset_root(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn img_and_svg_resolve_paths_against_the_script_root() {
-    use crate::element::{Content, ImgSource, ObjectFit};
+    use crate::element::{Content, ImgOpts, ImgSource, ObjectFit};
     let dir = asset_root("assets");
     let rt = Runtime::new(Some(&dir)).unwrap();
     let el = eval_element(
@@ -579,7 +579,8 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
     assert_eq!(
         el.0.content,
         Content::Svg {
-            path: dir.join("assets/icon.svg")
+            path: dir.join("assets/icon.svg"),
+            data: None
         }
     );
     assert_eq!(el.0.style.len(), 2);
@@ -589,14 +590,14 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
         r#"return gpui.ui.img({ src = "assets/pic.png", object_fit = "cover", grayscale = true, style = { w = 20 } })"#,
     );
     assert_eq!(el.0.kind, Kind::Img);
-    assert_eq!(
-        el.0.content,
-        Content::Img {
-            source: ImgSource::Path(dir.join("assets/pic.png")),
-            object_fit: Some(ObjectFit::Cover),
-            grayscale: true,
-        }
-    );
+    let Content::Img(opts) = &el.0.content else {
+        panic!("not an img: {:?}", el.0.content);
+    };
+    let path = ImgSource::Path(dir.join("assets/pic.png"));
+    assert_eq!(opts.source, path);
+    assert_eq!(opts.src, "assets/pic.png");
+    assert_eq!(opts.object_fit, Some(ObjectFit::Cover));
+    assert!(opts.grayscale);
 
     let el = eval_element(
         &rt,
@@ -604,7 +605,7 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
     );
     assert!(matches!(
         &el.0.content,
-        Content::Img { source: ImgSource::Uri(u), .. } if u.as_ref() == "https://example.com/a.png"
+        Content::Img(ImgOpts { source: ImgSource::Uri(u), .. }) if u.as_ref() == "https://example.com/a.png"
     ));
 
     // Absolute paths are used as they are.
@@ -616,7 +617,13 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
             abs.to_str().unwrap()
         ),
     );
-    assert_eq!(el.0.content, Content::Svg { path: abs });
+    assert_eq!(
+        el.0.content,
+        Content::Svg {
+            path: abs,
+            data: None
+        }
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -629,8 +636,12 @@ fn img_and_svg_errors_are_clear() {
             "img: opts.src has the wrong type (integer)",
         ),
         (
-            "gpui.ui.img({ src = 'nope/missing.png' })",
-            "img: file not found: nope/missing.png",
+            "gpui.ui.img({ src = 'x.png', fallback = 1 == 1 })",
+            "img: opts.fallback: expected an element or a string, got boolean",
+        ),
+        (
+            "gpui.ui.img({ src = 'x.png', on_error = 'x' })",
+            "img: opts.on_error has the wrong type (string)",
         ),
         (
             "gpui.ui.img({ src = 'http://x/y.png', object_fit = 'stretch' })",

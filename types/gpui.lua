@@ -3332,6 +3332,11 @@ gpui.argv = {}
 ---@class gpui.InputEvent
 ---@field value string The input's text.
 
+---Passed to an image's `on_error`.
+---@class gpui.ImageErrorEvent
+---@field src string The image's `src`.
+---@field message string What went wrong.
+
 ---Passed to a user command's function.
 ---@class gpui.CommandEvent
 ---@field name string The command name.
@@ -3389,6 +3394,12 @@ gpui.argv = {}
 ---@field src string
 ---@field object_fit ("contain"|"cover"|"fill"|"scale_down"|"none")? Default `"contain"`.
 ---@field grayscale boolean?
+---Drawn inside the element if the image is missing or broken.
+---@field fallback gpui.Child
+---Drawn inside the element while the image loads, if that takes more than 0.2 s.
+---@field loading gpui.Child
+---Called once each time loading the image fails.
+---@field on_error (fun(ev: gpui.ImageErrorEvent): boolean?)?
 
 ---@class gpui.SvgOpts: gpui.ElementOpts
 ---An SVG path, drawn in the element's `text_color`. Give the element a size.
@@ -3565,7 +3576,8 @@ function gpui.ui.div(opts, children) end
 ---@return gpui.Element
 function gpui.ui.text(content, opts) end
 
----An image.
+---An image. A changed file is loaded again when an element with it is built.
+---With neither `fallback` nor `on_error`, a broken image is reported to stderr.
 ---@param opts gpui.ImgOpts
 ---@return gpui.Element
 function gpui.ui.img(opts) end
