@@ -227,7 +227,10 @@ impl LuaView {
             store::forget(&this.rt.lua, this.id());
             match (&mut this.source, this.win) {
                 (Source::Component(instance), _) => instance.unmount(&this.rt),
-                (Source::Window(_), Some(win)) => overlay::window_closed(&this.rt, win),
+                (Source::Window(_), Some(win)) => {
+                    overlay::window_closed(&this.rt, win);
+                    crate::window::closed(&this.rt, win, cx);
+                }
                 (Source::Window(_), None) => return,
             }
             let rt = this.rt.clone();

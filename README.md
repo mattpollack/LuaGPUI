@@ -99,13 +99,14 @@ straight away if the script and its plugins open no window.
 
 | Lua | What it does |
 | --- | --- |
-| `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`, `id`. Returns an integer window handle. The window opens once the current chunk or callback returns. If a window with the same `id` (a string) is open, it is kept, with the new `render` and `title`, and its handle is returned. |
+| `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`, `id`, and [more](#windows). Returns an integer window handle. The window opens once the current chunk or callback returns. If a window with the same `id` (a string) is open, it is kept, with the new `render` and `title`, and its handle is returned. |
 | `gpui.api.notify(win)` | Re-renders a window. |
+| `gpui.api.win_close(win)`, `win_get_state(win)`, `list_wins()`, ... | Control windows and ask about them. See [Windows](#windows). |
 | `gpui.api.focus(win, id?)` | Moves keyboard focus to the element `id`, or away from any element. See [Events](#events). |
 | `gpui.api.get_value(win, id) -> string?` | The text of an input. See [Text input](#text-input). |
 | `gpui.api.set_value(win, id, text)` | Replaces the text of an input. |
 | `gpui.api.scroll_to(win, id, index, opts?)` | Scrolls a list to a row. See [Lists](#lists). |
-| `gpui.api.quit()` | Quits the app. |
+| `gpui.api.quit()` | Quits the app, without asking `on_close_request`. See [Windows](#windows). |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
 | `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `fallback`, `loading`, `on_error` (see [Images](#images)), the [element options](#events). |
@@ -125,7 +126,7 @@ straight away if the script and its plugins open no window.
 | `gpui.api.del_user_command(name)` | Removes a command. |
 | `gpui.api.get_commands() -> { [name] = { name, desc, complete } }` | The registered commands. |
 | `gpui.api.reload(module?)` | Reloads one module, or every loaded Lua file. See [Hot reload](#hot-reload). |
-| `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. The only event so far is `"LuaReload"`. |
+| `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. Events: [`LuaReload`](#hot-reload) and the [window events](#windows) (`WinNew`, `WinClosed`, ...). |
 | `gpui.api.del_autocmd(id)` | Removes an autocmd. |
 | `gpui.g` | A table for your state, like `vim.g`. Hot reload never resets it. |
 | `gpui.keymap.set(context, keys, rhs, opts?)` | Binds keys. Also `gpui.keymap.del(context, keys)` and `gpui.keymap.list()`. See [Key bindings](#key-bindings). |
@@ -270,6 +271,100 @@ in the window, and the app keeps running.
 
 A Rust panic and a fatal LuaJIT error print a message before the process ends.
 Closing the last window, `gpui.api.quit()` and `os.exit` end it without one.
+
+## Windows
+
+Besides `render`, `title`, `width`, `height` (of the content, without the title
+bar) and `id`, `gpui.api.open_window` takes:
+
+| Option | |
+| --- | --- |
+| `x`, `y` | Where the top left corner goes, from the top left of the main screen. An axis without one is centered. |
+| `min_width`, `min_height` | How small the user can make the window. Doesn't limit `win_set_size`. |
+| `resizable`, `minimizable`, `movable` | What the user can do. Default `true`. |
+| `titlebar` | `"normal"`, `"transparent"` (your content reaches up to the top, behind the window buttons), or `"none"` (no buttons either; such a window can't be resized or minimized by the user, so close it from Lua). |
+| `maximized`, `fullscreen` | Start that way. `width` and `height` are the size to go back to. |
+| `focus` | `false` opens the window without the keyboard focus and without bringing the app to the front. |
+| `kind` | `"normal"`, `"floating"` (stays above the app's normal windows; macOS hides it while another app is active) or `"popup"` (above the windows of all apps, on every space). |
+| `on_close_request(win)` | The user wants to close the window. See below. |
+
+```lua
+local win = gpui.api.open_window({
+  title = "Notes", width = 500, height = 400, min_width = 300,
+  on_close_request = function(win)
+    if not state.dirty then return end    -- closes
+    state.asking = true                   -- render shows a question
+    return false                          -- stays open
+  end,
+  render = view,
+})
+gpui.api.win_set_title(win, "Notes (edited)")
+```
+
+| Function | |
+| --- | --- |
+| `gpui.api.win_close(win)` | Closes the window. Doesn't call `on_close_request`, so it is what the "Close anyway" button calls. |
+| `gpui.api.win_set_title(win, title)` | |
+| `gpui.api.win_set_size(win, width, height)` | Resizes the content, at most to the size of the screen. Does nothing in fullscreen. |
+| `gpui.api.win_activate(win)` | Brings the window and the app to the front, with the focus. Also brings back a minimized window. |
+| `gpui.api.win_minimize(win)` | |
+| `gpui.api.win_zoom(win)` | Fills the screen, or goes back to the size before, like the system's Zoom. |
+| `gpui.api.win_set_fullscreen(win, on)` | To toggle, pass `not gpui.api.win_get_state(win).fullscreen`. |
+| `gpui.api.win_get_state(win) -> table?` | `title`, `x`, `y`, `width`, `height`, `active` (has the focus), `maximized`, `fullscreen`. `nil` if the window isn't open. |
+| `gpui.api.list_wins() -> { win, ... }` | The open windows, oldest handle first. |
+
+- *When.* These calls take effect once the current handler or callback has
+  returned, so `win_get_state` doesn't show their result right away. For a window that
+  is still opening they wait until it is there. `win_get_state` and `list_wins`
+  know a window from its first `render` on. Fullscreen and zoom are animated.
+- *Closed windows.* The user can close a window at any time, so calls for a
+  closed window do nothing, and `win_get_state` returns `nil`. A number that
+  `open_window` never returned is an error.
+- *A `render` that calls `win_get_state` or `list_wins`* runs again when the
+  answer changes, in components too.
+- *`x` and `y`* are relative to the screen the window is on. gpui can't move
+  an open window, and doesn't tell whether it is minimized or on which screen
+  it is.
+- *Opening an `id` again* after its window closed opens a new window with the same
+  handle. That also works right after `win_close`. The options apply to a new
+  window only; on an open one just `render`, `title` and `on_close_request`
+  change.
+- *Closing* from the window's own handler or `render` is fine. Components are
+  unmounted, `gpui.ui.select` and the like are cancelled, and a
+  [message box](#clipboard-dialogs-and-other-apps) on the window goes with it
+  and answers `nil`.
+
+**Refusing to close.** `on_close_request(win)` runs when the user clicks the
+close button. In event handlers `false` means "don't re-render"; here it means
+**"keep the window open"**, and every window re-renders whatever it returns, so a
+question can be shown. Anything else closes the window. So does an error in
+the handler, which is reported: the user could not get rid of the window
+otherwise.
+
+**Events.** Autocmds tell you about windows:
+
+| Event | `ev.data` | |
+| --- | --- | --- |
+| `WinNew` | `win` | Opened. |
+| `WinClosed` | `win` | Closed, by whomever. Also when the app quits. |
+| `WinEnter`, `WinLeave` | `win` | Got or lost the focus, also to another app. |
+| `WinResized` | `win`, `width`, `height` | |
+| `WinMoved` | `win`, `x`, `y` | |
+
+```lua
+gpui.api.create_autocmd("WinClosed", { callback = function(ev) forget(ev.data.win) end })
+```
+
+After such a callback every window re-renders, unless it returns `false`.
+(`true` deletes the autocmd.) `WinResized` and `WinMoved` come for every step of
+a drag or an animation, so return `false` there when you can.
+
+**The last window.** The app quits when its last window closes, also through
+`win_close`. To replace the last window, open the new one in the same handler,
+before or after closing the old one. In a Rust app that [embeds](#embedding)
+LuaGPUI with `attach`, the host decides. `gpui.api.quit()` doesn't ask
+`on_close_request`. macOS refuses to quit while a window shows a message box,
+so `quit` closes such windows first.
 
 ## Shared styles
 
@@ -1227,11 +1322,11 @@ gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
   (`local ui = require("ui")`) don't have to be reloaded: the old table now
   reads and writes the new one, so `ui.view` is the new function.
 - *A window opened with a module's function* (`render = ui.view`) switches to
-  the new module's function of the same name.
+  the new module's function of the same name. So does its `on_close_request`.
 - *A saved `init.lua` or plugin* is run again, and its `open_window` calls
   reuse the windows they opened before: the first call made while the file
-  loads gets the first window, and so on. The new `render` and `title` apply;
-  `width` and `height` don't. Windows opened elsewhere, such as in a command,
+  loads gets the first window, and so on. The new `render`, `title` and
+  `on_close_request` apply; the size and the other options don't. Windows opened elsewhere, such as in a command,
   are reused if you give them an `id`.
 
 - *A component* keeps the state of its instances and gets the new functions. All
@@ -1415,6 +1510,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

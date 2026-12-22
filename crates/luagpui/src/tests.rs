@@ -194,6 +194,7 @@ fn api_calls_are_queued_as_commands() {
             Command::Quit => "quit",
             Command::App(_) => "app",
             Command::Focus(..) => "focus",
+            Command::Window(..) => "window",
             Command::SyncKeymap => "keymap",
         })
         .collect();

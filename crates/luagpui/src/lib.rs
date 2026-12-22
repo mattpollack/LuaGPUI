@@ -37,6 +37,7 @@ mod text_layout;
 pub mod timer;
 pub mod view;
 pub mod watch;
+mod window;
 mod yielding;
 
 #[cfg(test)]
@@ -79,6 +80,8 @@ mod types_tests;
 mod view_tests;
 #[cfg(test)]
 mod widget_tests;
+#[cfg(test)]
+mod window_tests;
 
 use std::path::PathBuf;
 

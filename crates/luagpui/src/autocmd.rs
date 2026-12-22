@@ -26,7 +26,24 @@ use crate::runtime::{Runtime, report_error};
 /// Fired after files were reloaded. `data`: `{ files, modules }`.
 pub(crate) const LUA_RELOAD: &str = "LuaReload";
 
-const EVENTS: &[&str] = &[LUA_RELOAD];
+/// The window events, fired by [`crate::window`]. `data`: `{ win }`, and the new
+/// `x, y` or `width, height`.
+pub(crate) const WIN_NEW: &str = "WinNew";
+pub(crate) const WIN_CLOSED: &str = "WinClosed";
+pub(crate) const WIN_ENTER: &str = "WinEnter";
+pub(crate) const WIN_LEAVE: &str = "WinLeave";
+pub(crate) const WIN_MOVED: &str = "WinMoved";
+pub(crate) const WIN_RESIZED: &str = "WinResized";
+
+const EVENTS: &[&str] = &[
+    LUA_RELOAD,
+    WIN_NEW,
+    WIN_CLOSED,
+    WIN_ENTER,
+    WIN_LEAVE,
+    WIN_MOVED,
+    WIN_RESIZED,
+];
 
 struct Autocmd {
     event: &'static str,
@@ -126,7 +143,10 @@ pub(crate) fn settle(lua: &Lua, file: &Path, mark: u64, failed: bool) {
 
 impl Runtime {
     /// Calls the autocmds of `event`, reporting their errors. Doesn't flush.
-    pub(crate) fn fire(&self, event: &'static str, data: &Table) {
+    /// Returns whether to re-render: `true` unless each returned `false` (or
+    /// there are none).
+    pub(crate) fn fire(&self, event: &'static str, data: &Table) -> bool {
+        let mut redraw = false;
         // Copied out: callbacks may create and delete autocmds.
         let callbacks: Vec<(u64, Function)> = with(&self.lua, |a| {
             a.list
@@ -146,7 +166,9 @@ impl Runtime {
             };
             match ev() {
                 Ok(ev) => {
-                    if let Some(Value::Boolean(true)) = self.call_reporting(&what, &callback, ev) {
+                    let result = self.call_reporting(&what, &callback, ev);
+                    redraw |= !matches!(result, Some(Value::Boolean(false)));
+                    if let Some(Value::Boolean(true)) = result {
                         let removed = with(&self.lua, |a| a.list.remove(&id));
                         drop(removed);
                     }
@@ -154,5 +176,6 @@ impl Runtime {
                 Err(e) => report_error(&what, &e),
             }
         }
+        redraw
     }
 }

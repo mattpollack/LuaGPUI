@@ -161,7 +161,8 @@ pub(crate) fn target(rt: &Runtime, win: Option<WindowId>, cx: &App) -> Result<Wi
             .then_some(win)
             .ok_or_else(|| format!("window {win} is closed"));
     }
-    let active = cx.active_window().and_then(|w| shared.window_id(w));
+    let active = shared.wins.active();
+    let active = active.or_else(|| shared.window_id(cx.active_window()?));
     match (active, &usable[..]) {
         (Some(win), _) => Ok(win),
         (None, [only]) => Ok(*only),

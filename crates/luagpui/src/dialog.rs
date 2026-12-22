@@ -305,7 +305,7 @@ async fn ask(rt: &Runtime, win: WindowId, message: &Message, cx: &mut AsyncApp) 
     // Not every platform answers when the window goes away.
     let (closed_tx, closed) = oneshot::channel();
     let mut closed_tx = Some(closed_tx);
-    let _subscription = cx.update(|cx| {
+    let subscription = cx.update(|cx| {
         cx.on_window_closed(move |_, id| {
             if id == window.window_id()
                 && let Some(tx) = closed_tx.take()
@@ -320,10 +320,20 @@ async fn ask(rt: &Runtime, win: WindowId, message: &Message, cx: &mut AsyncApp) 
             window.prompt(message.level, &message.text, detail, &buttons, cx)
         })
         .map_err(|_| Failure::window(format!("window {win} is closed")))?;
-    match select(answer, closed).await {
-        Either::Left((index, _)) => Ok(index.ok()),
-        Either::Right(_) => Ok(None),
-    }
+    // Not part of this future, which is dropped if nobody waits for the answer
+    // any more: `gpui.api.quit` has to know about the box as long as it is there.
+    let open = crate::window::BoxOpen::new(rt, window);
+    let (tx, rx) = oneshot::channel();
+    cx.spawn(async move |_| {
+        let _kept = (open, subscription);
+        let index = match select(answer, closed).await {
+            Either::Left((index, _)) => index.ok(),
+            Either::Right(_) => None,
+        };
+        let _ = tx.send(index);
+    })
+    .detach();
+    Ok(rx.await.ok().flatten())
 }
 
 /// Installs `gpui.dialog`. Needs `gpui.async`.

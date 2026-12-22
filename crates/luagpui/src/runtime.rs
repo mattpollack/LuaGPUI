@@ -28,10 +28,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
-    AnyWindowHandle, App, AppContext, Bounds, TitlebarOptions, WeakEntity, WindowBounds,
-    WindowOptions, px, size,
-};
+use gpui::{AnyWindowHandle, App, AppContext, WeakEntity};
 use mlua::{Function, IntoLuaMulti, Lua, Value};
 
 use crate::reload::{self, Kind};
@@ -47,11 +44,14 @@ pub(crate) struct WindowSpec {
     pub width: f32,
     pub height: f32,
     pub render: Function,
+    pub options: crate::window::Options,
 }
 
 pub(crate) enum Command {
     OpenWindow(WindowSpec),
     Notify(WindowId),
+    /// A `gpui.api.win_*` call (see [`crate::window`]).
+    Window(WindowId, crate::window::Action),
     /// Focus the element with this id, or nothing.
     Focus(WindowId, Option<String>),
     /// The Lua key bindings changed (see [`crate::keymap`]).
@@ -93,6 +93,8 @@ pub(crate) struct Shared {
     pub images: crate::image::Images,
     /// What is drawn over the windows, such as the command line.
     pub overlays: crate::overlay::Overlays,
+    /// What Lua can ask about the open windows.
+    pub wins: crate::window::Wins,
 }
 
 impl Shared {
@@ -126,6 +128,15 @@ impl Shared {
     pub fn window_id(&self, window: AnyWindowHandle) -> Option<WindowId> {
         let mut handles = self.handles.iter();
         handles.find(|(_, w)| **w == window).map(|(id, _)| *id)
+    }
+
+    pub fn is_opening(&self, id: WindowId) -> bool {
+        self.opening.contains_key(&id)
+    }
+
+    /// Whether gpui is still opening a window.
+    pub fn opens_window(&self) -> bool {
+        !self.opening.is_empty()
     }
 
     /// The windows that are open or being opened.
@@ -324,9 +335,10 @@ impl Runtime {
         match command {
             Command::OpenWindow(spec) => self.open_window(spec, cx),
             Command::Notify(id) => self.notify(id, cx),
+            Command::Window(id, action) => crate::window::execute(self, id, action, cx),
             Command::Focus(id, target) => crate::focus::request(self, id, target, cx),
             Command::SyncKeymap => crate::keymap::sync(self, cx),
-            Command::Quit => cx.quit(),
+            Command::Quit => crate::window::quit(self, cx),
             Command::App(f) => f(cx),
             Command::Schedule(f) => {
                 let rt = self.clone();
@@ -351,6 +363,7 @@ impl Runtime {
         let open = {
             let shared = self.shared.borrow();
             let view = shared.windows.get(&spec.id).and_then(|v| v.upgrade());
+            let view = view.filter(|_| !shared.wins.is_closing(spec.id));
             view.zip(shared.handles.get(&spec.id).copied())
         };
         if let Some((view, window)) = open {
@@ -358,6 +371,7 @@ impl Runtime {
                 view.set_window_render(spec.render);
                 view.invalidate(cx);
             });
+            crate::window::reopened(self, spec.id, &spec.title, spec.options, cx);
             // Deferred: the window is borrowed if one of its handlers runs.
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, _| window.set_window_title(&spec.title));
@@ -365,18 +379,22 @@ impl Runtime {
             return;
         }
         let id = spec.id;
-        let bounds = Bounds::centered(None, size(px(spec.width), px(spec.height)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(spec.title.clone().into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
+        let options = spec
+            .options
+            .to_gpui(&spec.title, (spec.width, spec.height), cx);
+        let activate = spec.options.takes_focus();
         // gpui opens windows asynchronously. If this one is opened again before
         // it exists, only its spec changes.
-        if self.shared.borrow_mut().opening.insert(id, spec).is_some() {
+        let replaced = {
+            let mut shared = self.shared.borrow_mut();
+            // An earlier window with this handle is gone: what is asked for from
+            // now on waits for the new one.
+            shared.windows.remove(&id);
+            shared.handles.remove(&id);
+            shared.wins.drop_waiting(id);
+            shared.opening.insert(id, spec)
+        };
+        if replaced.is_some() {
             return;
         }
         let rt = self.clone();
@@ -386,6 +404,7 @@ impl Runtime {
             window.set_window_title(&spec.title);
             let view = cx.new(|cx| {
                 crate::focus::tab_navigation(window, cx);
+                crate::window::opened(&rt, id, spec.title, spec.options, window, cx);
                 LuaView::window(rt.clone(), id, spec.render, cx)
             });
             let mut shared = rt.shared.borrow_mut();
@@ -399,11 +418,14 @@ impl Runtime {
             if let Err(e) = task.await {
                 let failed = shared.borrow_mut().opening.remove(&id);
                 drop(failed);
+                shared.borrow_mut().wins.drop_waiting(id);
                 print_err!("luagpui: failed to open window: {e:#}");
             }
         })
         .detach();
-        cx.activate(true);
+        if activate {
+            cx.activate(true);
+        }
     }
 }
 

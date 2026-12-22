@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! gpui.api.open_window(opts) -> win     low-level functions implemented in Rust
+//! gpui.api.win_close(win), win_get_state(win), ...        see crate::window
 //! gpui.api.notify(win)                  (like vim.api.*)
 //! gpui.api.focus(win, id?)
 //! gpui.api.get_value(win, id), set_value(win, id, text)   see crate::input
@@ -87,6 +88,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::autocmd::install(lua, &api)?;
     crate::open::install(lua, &api)?;
     crate::reload::install(lua, &gpui, &api)?;
+    crate::window::install(lua, &api)?;
 
     let ui = lua.create_table()?;
     let (div, text) = crate::style::wrap(
@@ -230,7 +232,8 @@ pub(crate) fn push(lua: &Lua, command: Command) {
     shared(lua).borrow_mut().pending.push(command);
 }
 
-/// `gpui.api.open_window({ id?, title?, width?, height?, render })` → window handle.
+/// `gpui.api.open_window({ id?, title?, width?, height?, render, ... })` → window
+/// handle. The other options are in [`crate::window`].
 ///
 /// The window opens once control returns to gpui (right after the current Lua
 /// chunk or callback finishes). `render(win)` is called on every gpui render of
@@ -243,6 +246,7 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
     let mut height = 600.0;
     let mut render = None;
     let mut name = None;
+    let mut options = crate::window::Options::default();
     for pair in opts.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let key = text::coerce(&key).unwrap_or_else(|| key.type_name().into());
@@ -253,11 +257,18 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
             "width" => width = lua.unpack(value).map_err(bad)?,
             "height" => height = lua.unpack(value).map_err(bad)?,
             "render" => render = Some(lua.unpack::<Function>(value).map_err(bad)?),
-            other => return Err(rt_err(format!("open_window: unknown option '{other}'"))),
+            other => {
+                if !options.set(other, &value)? {
+                    return Err(rt_err(format!("open_window: unknown option '{other}'")));
+                }
+            }
         }
     }
     let render =
         render.ok_or_else(|| rt_err("open_window: opts.render (function) is required".into()))?;
+    options.check()?;
+    let width = crate::window::checked_size("open_window: opts.width", width)?;
+    let height = crate::window::checked_size("open_window: opts.height", height)?;
     let id = crate::reload::window_handle(lua, name);
     push(
         lua,
@@ -267,6 +278,7 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
             width,
             height,
             render,
+            options,
         }),
     );
     Ok(id)
