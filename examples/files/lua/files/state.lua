@@ -88,6 +88,29 @@ function M.start(win, dir)
   return true
 end
 
+--- The path of the selected entry, or of the directory if there is none.
+local function selected_path()
+  local entry = M.selected()
+  return entry and gpui.fs.joinpath(S.dir, entry.name) or S.dir
+end
+
+--- Copies the path of the selected entry.
+function M.copy_path()
+  gpui.clipboard.write(selected_path())
+end
+
+--- Shows the selected entry in Finder.
+function M.reveal()
+  local _, err = gpui.api.reveal_path(selected_path())
+  S.error = err and tostring(err)
+end
+
+--- Opens the selected entry in the system's default app for it.
+function M.open_with()
+  local _, err = gpui.api.open_path(selected_path())
+  S.error = err and tostring(err)
+end
+
 --- Goes to `path`, which may start with "~" or be relative. `name` is the
 --- entry to select there.
 function M.cd(path, name)
