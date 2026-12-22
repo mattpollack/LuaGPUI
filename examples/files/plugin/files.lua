@@ -3,10 +3,31 @@
 
 local state = require("files.state")
 
+--- Completes a path of a directory. `path` is all that was typed of it, and may
+--- contain spaces; the completions replace only `arglead`, its last word.
+local function complete_dir(path, arglead)
+  local parent = path:match("^.*/") or ""
+  local start = path:sub(#parent + 1)
+  local found = {}
+  for _, entry in ipairs(gpui.fs.readdir_sync(gpui.fs.abspath(parent, state.data.dir), { follow = true }) or {}) do
+    local hidden = entry.name:sub(1, 1) == "." and start:sub(1, 1) ~= "."
+    if entry.type == "directory" and not hidden and entry.name:sub(1, #start) == start then
+      found[#found + 1] = (parent .. entry.name .. "/"):sub(#path - #arglead + 1)
+    end
+  end
+  table.sort(found)
+  return found
+end
+
 gpui.api.create_user_command("Cd", function(ev)
   -- ev.args, not ev.fargs: a path may contain spaces.
   state.cd(ev.args ~= "" and ev.args or "~")
-end, { desc = "Go to a directory (default: home)" })
+end, {
+  desc = "Go to a directory (default: home)",
+  complete = function(arglead, cmdline)
+    return complete_dir(cmdline:match("^%S+%s+(.*)$") or "", arglead)
+  end,
+})
 
 gpui.api.create_user_command("Refresh", function()
   state.refresh()
