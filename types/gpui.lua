@@ -3757,12 +3757,24 @@ function ComponentSelf:on_cleanup(fn) end
 ---For error messages and hot reload. Unique in the file.
 ---@field name string?
 
+---How an instance is drawn: the second argument of a component's constructor.
+---@class gpui.ComponentOpts
+---Reuse the layout and paint of the last frame while nothing in the component
+---changes. The contents are not measured, so this is the component's size.
+---@field cached (gpui.CachedSize|false)?
+
+---Both a width and a height are required, and `"auto"` is an error.
+---@class gpui.CachedSize
+---@field w gpui.Length?
+---@field h gpui.Length?
+---@field size gpui.Length? Both `w` and `h`.
+
 ---Defines a component: a part of a window with its own state, which re-renders
 ---alone. Returns the function that puts an instance in an element tree. Its
 ---`key` prop (string or number) tells instances in the same parent apart.
 ---Define components at the top of a file, not in `render`.
 ---@param def gpui.ComponentDef
----@return fun(props: table<string, any>?): gpui.Element
+---@return fun(props: table<string, any>?, opts: gpui.ComponentOpts?): gpui.Element
 function gpui.component(def) end
 
 ---Checks and converts a style once, to share between elements. Changing the

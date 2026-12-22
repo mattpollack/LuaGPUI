@@ -287,6 +287,15 @@ fn the_size_is_as_stated() {
     drop(rt);
 }
 
+/// A documented trap: a relative size needs a parent with a definite one.
+#[test]
+fn a_relative_size_in_a_parent_without_one_is_zero() {
+    let (_rt, mut vcx) = open(
+        "show(function() return column({ ui.div({ id = 'parent' }, { Box({ key = 1, text = 'x' }, { cached = { size = 'full' } }) }) }) end)",
+    );
+    assert_eq!(bounds(&mut vcx, "parent").size.height, px(0.));
+}
+
 #[test]
 fn hover_active_and_mouse_events_work() {
     let (rt, mut vcx) = open(

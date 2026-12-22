@@ -102,14 +102,44 @@ active one at most 30 times a second, so in practice the cost is spread out.
 | Lua, one window `render` | 750 | 9,076 | 3,764 |
 | Lua, a component per counter, `self:set` on one | 557 | 6,093 | 1,091 |
 | Rust, an entity per counter | 531 | 5,324 | 1,038 |
-| Rust, the same with gpui's view caching | 315 | 3,402 | 241 |
 
 With components, the update takes two thirds of the work of a window render, and
 14% more than Rust. The rest is the frame itself. **Layout and paint still cover
 the whole window**: a component that changed re-renders alone in Lua, but gpui
 asks every other view for its elements again, so every kept description is
 converted, laid out and painted. The time therefore still grows with the size of
-the window.
+the window. Cached components avoid that.
+
+### Cached components (T-025)
+
+`Counter(props, { cached = { w = "full", h = 7 } })` uses gpui's view caching: a
+component that didn't change reuses its layout and paint from the previous frame.
+Measured in one session (two runs, instructions within 1%), so the numbers without
+caching differ slightly from the table above:
+
+| | k instr. | cached | | allocations | cached |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| one of 100 counters changes, Lua | 6,160 | 2,296 | -63% | 1,091 | 394 |
+| the same, Rust | 5,350 | 1,757 | -67% | 1,038 | 240 |
+| a counter next to a pane of 1,000 nodes changes, Lua | 9,030 | 851 | -91% | 1,500 | 92 |
+| the same, Rust | 8,841 | 777 | -91% | 2,042 | 49 |
+
+In wall time, on a busy machine: 531 to 199 µs for the counters, 813 to 80 µs for
+the pane.
+
+- The window still builds and lays out a box for each counter. The painted primitives of a reused
+  component are copied into the new frame and sorted into its layers, so the cost
+  still grows with the window, only more slowly.
+- Before T-025, this page gave 3,402k for the Rust counters with caching. There the
+  column shrank the cached counters, whose contents it doesn't know, until all 100
+  were visible and painted. Now they keep their height, as they do without caching
+  and in Lua.
+- A component whose props change is drawn once more than needed: gpui can't be told
+  during a frame that a view changed, so LuaGPUI draws it without the cache, and
+  gpui has nothing to reuse in the next frame. The Lua `render` runs only once.
+- The option costs nothing measurable where it isn't used: `frame/lua/1000` takes
+  17,352k instructions, against 17,152k in the table above, about the 1% that runs
+  differ by.
 
 ## Top costs
 
@@ -206,19 +236,10 @@ lookups were remembered. They took `frame/lua/1000` from 37,656k to 27,660k.
    can be returned every frame: a window made only of such elements costs the
    same as Rust. State that changes often belongs in a component, and callbacks
    that change nothing visible should return `false`.
-2. **gpui's view caching for components: worth adding as an option, not as the
-   default.** `Entity::cached` reuses the previous frame's layout and paint for
-   a view that wasn't notified. In Rust it saves 36% of the instructions in the
-   counter benchmark. Two limits:
-   - A cached view is not measured from its contents, so the component must
-     state its size, for example `Counter({ key = i, size = { w = "full",
-     h = 7 } })`.
-   - The painted primitives are still copied into the new frame and sorted
-     into its layers. That dominates what is left, so the cost keeps growing
-     with the window, only more slowly.
-
-   It pays most for large panes of known size next to something that changes
-   often.
+2. **Cache large components of known size.** This works today, too, with the
+   `cached` option (see above). It pays most for large panes next to something
+   that changes often. It stays an option, because the component must state its
+   size.
 3. **Cheaper element userdata: a few percent.** For example, look up the creator
    view once per render call instead of once per element. Most of the price is
    in mlua and Lua's garbage collector; avoiding it would mean that `gpui.ui.div`

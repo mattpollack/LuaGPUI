@@ -422,6 +422,42 @@ also find elements in components, and re-render only the component that has
 them. An `id` you pass to them must be unique in the window, so build it from
 the key (`id = "name-" .. props.key`).
 
+**Caching.** When something in a window changes, only the Lua of the changed
+component runs, but gpui still lays out and paints the whole window. A component
+can opt out of that and be drawn again only when it changes itself:
+
+```lua
+Preview({ path = path }, { cached = { size = "full" } })
+Counter({ key = i }, { cached = { w = "full", h = 7 } })
+```
+
+`cached` is an option in a second argument, not a prop: every prop name is yours.
+A cached component isn't measured, so you state its size: `w` and `h` (or `size`
+for both), as in a [style](#lua-api), but not `"auto"`. Without a valid size it is
+an error at that line. The component is laid out like in a plain `div` of that
+size. Contents that are larger stick out, and a flexbox doesn't shrink the
+component below a size in units, px or rem.
+
+*Use it* for a large part of known size next to something that changes often: a
+preview beside a list, a chart beside an input with a blinking cursor. With 1,000
+nodes next to a counter, a change of the counter takes a tenth of the work. It
+also pays for many small components of which few change at a time.
+
+*Don't use it*, because it gains nothing (but still works), for a component
+
+- whose size follows from its contents, such as a paragraph,
+- that changes in most frames, or gets new props whenever its parent renders. A
+  function or table that is created in the parent's `render` is a new prop each time,
+- that moves, or is in a `div` that scrolls: gpui draws it again when its
+  position, size, clipping or inherited text style changes,
+- around the part that changes. A change in a component draws all the cached
+  components around it, and everything in them, again. Cache its neighbours instead.
+
+gpui draws everything, cached or not, when the focus moves, during a drag, and when
+the window is resized or activated. And one trap: a relative size (`"full"`,
+`"50%"`) needs a parent with a definite size. In a parent that takes its height from
+its contents, `h = "full"` is 0, and the component isn't seen.
+
 **Errors.** An error in `init` or `render` is printed to stderr and shown in
 the component's place; everything around it keeps working, and the state is
 kept. The component tries again when it next re-renders. Two instances with the
