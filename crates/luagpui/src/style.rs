@@ -813,6 +813,14 @@ pub fn needs_id(ops: &[StyleOp]) -> bool {
     })
 }
 
+/// Whether the ops make the element scroll.
+pub fn scrolls(ops: &[StyleOp]) -> bool {
+    ops.iter().any(|op| match op {
+        StyleOp::Flag(n) => SCROLL_FLAGS.iter().any(|(m, _)| m == n),
+        _ => false,
+    })
+}
+
 /// The `hover` sub-style, if any.
 pub fn hover_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
     ops.iter().find_map(|op| match op {

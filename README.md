@@ -554,7 +554,10 @@ next key already goes to the new element. If the window doesn't show the
 element yet, it gets the focus with the next render, so `focus` may be called
 right after `open_window`, or together with the state change that makes the
 element appear. Focus follows the element's `id`, and is lost when a render
-leaves the element out.
+leaves the element out. An element in a scrolling `div` (`overflow_*_scroll`,
+components in between included) that gets the focus, by tab, click or `focus`,
+scrolls into view: the `div` moves as little as it takes, or shows the top of
+an element taller than the `div`. This works for `div`s and inputs.
 
 ```lua
 gpui.ui.div({ id = "name", focusable = true,
@@ -570,8 +573,10 @@ gpui.ui.div({ id = "name", focusable = true,
 to the first or last one. The order is that of the tree. `tab_index` changes
 it: elements with a lower number come first, negative ones included (unlike in
 HTML), and equal numbers keep the order of the tree. With `tab_stop = false`,
-tab skips an element, but it can still be clicked and focused. In a list, only
-the visible rows take part. A key binding of `tab` wins, and so does an
+tab skips an element, but it can still be clicked and focused. A list builds
+its rows as they scroll into view, so only the rows drawn take part: tab goes
+on to the element after the list instead of scrolling it. To walk through the
+rows, bind keys that call `gpui.api.scroll_to` and `gpui.api.focus`. A key binding of `tab` wins, and so does an
 `on_key_down` that stops the event.
 
 **Focus events.** When the focus moves, `on_blur` of the old element runs before
@@ -620,7 +625,9 @@ Passing the previous `value` again doesn't undo the edit, since it isn't new.
 `gpui.api.get_value(win, id)` returns the text, or `nil` if the latest render
 had no such input. `gpui.api.set_value(win, id, text)` replaces it. Neither
 `set_value` nor `value` calls `on_change`. Like `focus`, `set_value` works on
-an input that the next render adds. Tabs become spaces, and so do line breaks,
+an input that the next render adds (as does `scroll_to` with a list). The call
+waits for a frame rendered after it, and is an error only if that frame has no
+such element. Tabs become spaces, and so do line breaks,
 except in a `multiline` input.
 
 **More lines.** In a `multiline` input, enter adds a line, and long lines wrap.
