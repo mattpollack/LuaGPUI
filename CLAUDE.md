@@ -48,7 +48,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `text.rs`: Lua strings (bytes) to text, element ids and paths. See Conventions.
   - `events.rs`: gpui input events to the Lua tables handlers get.
   - `keymap.rs`: `gpui.keymap` and `Runtime::set_keymap`. All Lua bindings share one gpui action carrying a binding id, handled by one app-wide `cx.on_action`. `sync` rebuilds gpui's keymap after a change (gpui can't remove a binding), keeping the host's bindings.
-  - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`/`focus`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
+  - `style.rs`: style tables and `gpui.style`. A `Style` is a list of layers: `StyleOp`s (a plain table) or a shared `Prepared` (finished `StyleRefinement`s, from `gpui.style`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables; `KEYS` indexes them by name, and ops hold indices into them. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) come from the `*_PREFIXES`/`*_SUFFIXES` tables (`presets`), which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
+  - `style.lua`: wraps the Rust `div` and `text`. Finds the `Prepared` style of a style table by the table's contents, walking a tree of keys and values. Never recognise a table by identity: Lua code may have changed it. It tail-calls Rust, so that `located` finds the user's line.
   - `async_api.rs`: installs `gpui.uv`, `gpui.system` and `gpui.async`. Holds `AsyncState` (Lua app data): the running timer/process tasks by id, the running processes, and the app-quit hook that drops the tasks and kills the processes. Also the coroutine driver (`drive`).
   - `async.lua`: the Lua half of the async API (`gpui.async.run/await/sleep/system`, the `gpui.system` object with `:kill`/`:wait`), embedded with `include_str!`. Every coroutine has a scope: `APP` for `gpui.async.run`, or a component; `step` resumes it, or doesn't if the scope is dead, and decides what re-renders. A resume function's return value must reach `call_async` (`return resume(...)`). Its chunk name is `gpui.async`; `located_user` skips its frames and `component.lua`'s so errors point at the user's line.
   - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
@@ -62,7 +63,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `input.rs`: `gpui.ui.input`, `gpui.api.get_value`/`set_value`. `InputState` is the entity holding an input's text and selection (gpui's `EntityInputHandler`, so IMEs work), `TextElement` draws it. Editing keys are a key-down listener, not gpui actions, so key bindings beat them. Its Lua handlers are deferred, because they may `set_value` the input being edited. `Shared::input_values` mirrors the texts for `get_value` and holds the `set_value` calls not applied yet.
   - `list.rs`: `gpui.ui.list` (gpui's `uniform_list`) and `gpui.api.scroll_to`. Rows are built by `LuaView::build_rows` during layout, after `render` returned.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `image_tests.rs`, `text_tests.rs` (invalid UTF-8), `component_tests.rs`, `store_tests.rs`, `host_tests.rs`, `async_tests.rs`, `fs_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `image_tests.rs`, `text_tests.rs` (invalid UTF-8), `component_tests.rs`, `store_tests.rs`, `style_tests.rs` (`gpui.style`, composition, remembered styles), `host_tests.rs`, `async_tests.rs`, `fs_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `crates/luagpui-bench/`: benchmarks on gpui's `BenchAppContext`. `src/workloads.lua` and `src/lib.rs` define the same UI in Lua and Rust: change both. Compare instructions, not wall time, on a busy machine.
 - `docs/perf.md`: what Lua costs, and what to optimise next.
@@ -118,7 +119,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   `Element::new`, which records the view that is rendering.
 - Style keys are named exactly after gpui `Styled` methods.
 - Never use `LuaString::to_str` or a `String` parameter for text from Lua: invalid
-  UTF-8 is replaced, not an error. Use `to_string_lossy` or `text::option` for
+  UTF-8 is replaced, not an error. Use `to_string_lossy`, `text::option`, or where
+  every element pays for the copy `text::lossy` / `text::shared`, for
   text and option names, `text::id` / `text::Id` for element ids and keys (keeps
   them distinct), `text::path` for file paths (keeps the bytes).
 - Report Lua errors with `report_error` (message and traceback to stderr).
