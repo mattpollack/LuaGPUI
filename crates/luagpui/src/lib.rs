@@ -12,6 +12,8 @@ pub mod command;
 pub mod component;
 pub mod element;
 mod events;
+pub mod fs;
+mod fs_path;
 pub mod host;
 pub mod input;
 pub mod keymap;
@@ -33,6 +35,8 @@ mod component_tests;
 mod event_tests;
 #[cfg(test)]
 mod example_tests;
+#[cfg(test)]
+mod fs_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]

@@ -7,7 +7,7 @@
 -- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents).
 --
 -- lua/files/state.lua   what is shown, and every action that changes it
--- lua/files/fs.lua      paths, and reading directories without blocking the UI
+-- lua/files/fs.lua      reading a directory, and how names, sizes and times are shown
 -- lua/files/app.lua     the window: top bar, panes, status bar
 -- lua/files/listing.lua, preview.lua   the panes, as components
 -- plugin/files.lua      the user commands

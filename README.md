@@ -67,8 +67,8 @@ cargo test --workspace
 **A complete app.** `examples/files/` is a file browser in plain Lua, laid out
 like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
 and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
-one). It lists directories through `gpui.system` in a virtualized list,
-previews text and images, uses components for the panes and rows, and keeps its
+one). It lists directories with `gpui.fs` in a virtualized list, previews text
+and images, uses components for the panes and rows, and keeps its
 state in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
 backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
@@ -124,6 +124,7 @@ straight away if the script and its plugins open no window.
 | `gpui.uv.new_timer() -> timer` | A timer like `vim.uv.new_timer()`. See [Async](#async). |
 | `gpui.system(cmd, opts?, on_exit?) -> obj` | Runs a process off the main thread, like `vim.system`. See [Async](#async). |
 | `gpui.async.run(fn, ...)` | Runs `fn(...)` as a coroutine that can `gpui.async.sleep`, `.system` and `.await`. See [Async](#async). |
+| `gpui.fs.*` | Files and paths, without blocking the UI. See [File system](#file-system). |
 
 `gpui` is also returned by `require("gpui")`.
 
@@ -641,6 +642,98 @@ Calling them outside `gpui.async.run` is an error. An error in the coroutine
 ends it and is printed to stderr with the coroutine's traceback. Don't call
 `coroutine.yield` directly in one: it would never be resumed.
 
+## File system
+
+`gpui.fs` has file operations that don't block the UI, path helpers like
+`vim.fs`, and file watching.
+
+```lua
+-- With a callback, which runs on the main thread:
+gpui.fs.readdir("/usr/share", { hidden = false }, function(err, entries)
+  if err then status = err.message else files = entries end
+end)
+
+-- Without one, inside gpui.async.run: yields, and returns result, err.
+gpui.async.run(function()
+  local text, err = gpui.fs.read(gpui.fs.normalize("~/.zshrc"))
+  if not text then
+    status = err.code == "ENOENT" and "No such file" or tostring(err)
+    return
+  end
+  assert(gpui.fs.write("/tmp/copy", text))
+end)
+
+-- Blocking, for small things such as a config file at startup:
+local text, err = gpui.fs.read_sync("settings.json")
+```
+
+**Operations.** They run on a background thread. The callback is always the
+last argument, and `opts` can be left out. It follows the
+[re-rendering rule](#async) of async callbacks; in a component, pass
+`self:wrap(fn)`. Calling one without a callback outside `gpui.async.run` is an
+error. Each has a `_sync` form (`gpui.fs.stat_sync(path, opts?)`), which blocks
+the UI and returns `result, err`.
+
+| Lua | Result |
+| --- | --- |
+| `gpui.fs.readdir(path, opts?, cb?)` | A list of `{ name, type, size, mtime, is_symlink }`, sorted by name (in byte order). `hidden = false` leaves out names that start with a dot. `follow = true` describes links by what they point to. |
+| `gpui.fs.stat(path, opts?, cb?)` | `{ type, size, mtime, mode, is_symlink, link_target? }`. Describes what a link points to; `follow = false` describes the link itself. |
+| `gpui.fs.read(path, opts?, cb?)` | The content, a string. With `max_bytes = n` it reads at most `n` bytes. A third value, `truncated`, says whether there is more: `cb(err, data, truncated)`, or `data, err, truncated`. |
+| `gpui.fs.write(path, data, cb?)` | `true`. Creates the file or replaces its content. |
+| `gpui.fs.mkdir(path, opts?, cb?)` | `true`. `parents = true` creates missing parents too, and accepts a directory that exists. |
+| `gpui.fs.remove(path, opts?, cb?)` | `true`. Removes a file, a link (never what it points to) or an empty directory. `recursive = true` removes a directory with everything in it. |
+
+`type` is `"file"`, `"directory"`, `"link"`, `"fifo"`, `"socket"`, `"char"`,
+`"block"` or `"unknown"`. A broken link is always a `"link"`. `mtime` is in
+seconds since 1970, with a fraction, and `mode` holds the permission bits
+(`("%o"):format(mode)`). `size` and `mtime` of a directory entry are `nil` if
+the entry can't be examined.
+
+- Paths are used as they are: only `normalize` and `abspath` expand `~`.
+  Relative paths start at the process's working directory.
+- Names are the bytes on disk, which may not be valid UTF-8.
+- Operations that run at the same time finish in any order. Wait for one
+  before you start another that depends on it.
+- Quitting doesn't wait for operations. Save with `write_sync` before
+  `gpui.api.quit()`.
+- Reading a fifo waits for a writer, and keeps a background thread busy
+  until there is one.
+
+**Errors.** A failure is never raised. It is a table
+`{ code, message, path }`: `code` is the errno name (`"ENOENT"`, `"EACCES"`,
+`"EEXIST"`, `"ENOTDIR"`, `"EISDIR"`, `"ENOTEMPTY"`, ..., or `"UNKNOWN"`),
+`path` the path you passed. `tostring(err)` gives
+`ENOENT: No such file or directory: /path`. Wrong arguments and unknown
+options are mistakes in the program, so they do raise an error.
+
+**Paths.** These work on the text only, except `root`, which looks for files
+(and blocks).
+
+| Lua | |
+| --- | --- |
+| `gpui.fs.joinpath(...)` | Joins with `/`, leaving out empty parts and doubled slashes. |
+| `gpui.fs.dirname(path)`, `basename(path)` | `"/a"` and `"b"` for `"/a/b"`. As in the shell, and unlike `vim.fs`, a trailing slash doesn't count: `basename("/a/b/")` is `"b"`. |
+| `gpui.fs.normalize(path)` | Expands a leading `~`, and resolves `.`, `..` and doubled slashes. |
+| `gpui.fs.abspath(path, base?)` | The same, made absolute from `base` (default: the working directory). |
+| `gpui.fs.parents(path)` | A list of the directories above `path`, the nearest first. |
+| `gpui.fs.root(path, markers)` | The nearest directory, from `path` up, that contains one of `markers` (a name or a list, such as `{ ".git", "init.lua" }`), or `nil`. |
+
+**Watching.** `gpui.fs.watch(path, opts?, callback)` calls `callback(paths)`
+with a list of changed paths, until `handle:close()`:
+
+```lua
+local watch, err = gpui.fs.watch(dir, function(paths) refresh() end)
+```
+
+It returns `nil, err` if `path` can't be watched. A directory is watched
+with its direct entries, or with everything below it if `recursive = true`.
+Changes that follow each other closely come in one call, at least once a
+second. The callback isn't told what happened to a path, and may get a few
+changes from just before the watch started, so look at the files again. Many
+editors replace a file when they save it, which can end the watch of a single
+file: watch its directory instead. In a component, close it with
+`self:on_cleanup(function() watch:close() end)`.
+
 ## Hot reload
 
 Edit Lua code and see the change in the running app:
@@ -755,7 +848,7 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async` and
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs` and
 `gpui.keymap` must be declared there. Declare new API in `types/gpui.lua` when
 you add it.
 

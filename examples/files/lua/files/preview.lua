@@ -7,12 +7,12 @@ local listing = require("files.listing")
 local theme = require("files.theme")
 
 local MAX_LINES, MAX_BYTES, MAX_COLUMNS = 200, 64 * 1024, 500
-local DELAY = 60   -- ms, so that holding "j" doesn't start a process per row
+local DELAY = 60   -- ms, so that holding "j" doesn't read a file per row
 
---- The first lines of `data`, ready to show. Returns nil for binary data.
-local function to_lines(data)
+--- The first lines of `data`, ready to show, and whether there is more.
+--- `cut`: `data` is not the whole file. Returns nil for binary data.
+local function to_lines(data, cut)
   if data:find("\0", 1, true) then return nil end
-  local cut = #data == MAX_BYTES
   if cut then data = data:match("^(.*\n)") or data end    -- drop the partial last line
   if data ~= "" and data:sub(-1) ~= "\n" then data = data .. "\n" end
   local lines = {}
@@ -78,30 +78,25 @@ local function info_body(self, props)
   })
 end
 
---- Runs `cmd` for as long as the component lives.
-local function run(self, cmd, on_exit)
+--- Asks `file` what a binary file is, for as long as the component lives.
+local function describe(self)
   -- self:wrap re-renders this pane only; a coroutine would re-render the window.
-  local process = gpui.system(cmd, { timeout = 10000 }, self:wrap(on_exit))
+  local process = gpui.system({ "file", "-b", self.props.path }, { timeout = 10000 }, self:wrap(function(result)
+    if result.code == 0 then self.description = fs.utf8(result.stdout):match("^[^\n]*") end
+    self.ready = true
+  end))
   self:on_cleanup(function() process:kill() end)
 end
 
-local function describe(self)
-  run(self, { "file", "-b", self.props.path }, function(result)
-    if result.code == 0 then self.description = fs.utf8(result.stdout):match("^[^\n]*") end
-    self.ready = true
-  end)
-end
-
 local function read(self)
-  run(self, { "head", "-c", tostring(MAX_BYTES), self.props.path }, function(result)
-    if result.code == 0 then self.lines, self.cut = to_lines(result.stdout) end
-    if self.lines then
-      self.ready = true
-    else
-      self.description = result.code ~= 0 and "Can't be read" or nil
-      if self.description then self.ready = true else describe(self) end
+  gpui.fs.read(self.props.path, { max_bytes = MAX_BYTES }, self:wrap(function(err, data, truncated)
+    if err then
+      self.ready, self.description = true, "Can't be read"
+      return
     end
-  end)
+    self.lines, self.cut = to_lines(data, truncated)
+    if self.lines then self.ready = true else describe(self) end
+  end))
 end
 
 --- props: `entry`, `dir` and `path`. They never change in an instance.
