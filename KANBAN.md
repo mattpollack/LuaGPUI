@@ -23,12 +23,12 @@ the block is lifted.
 ## Backlog
 
 ## In Progress
-- [ ] **T-037** LuaGPUI: layout primitives for composing elements (row, column, grid, overlay, spacer, ...)
-  Asked for by the person (Q-5). Small functions in `gpui.ui` with consistent options for spacing and alignment, instead of flex style keys.
 
 ## Review
 
 ## Done
+- [x] **T-037** LuaGPUI: layout primitives for composing elements (row, column, grid, overlay, spacer, ...)
+  Also `scroll`, `center`, `expand` and `divider` in `gpui.ui`, with the same options everywhere; README "Layout", examples/layout.lua (a small mail app). 12% less work per frame than divs with style tables, 13% more than prepared styles. Not included: grids that choose their number of columns by the width. Done 2026-12-22.
 - [x] **T-036** LuaGPUI: fix a rare LuaJIT crash on Apple Silicon
   A bug in LuaJIT itself (also in its newest version): a write to a wrong address in compiled Lua code. Fixed in our copy, vendor/luajit-src; a test crashes without the fix. Rust apps that embed LuaGPUI need two lines in their Cargo.toml (README, Embedding). Report for LuaJIT written for the person to post (Product tab). Done 2026-12-22.
 - [x] **T-035** LuaGPUI widgets 2: tabs, table, split panes, dropdown, context menu, dialog

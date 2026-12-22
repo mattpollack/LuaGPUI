@@ -969,8 +969,8 @@ Things to know:
 - For what floats over other elements, use [popups](#popups) and [dialogs](#dialog), and
   [split panes](#split-panes) where the user moves the border.
 
-They cost about as much as a `div` with a [`gpui.style`](#shared-styles), and less than one
-with a style table. Use `div` for anything else, such as absolute positions; both mix freely.
+They cost less than a `div` with a style table, and a little more than one with a prepared
+[`gpui.style`](#shared-styles) (see [docs/perf.md](docs/perf.md)). Use `div` for anything else, such as absolute positions; both mix freely.
 `examples/layout.lua` shows them all.
 
 ## Widgets

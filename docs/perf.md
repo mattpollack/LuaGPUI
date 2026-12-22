@@ -211,6 +211,23 @@ all its options in every frame, so one with hundreds of them costs more.
 Frames without these cost what they did: `frame/lua/1000` 17,319k,
 `frame/lua_prestyled/1000` 15,480k, `frame/lua_kept/1000` 8,762k, `list/lua` 4,739k.
 
+### Layout elements (T-037)
+
+1,000 rows in a column, each with a growing column, a spacer and a text (`1000_layout`):
+with `gpui.ui.row` and the others, and as `div`s that do the same. One run on a busy
+machine:
+
+| | whole frame, k instr. | of which Lua `render` | allocations in the frame |
+| --- | ---: | ---: | ---: |
+| `gpui.ui.row`, `column`, `spacer` | 71,161 | 30,690 | 32,043 |
+| `div`s with style tables | 80,964 | 40,433 | 37,042 |
+| `div`s with styles from `gpui.style` | 62,771 | 22,493 | 25,041 |
+
+They take 12% less than style tables in `render`, and 13% more than styles prepared by hand:
+about 4k instructions for each `row` or `column` (a `spacer()` is always the same element).
+That goes into reading the options, a table for those of the element, and one more where the
+app adds a `style`.
+
 ## Top costs
 
 From `sample` on `frame/lua/1000` (shares of the main thread's time):
