@@ -161,7 +161,11 @@ fn check_renders(cx: &mut Cx, rt: &Runtime, expected: i64, iteration: &mut dyn F
 
 /// a. Calling the Lua render function, which builds the description tree.
 fn lua_tree(c: &mut C) {
-    for (group, function) in [("lua_tree", "tree"), ("lua_tables_only", "tables_only")] {
+    for (group, function) in [
+        ("lua_tree", "tree"),
+        ("lua_tree_prestyled", "prestyled_tree"),
+        ("lua_tables_only", "tables_only"),
+    ] {
         for n in SIZES {
             bench(c, &format!("{group}/{n}"), |cx| {
                 let rt = runtime(cx);
@@ -207,9 +211,14 @@ fn frame(c: &mut C) {
             redraw(open_rust(cx, TreeView { n }).0)
         });
         let fresh = format!("function() return tree({n}) end");
+        let prestyled = format!("function() return prestyled_tree({n}) end");
         // Lua returns one description every time: a frame without `lua_tree`.
         let kept = format!("(function(t) return function() return t end end)(tree({n}))");
-        for (name, render) in [("lua", fresh), ("lua_kept", kept)] {
+        for (name, render) in [
+            ("lua", fresh),
+            ("lua_prestyled", prestyled),
+            ("lua_kept", kept),
+        ] {
             bench(c, &format!("frame/{name}/{n}"), |cx| {
                 let (rt, windows) = open_lua(cx, 1, &render);
                 let mut iteration = redraw(lua_view(cx, windows[0]));
@@ -354,7 +363,15 @@ fn counters(c: &mut C) {
 
 /// The pieces of `lua_tree`, 1,000 of each per iteration.
 fn parts(c: &mut C) {
-    for name in ["div_empty", "div_opts", "div_child", "div_style7"] {
+    for name in [
+        "div_empty",
+        "div_opts",
+        "div_child",
+        "div_style7",
+        "div_animated7",
+        "div_prestyled7",
+        "div_composed",
+    ] {
         bench(c, &format!("parts/1000x_{name}"), |cx| {
             let rt = runtime(cx);
             let parts: Table = rt.lua().globals().get("parts").unwrap();
