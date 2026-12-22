@@ -21,10 +21,8 @@ the block is lifted.
 -->
 
 ## Backlog
-- [~] **T-002** Choose the Lua runtime and API style for LuaGPUI
-  Blocked: waiting on the person's answers Q-1 and Q-2 (LuaJIT vs Lua 5.4 vs Luau via mlua; declarative tables vs fluent builder API).
 - [ ] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
-  Mirror gpui's Styled/ParentElement API so gpui docs carry over.
+  Table-based opts (Neovim style), style keys named after gpui's Styled methods so gpui docs carry over.
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
 - [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
 - [ ] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
@@ -43,10 +41,12 @@ the block is lifted.
   Research (2026-12-22): crates.io has gpui 0.2.2 (pre-1.0, breaking changes; pin exactly), newer snapshots as gpui-pre 0.3.x / community fork gpui-ce. mlua 0.12.x; use its `vendored` feature so no system Lua is needed. No existing gpui↔Lua binding found.
 - [ ] **T-004** Spike: open a gpui window and render text from a Lua script
   Proves the core model: one Lua state on gpui's main thread, Lua render fn → gpui element tree each frame.
-  Worker luagpui-scaffold-lua-ren-0649 (branch work/luagpui-scaffold-lua-ren-0649) doing T-003+T-004; LuaJIT as tentative default pending Q-1.
+  Worker luagpui-scaffold-lua-ren-0649 (branch work/luagpui-scaffold-lua-ren-0649) doing T-003+T-004; LuaJIT + Neovim-style API (T-002).
 
 ## Review
 
 ## Done
+- [x] **T-002** Choose the Lua runtime and API style for LuaGPUI
+  Person (2026-12-22): LuaJIT; API modeled on Neovim's Lua API (global `gpui` like `vim`, gpui.api/keymap/schedule, opts tables, init.lua + lua/ runtime path). Element trees: table-based gpui.ui.div(opts, children) (lead's call; Neovim has no UI tree).
 - [x] **T-001** Install the Rust toolchain on this Mac (LuaGPUI needs cargo)
   rustup stable 1.100.1 in ~/.cargo (2026-12-22). Shells need ~/.cargo/bin on PATH.
