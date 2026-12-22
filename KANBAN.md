@@ -30,14 +30,14 @@ the block is lifted.
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
-- [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
-  Worker luagpui-luals-type-annot-9c8a (Sonnet): types/gpui.lua meta file, .luarc.json, drift tests vs style.rs and gpui.api.
 - [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
   Worker luagpui-mouse-keyboard-f-4da6: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
 
 ## Review
 
 ## Done
+- [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
+  types/gpui.lua (style block generated from style.rs; tests check style keys and gpui.api/ui/uv/async both ways), .luarc.json, luagpui --types-path. Not checked by lua-language-server (not installed). Merged 2026-12-22.
 - [x] **T-008** Async from Lua: timers and background tasks via gpui executors + Lua coroutines
   gpui.uv.new_timer, gpui.system (vim.system-like, std threads → main thread via channel), gpui.async.run/sleep/system/await; all Lua windows re-render after async callbacks. Merged 2026-12-22.
 - [x] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
