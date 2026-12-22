@@ -18,7 +18,7 @@ use gpui::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, ElementId, Empty, Entity,
     FocusHandle, Img, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, StyledText,
-    UniformListScrollHandle, WeakEntity, Window, div, img, rgb, svg,
+    UniformListScrollHandle, WeakEntity, Window, div, img, svg,
 };
 use mlua::{Function, Table, Value};
 
@@ -34,6 +34,7 @@ use crate::overlay;
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
 use crate::style::State;
+use crate::theme::{self, Builtin, Palette};
 
 /// Components can contain themselves; deeper than this, it is a mistake (and
 /// would overflow the stack).
@@ -436,6 +437,7 @@ impl LuaView {
     ) -> Vec<AnyElement> {
         let view = cx.weak_entity();
         let id = self.id();
+        let palette = self.rt.palette();
         let mut out = Vec::with_capacity(range.len());
         for ix in range {
             // Unlike a running number, stable while scrolling.
@@ -472,14 +474,15 @@ impl LuaView {
                         scrolls: Vec::new(),
                         probe: None,
                         kept: &mut self.kept,
+                        palette: palette.clone(),
                         window: &mut *window,
                         cx,
                     };
                     builder.build_node(&node)
                 }),
-                Err(e) => Some(rows.error(ix, &e)),
+                Err(e) => Some(rows.error(ix, &e, &palette)),
             };
-            out.push(rows.wrap(ix, content));
+            out.push(rows.wrap(ix, content, &palette));
         }
         self.flush_later(cx);
         out
@@ -570,6 +573,7 @@ impl Render for LuaView {
             // for the focus.
             cx.defer_in(window, Self::after_draw);
         }
+        let palette = self.rt.palette();
         let element = match output {
             Ok(node) => {
                 if self.kept.begin_frame() {
@@ -589,6 +593,7 @@ impl Render for LuaView {
                     scrolls: Vec::new(),
                     probe: None,
                     kept: &mut self.kept,
+                    palette: palette.clone(),
                     window,
                     cx,
                 };
@@ -597,12 +602,16 @@ impl Render for LuaView {
                     None => div().into_any_element(),
                 }
             }
-            Err(e) if is_window => error_element(e).size_full().p_4().into_any_element(),
-            Err(e) => error_element(e).p_2().into_any_element(),
+            Err(e) if is_window => error_element(e, &palette)
+                .size_full()
+                .p_4()
+                .into_any_element(),
+            Err(e) => error_element(e, &palette).p_2().into_any_element(),
         };
         self.flush_later(cx);
         if is_window {
-            overlay::over(crate::reload::with_error(&self.rt.lua, element), overlay)
+            let element = crate::reload::with_error(&self.rt.lua, element, &palette);
+            theme::base(overlay::over(element, overlay), &palette, true)
         } else if self.boxed {
             // gpui lays a cached view out as a root, which has no parent to fill.
             div().size_full().child(element).into_any_element()
@@ -652,6 +661,7 @@ struct Builder<'a> {
     /// What [`Self::scroll_probe`] made for the element about to be finished.
     probe: Option<Rc<Cell<Bounds<Pixels>>>>,
     kept: &'a mut Kept,
+    palette: Rc<Palette>,
     window: &'a mut Window,
     cx: &'a mut App,
 }
@@ -692,11 +702,16 @@ impl Builder<'_> {
                     None => self.finish(el, desc),
                 }
             }
-            Content::Text { text, highlights } => {
+            Content::Text {
+                text,
+                highlights,
+                themed,
+            } => {
                 let el = if highlights.is_empty() {
                     div().child(text.clone())
                 } else {
-                    div().child(StyledText::new(text.clone()).with_highlights(highlights.clone()))
+                    let highlights = theme::highlights(highlights, themed, &self.palette);
+                    div().child(StyledText::new(text.clone()).with_highlights(highlights))
                 };
                 self.finish(el, desc)
             }
@@ -857,7 +872,9 @@ impl Builder<'_> {
                 report_error(&format!("component {label}"), &rt_err(problem.clone()));
             }
             let message = format!("component {label}: {problem}");
-            return error_element(message.into()).p_2().into_any_element();
+            return error_element(message.into(), &self.palette)
+                .p_2()
+                .into_any_element();
         }
         let view = self.kept.components.claim(&id, || {
             component::create(&self.rt, self.win, self.depth + 1, desc, self.cx)
@@ -970,14 +987,14 @@ impl Builder<'_> {
 
     /// The part of [`Self::finish`] that works without an id.
     fn decorate<E: Styled + InteractiveElement>(&self, el: E, desc: &ElementDesc) -> E {
-        let mut el = desc.style.apply(el);
+        let mut el = desc.style.apply(el, &self.palette);
         #[cfg(test)]
         if let Some(id) = &desc.id {
             let id = id.clone();
             el = el.debug_selector(|| id); // for `debug_bounds`
         }
         if desc.style.has(State::Hover) {
-            el = el.hover(|s| desc.style.refined(State::Hover, s));
+            el = el.hover(|s| desc.style.refined(State::Hover, s, &self.palette));
         }
         if let Some(context) = &desc.key_context {
             el = el.key_context(context.clone());
@@ -1046,7 +1063,7 @@ impl Builder<'_> {
                 });
             }
             if desc.style.has(State::Focus) {
-                el = el.focus(|s| desc.style.refined(State::Focus, s));
+                el = el.focus(|s| desc.style.refined(State::Focus, s, &self.palette));
             }
         }
         let mut el = el.id(id);
@@ -1054,7 +1071,7 @@ impl Builder<'_> {
             el = el.track_scroll(handle);
         }
         if desc.style.has(State::Active) {
-            el = el.active(|s| desc.style.refined(State::Active, s));
+            el = el.active(|s| desc.style.refined(State::Active, s, &self.palette));
         }
         if let Some(on_click) = &desc.on_click {
             let listener = self.listener(desc, "on_click", on_click, events::click);
@@ -1167,7 +1184,8 @@ impl Render for DragPreview {
         if self.kept.begin_frame() {
             cx.defer_in(window, |this, _, _| this.kept.end_frame());
         }
-        Builder {
+        let palette = self.rt.palette();
+        let preview = Builder {
             rt: self.rt.clone(),
             view: self.view.clone(),
             win: None,
@@ -1181,10 +1199,13 @@ impl Render for DragPreview {
             scrolls: Vec::new(),
             probe: None,
             kept: &mut self.kept,
+            palette: palette.clone(),
             window,
             cx,
         }
-        .build_node(node)
+        .build_node(node);
+        // It is drawn outside of the window's element.
+        theme::base(preview, &palette, false)
     }
 }
 
@@ -1230,10 +1251,10 @@ fn once(el: AnyElement) -> impl Fn() -> AnyElement {
     move || el.take().unwrap_or_else(|| Empty.into_any_element())
 }
 
-fn error_element(message: SharedString) -> Div {
+fn error_element(message: SharedString, palette: &Palette) -> Div {
     div()
-        .bg(rgb(0x2b0d0d))
-        .text_color(rgb(0xff8080))
+        .bg(palette.get(Builtin::ErrorSurface))
+        .text_color(palette.get(Builtin::Error))
         .child("Lua error (see stderr):")
         .child(message)
 }

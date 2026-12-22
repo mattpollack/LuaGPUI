@@ -26,7 +26,11 @@ use crate::runtime::{Runtime, report_error};
 /// Fired after files were reloaded. `data`: `{ files, modules }`.
 pub(crate) const LUA_RELOAD: &str = "LuaReload";
 
-const EVENTS: &[&str] = &[LUA_RELOAD];
+/// Fired after the appearance, the theme or a color changed. `data`:
+/// `{ appearance, theme }`.
+pub(crate) const THEME_CHANGED: &str = "ThemeChanged";
+
+const EVENTS: &[&str] = &[LUA_RELOAD, THEME_CHANGED];
 
 struct Autocmd {
     event: &'static str,

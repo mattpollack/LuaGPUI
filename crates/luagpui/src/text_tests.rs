@@ -39,7 +39,10 @@ fn invalid_utf8_is_replaced_in_elements() {
     }
     for src in ["bad", "{ bad }", "{ { bad, color = 0xff0000 } }"] {
         let el = element(&rt, &format!("return gpui.ui.text({src})"));
-        let Content::Text { text, highlights } = &el.0.content else {
+        let Content::Text {
+            text, highlights, ..
+        } = &el.0.content
+        else {
             panic!("not a text");
         };
         assert_eq!(text, FIXED, "{src}");

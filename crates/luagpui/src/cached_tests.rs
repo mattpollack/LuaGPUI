@@ -64,7 +64,7 @@ fn scene(vcx: &mut VisualTestContext) -> String {
 
 /// The frame on screen is the same as one drawn from scratch.
 #[track_caller]
-fn check(vcx: &mut VisualTestContext) {
+pub(crate) fn check(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
     let shown = scene(vcx);
     vcx.update(|window, _| window.refresh());

@@ -34,6 +34,7 @@ pub mod style;
 pub mod system;
 mod text;
 mod text_layout;
+pub mod theme;
 pub mod timer;
 pub mod view;
 pub mod watch;
@@ -73,6 +74,8 @@ mod style_tests;
 mod tests;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod theme_tests;
 #[cfg(test)]
 mod types_tests;
 #[cfg(test)]

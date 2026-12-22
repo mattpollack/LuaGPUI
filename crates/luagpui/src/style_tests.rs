@@ -5,6 +5,7 @@ use gpui::{Fill, StyleRefinement, TestAppContext, VisualTestContext, rgb};
 use crate::element::Element;
 use crate::runtime::{Runtime, take_reported};
 use crate::style::{State, Style, keys::keys};
+use crate::theme::Palette;
 
 fn rt() -> Runtime {
     Runtime::new(None).unwrap()
@@ -24,12 +25,12 @@ fn error(src: &str) -> String {
 
 fn base(style: &Style) -> StyleRefinement {
     let mut out = StyleRefinement::default();
-    style.refine(&mut out);
+    style.refine(&mut out, &Palette::default());
     out
 }
 
 fn state(style: &Style, state: State) -> StyleRefinement {
-    style.refined(state, StyleRefinement::default())
+    style.refined(state, StyleRefinement::default(), &Palette::default())
 }
 
 fn bg(color: u32) -> Option<Fill> {
