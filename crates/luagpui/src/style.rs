@@ -905,3 +905,79 @@ pub fn parse_color(value: &Value) -> Result<u32, String> {
 fn err(msg: String) -> mlua::Error {
     mlua::Error::RuntimeError(msg)
 }
+
+/// The style keys, by kind, for `types/gpui.lua` (see `types_tests.rs`).
+/// Read from the same tables `parse_style` uses, so a key added there shows
+/// up here.
+#[cfg(test)]
+pub(crate) mod keys {
+    use super::*;
+
+    pub struct Keys {
+        /// Zero-argument flags, including the scroll flags.
+        pub flags: Vec<&'static str>,
+        /// Length keys with the kind of length they accept.
+        pub lengths: Vec<(&'static str, &'static str)>,
+        pub colors: Vec<&'static str>,
+        /// Number keys: `"number"`, `"integer"` or `"font_weight"`.
+        pub numbers: Vec<(&'static str, &'static str)>,
+        pub strings: Vec<&'static str>,
+        /// `(key, allowed names)`.
+        pub choices: Vec<(&'static str, &'static [&'static str])>,
+        /// Every accepted gpui preset name (`p_4`, `m_neg_2`, `rounded_md`).
+        pub presets: Vec<String>,
+    }
+
+    pub fn keys() -> Keys {
+        let mut presets = Vec::new();
+        type Family<'a> = (&'a [&'a str], &'a [(&'a str, Len)]);
+        let families: [Family; 3] = [
+            (BOX_PREFIXES, BOX_SUFFIXES),
+            (CORNER_PREFIXES, CORNER_SUFFIXES),
+            (BORDER_PREFIXES, BORDER_SUFFIXES),
+        ];
+        for (prefixes, suffixes) in families {
+            for prefix in prefixes {
+                for (suffix, _) in suffixes {
+                    for name in [
+                        format!("{prefix}_{suffix}"),
+                        format!("{prefix}_neg_{suffix}"),
+                    ] {
+                        if decode_preset(&name).is_some() {
+                            presets.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        Keys {
+            flags: FLAGS.iter().chain(SCROLL_FLAGS).map(|f| f.0).collect(),
+            lengths: LENGTHS
+                .iter()
+                .map(|(n, k, _)| {
+                    let kind = match k {
+                        LenKind::Any => "any",
+                        LenKind::Definite => "definite",
+                        LenKind::Absolute => "absolute",
+                    };
+                    (*n, kind)
+                })
+                .collect(),
+            colors: COLORS.iter().map(|c| c.0).collect(),
+            numbers: NUMBERS
+                .iter()
+                .map(|(n, k, _)| {
+                    let kind = match k {
+                        NumKind::Float(..) => "number",
+                        NumKind::Int(..) => "integer",
+                        NumKind::FontWeight => "font_weight",
+                    };
+                    (*n, kind)
+                })
+                .collect(),
+            strings: STRINGS.iter().map(|s| s.0).collect(),
+            choices: CHOICES.iter().map(|c| (c.0, c.2)).collect(),
+            presets,
+        }
+    }
+}
