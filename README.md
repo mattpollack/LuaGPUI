@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. Apps follow the system's light or dark appearance with [named colors](#themes). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -77,7 +77,7 @@ and images, uses components for the panes and rows, and keeps its
 state in a [store](#shared-state) in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
 backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
-refreshes.
+refreshes. Its [menu bar](#menus) has the same actions.
 
 The binary is `target/debug/luagpui`:
 
@@ -118,6 +118,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.input_prompt(opts, on_confirm)` | Asks for a line of text, like `vim.ui.input`. |
 | `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
 | `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
+| `gpui.menu.set(menus)`, `.get()`, `.update(id, changes)`, `.default(name?)` | The application's menu bar. See [Menus](#menus). |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.style(style) -> style` | A style that is checked and converted once, to share between elements. See [Shared styles](#shared-styles). |
 | `gpui.theme.*` | Light and dark, and colors with names. See [Themes](#themes). |
@@ -339,7 +340,7 @@ gpui.api.win_set_title(win, "Notes (edited)")
   and answers `nil`.
 
 **Refusing to close.** `on_close_request(win)` runs when the user clicks the
-close button. In event handlers `false` means "don't re-render"; here it means
+close button, or chooses Close or Quit in the [menu bar](#menus). In event handlers `false` means "don't re-render"; here it means
 **"keep the window open"**, and every window re-renders whatever it returns, so a
 question can be shown. Anything else closes the window. So does an error in
 the handler, which is reported: the user could not get rid of the window
@@ -1011,6 +1012,88 @@ move the focus.
 - Bindings work in every window of the app, including a Rust host's own. Every
   Lua window re-renders afterwards, unless `rhs` returns `false`.
 
+## Menus
+
+`gpui.menu` is the application's menu bar. An app that sets none gets a default
+one, with Hide and Quit, an Edit menu for the inputs, and a Window menu. To add
+to it:
+
+```lua
+gpui.menu.set({
+  gpui.menu.default("app"),
+  { label = "File", items = {
+    { label = "New Window", rhs = "NewWindow", keys = "cmd-n" },    -- a user command
+    { label = "Save", rhs = save },                                 -- shows the key bound to `save`
+    "-",                                                            -- a separator
+    { id = "recent", label = "Open Recent", items = {
+      { label = "a.txt", rhs = "Open a.txt" },
+    } },
+  } },
+  gpui.menu.default("edit"),
+  { label = "View", items = {
+    { id = "wrap", label = "Wrap Lines", checked = true, rhs = function(win) toggle_wrap(win) end },
+  } },
+  gpui.menu.default("window"),
+})
+gpui.menu.update("wrap", { checked = false })
+```
+
+| Function | |
+| --- | --- |
+| `gpui.menu.set(menus)` | Replaces the whole menu bar. |
+| `gpui.menu.update(id, changes)` | Changes fields of the item or menu with that `id`: `label`, `rhs`, `keys`, `items`, `checked`, `disabled`. |
+| `gpui.menu.get() -> menus?` | What is set, as new tables that you can change and `set` again. `nil` while `init.lua` runs: the default menus come after it. A plugin that adds a menu starts from `gpui.menu.get() or gpui.menu.default()`. |
+| `gpui.menu.default(name?)` | The default menus as new tables, or one of them: `"app"`, `"edit"` or `"window"`. |
+
+An item has a `label` and one of:
+
+- `rhs`: a function, or a user command with its arguments, as in
+  [key bindings](#key-bindings). A function gets the active window, or `nil`:
+  a menu can be used while no window is open, or all are minimized. Every
+  window re-renders afterwards, unless it returns `false`.
+- `items`: a submenu.
+- `role`: something built in, with a label and a key of its own that you can
+  replace. `"hide"`, `"hide_others"`, `"show_all"`, `"quit"`; `"undo"`, `"redo"`, `"cut"`,
+  `"copy"`, `"paste"`, `"select_all"`, which are greyed out unless an input has
+  the focus; `"minimize"`, `"zoom"`, `"close"` for the active window.
+
+`checked`, `disabled`, `id` and `keys` are optional. A disabled menu has all its
+items greyed out. `false` in a list is skipped, so `cond and { ... }` works.
+Mistakes are errors that name the item: `menus[2].items[3] ("Save")`.
+
+**Shortcuts.** An item shows its `keys`, or else the key of a `"global"` binding
+with the same `rhs` (the same function, or the same command and arguments). That
+follows later calls of `gpui.keymap.set` and `del`.
+
+- *The window comes first.* A key reaches the menu bar only if nothing in the
+  window handled it: no binding, no `on_key_down` that calls
+  `ev:stop_propagation()`, no input that edits with it. So a key never runs both a
+  binding and an item, and your own binding for `cmd-w` or `cmd-c` wins. But an
+  `on_key_down` that acts on `cmd-w` without stopping it also closes the window.
+- An item doesn't show a key that a global binding uses for something else.
+- A binding with a context or with `input = false` is not shown by itself, because
+  the menu would make the key work everywhere. If that is what you want, give the
+  item the same `keys`: the binding runs where it applies, the item elsewhere.
+- `keys` is a single key with `cmd` or `ctrl`, or a function key. Other bindings
+  work, but no menu shows them.
+
+**Close and Quit** ask `on_close_request`, like the window's close button. Quit
+(`cmd-q`) asks the windows one after the other. If one refuses, the app keeps
+running with all its windows, and that window comes to the front. If the user
+then agrees to close it, they have to choose Quit again for the other windows.
+`gpui.api.quit()` asks nobody, and neither do Quit in the Dock and logging out: gpui
+doesn't let an app refuse those.
+
+**Notes.**
+
+- macOS shows the app's name in place of the first menu's label, and adds some
+  items of its own to menus called "Edit" and "Window" (dictation, the open windows).
+- The check marks don't update themselves: call `gpui.menu.update` when the state
+  changes. A change rebuilds the menu bar, so don't do it many times a second.
+- In a Rust app that [embeds](#embedding) LuaGPUI with `attach`, the host's menus
+  stay unless Lua calls `gpui.menu.set`, which replaces all of them.
+- Only macOS shows the menu bar, and only there do its shortcuts work.
+
 ## Command line and pickers
 
 LuaGPUI can draw a command line, a command palette and pickers over any window.
@@ -1421,7 +1504,8 @@ gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
   (`local ui = require("ui")`) don't have to be reloaded: the old table now
   reads and writes the new one, so `ui.view` is the new function.
 - *A window opened with a module's function* (`render = ui.view`) switches to
-  the new module's function of the same name. So does its `on_close_request`.
+  the new module's function of the same name. So do its `on_close_request`, key
+  bindings and menu items.
 - *A saved `init.lua` or plugin* is run again, and its `open_window` calls
   reuse the windows they opened before: the first call made while the file
   loads gets the first window, and so on. The new `render`, `title` and
@@ -1442,7 +1526,7 @@ scroll position. An input's text still changes if the new code passes another
 
 **Side effects.** A reloaded file repeats whatever it does while loading.
 Commands and key bindings (`gpui.keymap.set`) replace the ones of the same name
-or keys, and autocmds that the old version created while loading are removed. A
+or keys, `gpui.menu.set` replaces the menu bar, and autocmds that the old version created while loading are removed. A
 command, binding or theme color that you delete from the file stays until the app restarts. Timers and processes are not stopped, so stop the old ones
 yourself:
 
@@ -1559,7 +1643,8 @@ let host = Host::new()
 Then use it one of two ways:
 
 - **As the whole app.** `host.run()` starts gpui, runs `init.lua` and the
-  plugins, and quits when the last window closes. The `luagpui` binary is
+  plugins, and quits when the last window closes. It has the default
+  [menus](#menus) if Lua sets none. The `luagpui` binary is
   `Host::new().init(script).run()`.
 - **Inside a gpui app you already run.** `host.attach(cx)` builds the runtime
   in your `App`, runs `init.lua` and the plugins, and returns a

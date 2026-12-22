@@ -6,7 +6,7 @@
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
 -- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.theme,
--- gpui.keymap, gpui.cmdline and gpui.palette are checked against the runtime too.
+-- gpui.keymap, gpui.menu, gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -21,6 +21,7 @@
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
+---@field menu gpui.menu
 ---@field cmdline gpui.cmdline
 ---@field palette gpui.palette
 gpui = {}
@@ -4487,6 +4488,70 @@ function gpui.keymap.del(context, keys) end
 ---The bindings, in the order they were set.
 ---@return gpui.KeymapInfo[]
 function gpui.keymap.list() end
+
+-- ===========================================================================
+-- gpui.menu
+-- ===========================================================================
+
+---What an item does without any Lua code.
+---@alias gpui.MenuRole "hide"|"hide_others"|"show_all"|"quit"|"undo"|"redo"|"cut"|"copy"|"paste"|"select_all"|"minimize"|"zoom"|"close"
+
+---An item needs `rhs`, `items` (a submenu) or `role`.
+---@class gpui.MenuItem
+---@field label string? Required without a `role`, which has one of its own.
+---A function that gets the active window (`nil` if there is none), or a user
+---command with its arguments, as in `gpui.keymap.set`. Every window re-renders
+---afterwards, unless it returns `false`.
+---@field rhs (fun(win: gpui.WindowId?): any)|string|nil
+---@field items (gpui.MenuItem|"-"|false)[]? `"-"` is a separator; `false` is skipped.
+---@field role gpui.MenuRole?
+---The shortcut: one key with cmd or ctrl, or a function key. Default: that of a
+---global key binding with the same `rhs`.
+---@field keys string?
+---@field id string|integer|nil For `gpui.menu.update`.
+---@field checked boolean?
+---@field disabled boolean? Greyed out; in a menu with `items`, all of them.
+
+---A menu of the menu bar.
+---@class gpui.Menu
+---@field label string macOS shows the app's name instead of that of the first menu.
+---@field items (gpui.MenuItem|"-"|false)[]
+---@field id string|integer|nil
+---@field disabled boolean?
+
+---What `gpui.menu.update` can change.
+---@class gpui.MenuChanges
+---@field label string?
+---@field rhs (fun(win: gpui.WindowId?): any)|string|nil
+---@field items (gpui.MenuItem|"-"|false)[]?
+---@field keys string?
+---@field checked boolean?
+---@field disabled boolean?
+
+---The application's menu bar.
+---@class gpui.menu
+gpui.menu = {}
+
+---Replaces the menu bar.
+---@param menus (gpui.Menu|false)[]
+function gpui.menu.set(menus) end
+
+---The menus that are set, as new tables. `nil` if there are none, as while
+---`init.lua` runs: the default menus come after it.
+---@return gpui.Menu[]?
+function gpui.menu.get() end
+
+---Changes some fields of the item (or menu) with this `id`. An error if there
+---is none.
+---@param id string|integer
+---@param changes gpui.MenuChanges
+function gpui.menu.update(id, changes) end
+
+---The default menus, as new tables to change and pass to `set`; or just one.
+---@overload fun(): gpui.Menu[]
+---@param name "app"|"edit"|"window"
+---@return gpui.Menu
+function gpui.menu.default(name) end
 
 -- ===========================================================================
 -- gpui.cmdline and gpui.palette
