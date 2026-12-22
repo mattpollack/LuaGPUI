@@ -56,6 +56,7 @@ cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, ke
 cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on their own
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
+cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur, a multi-line input
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
@@ -106,7 +107,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
 | `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `fallback`, `loading`, `on_error` (see [Images](#images)), the [element options](#events). |
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
-| `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
+| `gpui.ui.input(opts?) -> element` | A text field, of one or more lines. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
@@ -407,13 +408,39 @@ options, besides `style`:
 | `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
 | `focusable` | `true`: the element can have keyboard focus. |
+| `tab_index`, `tab_stop` | The place in the [tab order](#events) (an integer, default 0), and `false` to leave the element out of it. `tab_index` makes the element `focusable`. |
+| `on_focus(ev)`, `on_blur(ev)` | The element itself (not one inside it) got or lost keyboard focus. For an input, `ev.value` is its text. |
 | `on_key_down(ev)`, `on_key_up(ev)` | `key, key_char, modifiers, is_held`. `key` is named as in key bindings (`"a"`, `"enter"`); `key_char` is the text it types, or `nil`; `is_held` is `true` for key repeats. |
 | `key_context` | Names this part of the window for [key bindings](#key-bindings). |
 
 `x` and `y` are pixels from the window's top left corner. `button` is
 `"left"`, `"right"`, `"middle"`, `"back"` or `"forward"`. `modifiers` is
 `{ shift, ctrl, alt, cmd, fn }`, all booleans (`platform` is the same as
-`cmd`). Events bubble: nested elements' handlers all run, innermost first.
+`cmd`).
+
+**Bubbling.** By default, an event goes to the innermost element that has a
+handler for it, and then to all the elements around it. As in the DOM,
+`ev:stop_propagation()` ends that:
+
+```lua
+gpui.ui.div({ on_click = function() open(item) end }, {
+  gpui.ui.div({ on_click = function(ev) ev:stop_propagation(); delete(item) end }, { "x" }),
+})
+```
+
+`on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_scroll_wheel`,
+`on_key_down` and `on_key_up` have it. The other events don't bubble; a drop
+goes to the innermost element with `on_drop`. Stopping an event also keeps gpui
+and the input from acting on it:
+
+- `on_mouse_down`: the elements around this one are neither focused nor clicked.
+  This one still is.
+- `on_scroll_wheel`: the elements around this one don't scroll.
+- `on_key_down`: tab doesn't move the focus, and in an input's own handler, the
+  input doesn't get the key. Key bindings run before `on_key_down`, so it can't
+  stop those.
+- `on_click` comes before `on_mouse_up`, because both are the release of the
+  button. Stopping it skips `on_mouse_up`, on the same element too.
 
 **Re-rendering.** The window re-renders after a handler runs, unless the
 handler returns `false`. Do that in frequent events that changed nothing:
@@ -434,10 +461,12 @@ the exception: its return value is the drag's value, and it always re-renders.
 
 **Focus.** Keys go to the focused element, then to its ancestors. With nothing
 focused, no element gets them, not even the window's root. Clicking a
-`focusable` element focuses it, and so does `gpui.api.focus(win, id)`, which
-takes effect with the next render: it may be called right after `open_window`,
-or together with the state change that makes the element appear. Focus follows
-the element's `id`, and is lost when a render leaves the element out.
+`focusable` element focuses it, and so does `gpui.api.focus(win, id)`. The very
+next key already goes to the new element. If the window doesn't show the
+element yet, it gets the focus with the next render, so `focus` may be called
+right after `open_window`, or together with the state change that makes the
+element appear. Focus follows the element's `id`, and is lost when a render
+leaves the element out.
 
 ```lua
 gpui.ui.div({ id = "name", focusable = true,
@@ -447,6 +476,20 @@ gpui.ui.div({ id = "name", focusable = true,
     elseif ev.key_char and not ev.modifiers.cmd then name = name .. ev.key_char end
   end }, { name })
 ```
+
+**Tab order.** Tab and shift-tab move the focus through the window's
+`focusable` elements and inputs, and around at the ends; with nothing focused,
+to the first or last one. The order is that of the tree. `tab_index` changes
+it: elements with a lower number come first, negative ones included (unlike in
+HTML), and equal numbers keep the order of the tree. With `tab_stop = false`,
+tab skips an element, but it can still be clicked and focused. In a list, only
+the visible rows take part. A key binding of `tab` wins, and so does an
+`on_key_down` that stops the event.
+
+**Focus events.** When the focus moves, `on_blur` of the old element runs before
+`on_focus` of the new one, both after the next frame is drawn. An element that a
+render leaves out gets its `on_blur` too. When the window stops being the active
+one, the focused element gets `on_blur`, and `on_focus` when it is active again.
 
 ## Text input
 
@@ -461,15 +504,17 @@ gpui.ui.input({
 })
 ```
 
-`gpui.ui.input(opts)` is a single-line text field. It takes the
-[element options](#events), and:
+`gpui.ui.input(opts)` is a text field, of one line unless `multiline = true`. It
+takes the [element options](#events), and:
 
 | Option | |
 | --- | --- |
 | `value` | The text (a string or number), see below. |
 | `placeholder` | Shown, dimmed, while the input is empty. |
 | `on_change(ev)` | The user edited the text. `ev.value` is the new text. |
-| `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. |
+| `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. With `multiline`, it is cmd-enter (ctrl-enter outside macOS). |
+| `multiline` | `true`: the text can have more than one line, see below. |
+| `rows` | The height of a `multiline` input, in lines of text. Default 3. |
 
 **Who holds the text.** The input does, for as long as renders include its
 `id`. `value` is the initial text. After that, a `value` that differs from the
@@ -487,17 +532,39 @@ Passing the previous `value` again doesn't undo the edit, since it isn't new.
 `gpui.api.get_value(win, id)` returns the text, or `nil` if the latest render
 had no such input. `gpui.api.set_value(win, id, text)` replaces it. Neither
 `set_value` nor `value` calls `on_change`. Like `focus`, `set_value` works on
-an input that the next render adds. Line breaks become spaces.
+an input that the next render adds. Tabs become spaces, and so do line breaks,
+except in a `multiline` input.
+
+**More lines.** In a `multiline` input, enter adds a line, and long lines wrap.
+It is `rows` lines high, or as high as its `style` says (`h`, `flex_1`), and
+scrolls when the text is longer. Up and down move between the lines, and page
+up and page down by a page; past the first or last line they go to the start or
+end of the text. Home and end go to the edges of the line, and with ctrl (or
+cmd-up and cmd-down on macOS) to those of the text.
+
+```lua
+gpui.ui.input({ id = "notes", multiline = true, rows = 5, style = { w = "full" },
+                on_submit = function(ev) save(ev.value) end })
+```
+
+**Undo.** `cmd-z` undoes and `cmd-shift-z` redoes the user's edits (ctrl outside
+macOS, where `ctrl-y` also redoes), and both call `on_change`. What is typed, or
+deleted, in one go is one step; moving the cursor or a pause of a second starts
+the next. Text that Lua sets (`set_value`, or a different `value`) ends the
+history, so undo never brings back another document's text. Echoing `ev.value`
+back as `value` doesn't.
 
 **Keys.** Typing (with input methods), arrows, home and end, backspace and
 delete, all with shift to select; `cmd-a`, `cmd-c`, `cmd-x`, `cmd-v` (ctrl
 outside macOS); by word with alt (ctrl outside macOS); and on macOS, to the
 edge with cmd, `ctrl-a` and `ctrl-e`. Drag to select, double-click for a word,
-triple-click for everything. There is no undo.
+triple-click for the line.
 
 An input is always `focusable`; `gpui.api.focus(win, id)` puts the cursor in
 it. The keys it handles don't reach its ancestors' `on_key_down`, but its own
-`on_key_down` sees them. All others, up and down included, bubble. The text
+`on_key_down` sees them, and can keep them from the input with
+`ev:stop_propagation()`. All others bubble, up and down included unless the
+input is `multiline`. The text
 takes the input's text styles. An input has no width of its own: give it `w` or
 `flex_1` in a flex row.
 
@@ -567,7 +634,8 @@ gpui.keymap.list()   -- { { context, keys, rhs, desc }, ... }
 - Setting the same context and keys again replaces the binding. `del` of a
   binding that doesn't exist is an error.
 - A binding with a context beats a global one, and an inner context beats an
-  outer one. A bound key does not reach `on_key_down`.
+  outer one. A bound key does not reach `on_key_down`, nor does a bound `tab`
+move the focus.
 - If a binding is also the start of a longer one, it runs after a second
   without the next key.
 - Bindings work in every window of the app, including a Rust host's own. Every
@@ -994,6 +1062,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
