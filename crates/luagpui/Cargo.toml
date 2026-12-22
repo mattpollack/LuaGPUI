@@ -16,6 +16,8 @@ luajit = ["mlua/luajit"]
 gpui.workspace = true
 gpui_platform.workspace = true
 mlua.workspace = true
+# Channel from process threads to the main thread (already a gpui dependency).
+futures = "0.3"
 
 [dev-dependencies]
 # Headless test platform (TestAppContext / simulated input) for view tests.

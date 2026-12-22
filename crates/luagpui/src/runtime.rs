@@ -16,6 +16,10 @@
 //! * Each window's root view is a gpui `Entity<LuaView>` holding the window's
 //!   Lua `render` function. Lua refers to windows by integer handle (like
 //!   Neovim's window ids); the runtime maps handles to `WeakEntity<LuaView>`.
+//! * Async work (timers, processes, coroutines; see [`crate::async_api`])
+//!   comes back to the main thread before it touches Lua, and every async
+//!   callback goes through [`Runtime::call_async`]: it re-renders every Lua
+//!   window, then flushes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -142,6 +146,32 @@ impl Runtime {
         }
     }
 
+    /// Runs an async callback (timer, `gpui.schedule`, `gpui.system`,
+    /// coroutine resume): calls `f` reporting errors, re-renders every Lua
+    /// window, then executes what `f` queued. gpui coalesces the re-renders
+    /// into the next frame, so this costs at most one render per window per
+    /// frame however many callbacks run.
+    pub(crate) fn call_async<A: IntoLuaMulti>(
+        &self,
+        what: &str,
+        f: &Function,
+        args: A,
+        cx: &mut App,
+    ) {
+        self.call_reporting(what, f, args);
+        self.notify_all(cx);
+        self.flush(cx);
+    }
+
+    /// Re-renders every open Lua window.
+    pub(crate) fn notify_all(&self, cx: &mut App) {
+        let views: Vec<_> = self.shared.borrow().windows.values().cloned().collect();
+        for view in views {
+            // Fails only if the window was closed.
+            let _ = view.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     pub(crate) fn has_pending(&self) -> bool {
         !self.shared.borrow().pending.is_empty()
     }
@@ -176,20 +206,14 @@ impl Runtime {
             Command::App(f) => f(cx),
             Command::Schedule(f) => {
                 let rt = self.clone();
-                cx.defer(move |cx| {
-                    rt.call_reporting("gpui.schedule callback", &f, ());
-                    rt.flush(cx);
-                });
+                cx.defer(move |cx| rt.call_async("gpui.schedule callback", &f, (), cx));
             }
             Command::Defer(f, delay) => {
                 let rt = self.clone();
                 let timer = cx.background_executor().timer(delay);
                 cx.spawn(async move |cx| {
                     timer.await;
-                    cx.update(|cx| {
-                        rt.call_reporting("gpui.defer_fn callback", &f, ());
-                        rt.flush(cx);
-                    });
+                    cx.update(|cx| rt.call_async("gpui.defer_fn callback", &f, (), cx));
                 })
                 .detach();
             }
@@ -226,4 +250,18 @@ impl Runtime {
 /// Prints a Lua error (message + traceback, which mlua includes) to stderr.
 pub fn report_error(context: &str, err: &mlua::Error) {
     eprintln!("luagpui: error in {context}:\n{err}\n");
+    #[cfg(test)]
+    REPORTED.with(|r| r.borrow_mut().push(format!("{context}: {err}")));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Errors passed to [`report_error`] on this thread, for tests.
+    pub(crate) static REPORTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the errors reported on this thread so far (for tests).
+#[cfg(test)]
+pub(crate) fn take_reported() -> Vec<String> {
+    REPORTED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }

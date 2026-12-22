@@ -6,14 +6,19 @@
 //! expose Rust functions to Lua, start from [`Host`].
 
 pub mod api;
+pub mod async_api;
 pub mod command;
 pub mod element;
 pub mod host;
 pub mod plugin;
 pub mod runtime;
 pub mod style;
+pub mod system;
+pub mod timer;
 pub mod view;
 
+#[cfg(test)]
+mod async_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
