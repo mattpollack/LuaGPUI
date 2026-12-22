@@ -6,8 +6,9 @@ Build fast, GPU-accelerated desktop UIs in Lua. LuaGPUI binds
 modelled on Neovim's: one preloaded global, `gpui`, plays the role `vim` plays
 in Neovim.
 
-> Status: early spike. You can open windows, build `div` trees with styles and
-> text, and handle clicks. See `KANBAN.md` for the roadmap.
+> Status: early. You can open windows, build `div`, `text`, `img` and `svg`
+> trees with most of gpui's styles (including hover/active styles), and handle
+> clicks. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -47,6 +48,7 @@ gpui.api.open_window({
 cargo build --workspace                            # the first build takes a few minutes
 cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
+cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo test --workspace
 ```
@@ -71,7 +73,10 @@ straight away if the script opens no window.
 | `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`. Returns an integer window handle. The window opens once the current chunk or callback returns. |
 | `gpui.api.notify(win)` | Re-renders a window. |
 | `gpui.api.quit()` | Quits the app. |
-| `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: `style`, `on_click`, `id`. `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. |
+| `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: `style`, `on_click`, `id`. `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
+| `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: `style`, `on_click`, `id`. |
+| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `style`, `on_click`, `id`. |
+| `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), `style`, `on_click`, `id`. Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.schedule(fn)` | Runs `fn` on the next turn of the main loop. |
 | `gpui.defer_fn(fn, ms)` | Runs `fn` after `ms` milliseconds. |
 
@@ -84,19 +89,95 @@ state, such as a timer, calls `gpui.api.notify(win)`.
 
 **Events.** `on_click(ev)` receives `{ x, y, click_count }`.
 
+**Paths.** A relative `img` `src` or `svg` `path` is resolved against the
+app's root (the directory of the main script), so `examples/styles.lua` uses
+`"assets/star.svg"`. A missing file is an error where the element is built.
+
+**Text runs.** `gpui.ui.text` takes a string, or a list whose items are strings
+or tables `{ "text", ...highlight }`. The highlight keys are the fields of
+gpui's `HighlightStyle`: `color`, `background_color`, `font_weight`,
+`font_style` (`"normal"`, `"italic"`, `"oblique"`), `italic = true`,
+`underline` and `strikethrough` (`true`, or a color), `fade_out` (0 to 1).
+Text keys in the element's `style` (`text_color`, `text_size`, `font_family`,
+...) are the defaults for every run.
+
+```lua
+gpui.ui.text({ "Status: ", { "ok", color = 0xa6e3a1, font_weight = "bold" } },
+             { style = { text_lg = true } })
+```
+
 **Styles.** Every style key is named after a gpui `Styled` method, so gpui's
-documentation applies:
+documentation applies. `style` works the same on `div`, `text`, `img` and
+`svg`.
 
 - Flags call a method that takes no argument: `flex = true` calls `.flex()`.
-  Examples: `flex_col`, `justify_center`, `items_center`, `size_full`,
-  `rounded_md`, `shadow_lg`, `text_xl`, `cursor_pointer`.
-- Lengths call a method that takes a length. The keys are `w h size min_w min_h
-  max_w max_h m mx my mt mb ml mr p px py pt pb pl pr gap gap_x gap_y rounded
-  text_size`. A number uses gpui's spacing scale, so `p = 4` is the same as
-  `.p_4()` (1rem). A string carries a unit: `"12px"`, `"1.5rem"`, `"50%"`,
-  `"full"`, `"auto"`.
-- Colors: `bg`, `text_color` and `border_color` take `0xRRGGBB`, `"#RRGGBB"` or
-  `"#RRGGBBAA"`.
+  - display and flex: `block flex grid hidden flex_col flex_row
+    flex_col_reverse flex_row_reverse flex_wrap flex_wrap_reverse flex_nowrap
+    flex_1 flex_auto flex_initial flex_none flex_grow_0 flex_grow_1
+    flex_shrink_0 flex_shrink_1 aspect_square`;
+  - alignment: `items_{start,end,center,baseline,stretch}`,
+    `self_{start,end,flex_start,flex_end,center,baseline,stretch}`,
+    `justify_{start,end,center,between,around,evenly}`,
+    `content_{normal,start,end,center,between,around,evenly,stretch}`;
+  - grid: `col_start_auto col_end_auto col_span_full row_start_auto
+    row_end_auto row_span_full`;
+  - position, overflow and visibility: `relative absolute overflow_hidden
+    overflow_x_hidden overflow_y_hidden overflow_scroll overflow_x_scroll
+    overflow_y_scroll visible invisible`. The `*_scroll` flags give the element
+    an id automatically (gpui keeps the scroll offset per id); pass `id` to
+    keep the offset stable when the tree changes shape;
+  - every gpui cursor: `cursor_default cursor_pointer cursor_text cursor_move
+    cursor_not_allowed cursor_grab cursor_grabbing cursor_ew_resize ...`;
+  - borders and shadows: `border_dashed`, `shadow_{none,2xs,xs,sm,md,lg,xl,2xl}`;
+  - text: `text_{xs,sm,base,lg,xl,2xl,3xl}`, `text_{left,center,right}`,
+    `italic not_italic underline line_through text_decoration_none
+    text_decoration_solid text_decoration_wavy text_decoration_{0,1,2,4,8}
+    truncate text_ellipsis text_ellipsis_start text_ellipsis_middle
+    whitespace_normal whitespace_nowrap`;
+  - gpui's preset methods: `p_4`, `px_2p5`, `m_neg_2`, `mx_auto`, `w_1_2`,
+    `size_full`, `inset_0`, `gap_x_4`, `rounded_md`, `rounded_tl_lg`,
+    `rounded_full`, `border_1`, `border_t_2`, and so on. Any preset gpui
+    generates for the length keys below works.
+- Lengths call a method that takes a length:
+  - size: `w h size min_w min_h min_size max_w max_h max_size flex_basis`;
+  - spacing: `m mx my mt mb ml mr p px py pt pb pl pr gap gap_x gap_y`;
+  - position: `inset top right bottom left`;
+  - corners: `rounded rounded_t rounded_b rounded_l rounded_r rounded_tl
+    rounded_tr rounded_bl rounded_br`;
+  - border widths: `border border_x border_y border_t border_b border_l
+    border_r`;
+  - text: `text_size line_height`; and `scrollbar_width`.
+
+  A number uses gpui's spacing scale, so `p = 4` is the same as `.p_4()`
+  (1rem) and `border = 1` is 0.25rem: use `border_1 = true` or
+  `border = "1px"` for a hairline. A string carries a unit: `"12px"`,
+  `"1.5rem"`, `"50%"`, `"full"`, `"auto"`. Negative values work (`mt = -2`).
+  Padding and gap don't take `"auto"`. Corners, borders, `text_size` and
+  `scrollbar_width` take only px or rem. `line_height = "150%"` is 1.5 times
+  the font size.
+- Colors: `bg text_color border_color text_bg text_decoration_color` take
+  `0xRRGGBB`, `"#RRGGBB"` or `"#RRGGBBAA"`.
+- Numbers: `opacity` (0 to 1), `flex_grow`, `flex_shrink`, `aspect_ratio`,
+  `font_weight` (100 to 900, or `"thin"`, `"extra_light"`, `"light"`,
+  `"normal"`, `"medium"`, `"semibold"`, `"bold"`, `"extra_bold"`, `"black"`),
+  and the integers `line_clamp grid_cols grid_rows col_start col_end col_span
+  row_start row_end row_span`.
+- Strings: `font_family = "Menlo"`.
+- Shorthands for flags: `cursor = "pointer"` (any `cursor_*` suffix) and
+  `text_align = "left" | "center" | "right"`.
+- Interactive styles: `hover = { ...style }` applies while the mouse is over
+  the element, and `active = { ...style }` while it is pressed (gpui's
+  `.hover(|s| ...)` and `.active(|s| ...)`). They take the same keys, except
+  that they can't be nested. `active` gives the element an id automatically.
+
+```lua
+style = { px = 4, py = 2, rounded_md = true, bg = 0x89b4fa, cursor = "pointer",
+          hover = { bg = 0xcba6f7, shadow_md = true }, active = { opacity = 0.8 } }
+```
+
+Keys apply in a fixed order, not in table order: general before specific, so
+`{ pt = 0, p = 4 }` leaves the top padding at 0, and `inset` comes before
+`top`.
 
 An unknown key or a wrong value raises a Lua error at the line that built the
 element.
@@ -110,5 +191,5 @@ in the window, and the app keeps running.
 ```
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
-examples/             Lua examples (hello.lua, counter.lua, app/ = init.lua + lua/)
+examples/             Lua examples (hello.lua, counter.lua, styles.lua, app/ = init.lua + lua/)
 ```

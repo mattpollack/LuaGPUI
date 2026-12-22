@@ -27,8 +27,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `lib.rs`: `run(script)`, the app entry point. It starts gpui, runs the script, and quits when the last window closes.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
-  - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds.
-  - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls. The `FLAGS`, `LENGTHS` and `COLORS` tables are where new style keys go.
+  - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`).
+  - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
   - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements.
   - `tests.rs`, `view_tests.rs`: tests.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
