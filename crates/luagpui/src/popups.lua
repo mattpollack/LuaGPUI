@@ -420,17 +420,19 @@ end
 function gpui.ui.dropdown(opts)
   local rest = read("dropdown", DROPDOWN, opts)
   if not opts.options then fail("dropdown", "opts.options is required") end
-  local options, value = kit.read_options("dropdown", opts.options), opts.value
+  local options, value = opts.options, opts.value
   local label
-  if value ~= nil then
-    for i = 1, #options do
-      if options[i].value == value then label = options[i].label break end
-    end
+  -- Checks them all, but only the open list needs them in one form.
+  for i = 1, #options do
+    local this, its_label = kit.read_option("dropdown", i, options[i])
+    if label == nil and this == value then label = its_label end
   end
   local disabled = opts.disabled
   if not disabled then
     local on_change = opts.on_change
-    local function open(ev) return open_list(options, value, on_change, ev) end
+    local function open(ev)
+      return open_list(kit.read_options("dropdown", options), value, on_change, ev)
+    end
     rest.on_click = open
     rest.on_key_down = on_keys(rest.on_key_down, { up = open, down = open })
   end

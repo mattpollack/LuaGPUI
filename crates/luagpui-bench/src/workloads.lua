@@ -290,3 +290,83 @@ function buttons_prestyled_ring(n)
     return ui.div({ focusable = true, focus_ring = true, on_click = clicked, style = button_style }, label)
   end)
 end
+
+-- `n` closed dropdowns, to compare with the buttons.
+local fruits = { "Apple", "Pear", "Plum", { value = "fig", label = "Fig" }, "Cherry" }
+
+function dropdowns_widget(n)
+  return wrapped(n, function()
+    return ui.dropdown({ options = fruits, value = "Pear", on_change = clicked })
+  end)
+end
+
+local field_style = gpui.style({
+  flex = true, items_center = true, gap = "6px", h = "32px", pl = "10px", pr = "8px", min_w = 0,
+  rounded = "6px", border_1 = true, border_color = "@control_border", bg = "@surface", text_sm = true,
+  cursor_pointer = true, hover = { bg = "@hover" },
+})
+local value_style = gpui.style({ flex_1 = true, min_w = 0, truncate = true })
+local sign = ui.div({ style = { size = "14px", flex_none = true, bg = "@muted" } })
+
+-- What a closed one shows, with a box for its icon, and a click that does nothing.
+function dropdowns_by_hand(n)
+  return wrapped(n, function()
+    return ui.div({ focusable = true, focus_ring = true, on_click = clicked, style = field_style }, {
+      ui.div({ style = value_style }, "Pear"), sign,
+    })
+  end)
+end
+
+-- 100,000 rows of 5 columns, 40 of them visible: gpui.ui.table, and the same
+-- rows by hand in gpui.ui.list. Both can be selected and clicked.
+local COUNT, ROW = 100000, 19   -- 800 px less the header
+local columns = {
+  { key = "id", title = "No.", width = 80, align = "right" },
+  { key = "name", title = "Name" },
+  { key = "kind", title = "Kind" },
+  { key = "size", title = "Size", width = 90, align = "right" },
+  { key = "date", title = "Date", width = 120, align = "right" },
+}
+
+local function get_row(i)
+  return { id = i, name = "Item " .. i, kind = "Document", size = i * 7, date = "22 Dec 2026" }
+end
+
+function table_widget()
+  return ui.table({
+    id = "table", columns = columns, count = COUNT, get_row = get_row, row_height = ROW,
+    selected = 3, on_select = clicked, style = { size = "full" },
+  })
+end
+
+local cells = {}
+for i, column in ipairs(columns) do
+  cells[i] = gpui.style({
+    px = 2, truncate = true, text_right = column.align == "right",
+    w = column.width and column.width .. "px" or nil,
+    flex_none = column.width ~= nil, flex_1 = column.width == nil, min_w = 0,
+  })
+end
+local line = gpui.style({ flex = true, items_center = true, size = "full", text_sm = true, rounded = "5px",
+                          hover = { bg = "@hover" } })
+local line_selected = gpui.style({ line, bg = "@selected" })
+local head = gpui.style({ flex = true, items_center = true, h = 8, border_b_1 = true, border_color = "@border",
+                          text_color = "@muted", text_xs = true })
+
+local function hand_row(i)
+  local row, children = get_row(i), {}
+  for c = 1, #columns do
+    children[c] = ui.div({ style = cells[c] }, { row[columns[c].key] })
+  end
+  return ui.div({ id = i, on_click = clicked, style = i == 3 and line_selected or line }, children)
+end
+
+function table_by_hand()
+  local titles = {}
+  for c = 1, #columns do titles[c] = ui.div({ style = cells[c] }, { columns[c].title }) end
+  return ui.div({ style = { flex = true, flex_col = true, size = "full" } }, {
+    ui.div({ style = head }, titles),
+    ui.list({ id = "rows", count = COUNT, item_height = ROW .. "px", style = { flex_1 = true, min_h = 0 },
+              render_item = hand_row }),
+  })
+end

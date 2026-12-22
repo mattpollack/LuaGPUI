@@ -271,32 +271,36 @@ local RADIO = { options = "table", value = "any", on_change = "function", disabl
 local OPTION = { value = true, label = true, disabled = true }
 local group_style = gpui.style({ flex = true, flex_col = true, gap = 2, rounded_sm = true })
 
+--- Checks option `i` of a list. Returns its value, its label, and whether it is disabled.
+local function read_option(name, i, option)
+  local kind = type(option)
+  if kind == "string" or kind == "number" then return option, tostring(option), nil end
+  if kind ~= "table" then
+    fail(name, ("opts.options[%d] must be a string or a table, got %s"):format(i, kind))
+  end
+  for key in next, option do
+    if not OPTION[key] then
+      fail(name, ("opts.options[%d]: unknown key '%s'"):format(i, tostring(key)))
+    end
+  end
+  local value, label = option.value, option.label
+  if value == nil then
+    fail(name, ("opts.options[%d].value is required"):format(i))
+  end
+  if label == nil then
+    label = tostring(value)
+  elseif type(label) ~= "string" and type(label) ~= "number" and type(label) ~= "userdata" then
+    fail(name, ("opts.options[%d].label must be a string or an element, got %s"):format(i, type(label)))
+  end
+  return value, label, option.disabled
+end
+
 --- The options as { value, label, disabled }.
 local function read_options(name, options)
   local list = {}
   for i = 1, #options do
-    local option = options[i]
-    local kind = type(option)
-    if kind == "string" or kind == "number" then
-      option = { value = option }
-    elseif kind ~= "table" then
-      fail(name, ("opts.options[%d] must be a string or a table, got %s"):format(i, kind))
-    end
-    for key in next, option do
-      if not OPTION[key] then
-        fail(name, ("opts.options[%d]: unknown key '%s'"):format(i, tostring(key)))
-      end
-    end
-    if option.value == nil then
-      fail(name, ("opts.options[%d].value is required"):format(i))
-    end
-    local label = option.label
-    if label == nil then
-      label = tostring(option.value)
-    elseif type(label) ~= "string" and type(label) ~= "number" and type(label) ~= "userdata" then
-      fail(name, ("opts.options[%d].label must be a string or an element, got %s"):format(i, type(label)))
-    end
-    list[i] = { value = option.value, label = label, disabled = option.disabled }
+    local value, label, disabled = read_option(name, i, options[i])
+    list[i] = { value = value, label = label, disabled = disabled }
   end
   return list
 end
@@ -498,5 +502,5 @@ for name, widget in pairs(widgets) do gpui.ui[name] = widget end
 return {
   one_of = one_of, read = read, styled = styled, lazy = lazy, swallow = swallow,
   interactive = interactive, on_keys = on_keys, finite = finite,
-  read_options = read_options, button = button, BUTTON = BUTTON, DISABLED = DISABLED,
+  read_option = read_option, read_options = read_options, button = button, BUTTON = BUTTON, DISABLED = DISABLED,
 }
