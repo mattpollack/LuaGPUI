@@ -21,8 +21,6 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
-  File browser needed ~60 lines of find/stat parsing. Later: directory watcher.
 - [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
   Coroutines re-render every window; component work should re-render only itself and stop on unmount.
 - [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
@@ -31,12 +29,16 @@ the block is lifted.
   Plus error locations for gpui.ui.text; changed images stay stale after refresh.
 - [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
-- [ ] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
-  `luagpui init.lua /tmp` exits with usage; bad cwd reported as missing program.
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
+- [ ] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
+  `luagpui init.lua /tmp` exits with usage; bad cwd reported as missing program.
+  Worker luagpui-script-args-and--1bdb (Sonnet).
+- [ ] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
+  File browser needed ~60 lines of find/stat parsing. Later: directory watcher.
+  Worker luagpui-gpui-fs-async-fi-70d5.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
   Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
