@@ -548,10 +548,10 @@ fn dialogs_example_works() {
     t.cx.executor().allow_parking();
     // `click(label)` calls the handler of a button in the last frame.
     t.run(
-        "local div, buttons = gpui.ui.div, {}
-         gpui.ui.div = function(opts, children)
-           if opts.on_click then buttons[children[1]] = opts.on_click end
-           return div(opts, children)
+        "local button, buttons = gpui.ui.button, {}
+         gpui.ui.button = function(opts)
+           buttons[opts.label] = opts.on_click
+           return button(opts)
          end
          gpui.ui.text = function(text) status = text return text end
          function click(label) buttons[label]() end",

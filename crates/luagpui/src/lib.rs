@@ -35,6 +35,7 @@ pub mod reload;
 pub mod runtime;
 pub mod store;
 pub mod style;
+mod surround;
 pub mod system;
 mod text;
 mod text_layout;
@@ -42,6 +43,7 @@ pub mod theme;
 pub mod timer;
 pub mod view;
 pub mod watch;
+mod widgets;
 mod window;
 mod yielding;
 
@@ -93,6 +95,8 @@ mod types_tests;
 mod view_tests;
 #[cfg(test)]
 mod widget_tests;
+#[cfg(test)]
+mod widgets_tests;
 #[cfg(test)]
 mod window_tests;
 

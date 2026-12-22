@@ -131,11 +131,23 @@ fn the_builtin_colors_are_readable() {
         pairs.push(("on_accent", color));
     }
     pairs.push(("on_accent", "accent_hover"));
+    pairs.push(("on_accent", "error_hover"));
     pairs.push(("error", "error_surface"));
     for appearance in [LIGHT, DARK] {
         for (text, on) in &pairs {
             let ratio = contrast(builtin(text, appearance), builtin(on, appearance));
             assert!(ratio >= 4.5, "{text} on {on} ({appearance}): {ratio:.2}");
+        }
+        // Outlines and shapes: 3 to 1. `surface` is the knob of a switch that is off.
+        for on in surfaces.iter().chain(&["selected"]) {
+            let ratio = contrast(
+                builtin("control_border", appearance),
+                builtin(on, appearance),
+            );
+            assert!(
+                ratio >= 3.,
+                "control_border on {on} ({appearance}): {ratio:.2}"
+            );
         }
         for on in surfaces {
             let on_color = builtin(on, appearance);

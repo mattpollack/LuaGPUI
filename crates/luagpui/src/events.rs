@@ -9,8 +9,9 @@
 //! returned, since Lua can't reach the `App`.
 
 use gpui::{
-    ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window,
+    Bounds, ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent,
+    Window,
 };
 use mlua::{Lua, LuaString, Table};
 
@@ -107,6 +108,43 @@ pub(crate) fn mouse_up(lua: &Lua, e: &MouseUpEvent, _: &Window) -> mlua::Result<
 pub(crate) fn mouse_move(lua: &Lua, e: &MouseMoveEvent, _: &Window) -> mlua::Result<Table> {
     let t = pointer(lua, e.position, &e.modifiers)?;
     t.raw_set("button", e.pressed_button.map(button_name))?;
+    bubbling(lua, t)
+}
+
+/// What an `on_mouse_drag` handler is told (see [`crate::surround`]).
+pub(crate) struct MouseDrag {
+    pub phase: Phase,
+    pub position: Point<Pixels>,
+    /// Where the button went down.
+    pub start: Point<Pixels>,
+    /// The element's, in the latest frame.
+    pub bounds: Bounds<Pixels>,
+    pub modifiers: Modifiers,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Phase {
+    Start,
+    Move,
+    End,
+}
+
+pub(crate) fn mouse_drag(lua: &Lua, e: &MouseDrag) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    let phase = match e.phase {
+        Phase::Start => "start",
+        Phase::Move => "move",
+        Phase::End => "end",
+    };
+    t.raw_set("phase", phase)?;
+    t.raw_set("start_x", f32::from(e.start.x))?;
+    t.raw_set("start_y", f32::from(e.start.y))?;
+    let bounds = lua.create_table_with_capacity(0, 4)?;
+    bounds.raw_set("x", f32::from(e.bounds.origin.x))?;
+    bounds.raw_set("y", f32::from(e.bounds.origin.y))?;
+    bounds.raw_set("width", f32::from(e.bounds.size.width))?;
+    bounds.raw_set("height", f32::from(e.bounds.size.height))?;
+    t.raw_set("bounds", bounds)?;
     bubbling(lua, t)
 }
 

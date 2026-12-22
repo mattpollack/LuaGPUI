@@ -46,20 +46,9 @@ local function show()
   shown = image_url:find("^https?://[^/]") and image_url or nil
 end
 
-local function button(label, fn)
-  return gpui.ui.div({
-    style = {
-      px = 4, py = 1, rounded_md = true, cursor_pointer = true,
-      bg = 0x89b4fa, text_color = 0x1e1e2e, hover = { bg = 0xb4befe },
-    },
-    on_click = fn,
-  }, { label })
-end
-
 local function field(opts)
-  opts.style = { flex_1 = true, px = 3, py = 1, rounded_md = true, bg = 0x313244,
-                 border_1 = true, border_color = 0x45475a, focus = { border_color = 0x89b4fa } }
-  return gpui.ui.input(opts)
+  opts.style = { flex_1 = true }
+  return gpui.ui.text_field(opts)
 end
 
 local function row(children)
@@ -70,29 +59,28 @@ gpui.api.open_window({
   title = "HTTP", width = 720, height = 560,
   render = function()
     return gpui.ui.div({
-      style = { flex = true, flex_col = true, gap = 3, size = "full", p = 4,
-                bg = 0x1e1e2e, text_color = 0xcdd6f4 },
+      style = { flex = true, flex_col = true, gap = 3, size = "full", p = 4 },
     }, {
       row({
         field({ id = "url", value = url, on_change = function(ev) url = ev.value end, on_submit = get }),
-        button("Get", get),
-        running and button("Cancel", function() running:cancel() end),
+        gpui.ui.button({ label = "Get", variant = "primary", on_click = get }),
+        running and gpui.ui.button({ label = "Cancel", on_click = function() running:cancel() end }),
       }),
       row({
         field({
           id = "image", value = image_url, placeholder = "The address of a picture",
           on_change = function(ev) image_url = ev.value end, on_submit = show,
         }),
-        button("Show", show),
+        gpui.ui.button({ label = "Show", on_click = show }),
       }),
       shown and gpui.ui.img({
         src = shown,
         style = { h = 160, w = "full" },
         loading = "Loading…",
         on_error = function(ev) result = "The picture: " .. ev.message end,
-        fallback = button("Try again", function() gpui.api.reload_image(shown) end),
+        fallback = gpui.ui.button({ label = "Try again", on_click = function() gpui.api.reload_image(shown) end }),
       }),
-      progress and gpui.ui.text(progress, { style = { text_sm = true, text_color = 0xa6adc8 } }),
+      progress and gpui.ui.text(progress, { style = { text_sm = true, text_color = "@muted" } }),
       gpui.ui.div({
         id = "result",
         style = { flex_1 = true, min_h = 0, overflow_y_scroll = true, text_sm = true, font_family = "Menlo" },

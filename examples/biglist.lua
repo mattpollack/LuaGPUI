@@ -42,26 +42,22 @@ local function row(i)
   built = built + 1
   return gpui.ui.div({
     style = { size_full = true, flex = true, items_center = true, rounded_sm = true, px = 3, cursor_pointer = true,
-              bg = i == selected and 0x45475a or 0x1e1e2e, hover = { bg = 0x313244 } },
+              bg = i == selected and "@selected" or nil,
+              hover = i ~= selected and { bg = "@hover" } or nil },
     on_click = function() selected = i end,
   }, { shown[i] })
 end
 
 local function button(label, index, align)
-  return gpui.ui.div({
-    style = { px = 3, py = 1, rounded_md = true, bg = 0x45475a, cursor_pointer = true,
-              hover = { bg = 0x585b70 } },
-    on_click = function()
-      gpui.api.scroll_to(win, "rows", math.max(1, index), { align = align })
-    end,
-  }, { label })
+  return gpui.ui.button({ label = label, on_click = function()
+    gpui.api.scroll_to(win, "rows", math.max(1, index), { align = align })
+  end })
 end
 
 local function render()
   built, built_last = 0, built
   return gpui.ui.div({
-    style = { flex = true, flex_col = true, gap = 3, p = 4, size_full = true,
-              bg = 0x1e1e2e, text_color = 0xcdd6f4, text_sm = true },
+    style = { flex = true, flex_col = true, gap = 3, p = 4, size_full = true, text_sm = true },
     -- The input leaves up and down to its parents.
     on_key_down = function(ev)
       if ev.key == "down" then select_row(selected + 1)
@@ -70,10 +66,8 @@ local function render()
     end,
   }, {
     gpui.ui.div({ style = { flex = true, gap = 2 } }, {
-      gpui.ui.input({
-        id = "filter", placeholder = "Filter, e.g. cedar",
-        style = { flex_1 = true, px = 3, py = 1, rounded_md = true, bg = 0x313244,
-                  border_1 = true, border_color = 0x45475a, focus = { border_color = 0x89b4fa } },
+      gpui.ui.text_field({
+        id = "filter", placeholder = "Filter, e.g. cedar", style = { flex_1 = true },
         on_change = function(ev) filter(ev.value) end,
       }),
       button("Top", 1, "top"),
@@ -83,7 +77,7 @@ local function render()
     gpui.ui.list({
       id = "rows", count = #shown, render_item = row, item_height = "24px",
       -- The padding keeps the rows' backgrounds off the rounded corners.
-      style = { flex_1 = true, p = 1, rounded_md = true, border_1 = true, border_color = 0x45475a },
+      style = { flex_1 = true, p = 1, rounded_md = true, border_1 = true, border_color = "@border" },
     }),
     ("%d of %d rows, %d built for the last frame"):format(#shown, TOTAL, built_last),
   })

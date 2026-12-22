@@ -12,8 +12,8 @@ win = gpui.api.open_window({
   height = 160,
   render = function()
     return gpui.ui.div({
-      style = { flex = true, size = "full", justify_center = true, items_center = true,
-                bg = "#11111b", text_color = "#a6e3a1", text_xl = true },
+      style = { flex = true, size = "full", justify_center = true, items_center = true, text_color = "@success",
+                text_xl = true },
     }, { "Up for " .. clock.format(os.time() - started) })
   end,
 })

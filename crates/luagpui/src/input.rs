@@ -191,7 +191,7 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
 }
 
 /// `gpui.ui.input({ value?, placeholder?, on_change?, on_submit?, multiline?, rows?, ... })`.
-fn parse_input(lua: &Lua, opts: Option<Table>) -> mlua::Result<ElementDesc> {
+pub(crate) fn parse_input(lua: &Lua, opts: Option<Table>) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Input);
     let mut input = InputOpts::default();
     parse_opts(lua, &mut desc, opts, |_, key, value| {

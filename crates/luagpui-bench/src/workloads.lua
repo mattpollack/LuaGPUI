@@ -247,3 +247,46 @@ function pane_cached() return beside_pane({ cached = { size = "full" } }) end
 function bump_beside()
   selves.beside:set({ count = selves.beside.count + 1 })
 end
+
+-- `n` buttons: gpui.ui.button, and the same button written by hand, with style
+-- tables, with gpui.style, and with everything the widget has (the focus ring).
+local function wrapped(n, make)
+  local children = {}
+  for i = 1, n do children[i] = make("Button " .. i) end
+  return ui.div({ style = { flex = true, flex_wrap = true, gap = 1, size = "full" } }, children)
+end
+
+local function clicked() clicks = clicks + 1 end
+
+function buttons_widget(n)
+  return wrapped(n, function(label) return ui.button({ label = label, on_click = clicked }) end)
+end
+
+local function button_table()
+  return {
+    flex = true, flex_none = true, items_center = true, justify_center = true, whitespace_nowrap = true,
+    border_1 = true, border_color = "@border", bg = "@control", text_color = "@text", font_weight = "medium",
+    h = 8, px = 3, gap = 1.5, rounded = "6px", text_sm = true, cursor_pointer = true,
+    hover = { bg = "@control_hover" }, active = { bg = "@control_active" },
+  }
+end
+
+function buttons_by_hand(n)
+  return wrapped(n, function(label)
+    return ui.div({ focusable = true, on_click = clicked, style = button_table() }, label)
+  end)
+end
+
+local button_style = gpui.style(button_table())
+
+function buttons_prestyled(n)
+  return wrapped(n, function(label)
+    return ui.div({ focusable = true, on_click = clicked, style = button_style }, label)
+  end)
+end
+
+function buttons_prestyled_ring(n)
+  return wrapped(n, function(label)
+    return ui.div({ focusable = true, focus_ring = true, on_click = clicked, style = button_style }, label)
+  end)
+end

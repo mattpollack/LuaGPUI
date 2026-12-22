@@ -1,20 +1,13 @@
 -- Windows: open, control and close them from Lua.
 -- cargo run -p luagpui-cli -- examples/windows.lua
 
-local COLORS = { bg = 0x1e1e2e, panel = 0x313244, hover = 0x45475a, text = 0xcdd6f4, muted = 0x9399b2 }
-
 local app = gpui.store({ dirty = false, asking = false, last = "none yet" })
 
-local PAGE = { size_full = true, flex = true, flex_col = true, gap = 3, p = 4,
-               bg = COLORS.bg, text_color = COLORS.text, text_sm = true }
-local ROW = { flex = true, flex_wrap = true, gap = 2 }
+local PAGE = { size_full = true, flex = true, flex_col = true, gap = 3, p = 4, text_sm = true }
+local ROW = { flex = true, items_center = true, flex_wrap = true, gap = 2 }
 
 local function button(label, on_click)
-  return gpui.ui.div({
-    on_click = on_click,
-    style = { px = 3, py = 1, rounded_md = true, cursor_pointer = true,
-              bg = COLORS.panel, hover = { bg = COLORS.hover } },
-  }, { label })
+  return gpui.ui.button({ label = label, on_click = on_click })
 end
 
 -- A render that reads the state of a window runs again when it changes.
@@ -48,7 +41,7 @@ local function question(win)
   return gpui.ui.div({ style = ROW }, {
     "Close without saving?",
     -- win_close doesn't ask on_close_request again.
-    button("Close", function() gpui.api.win_close(win) end),
+    gpui.ui.button({ label = "Close", variant = "danger", on_click = function() gpui.api.win_close(win) end }),
     button("Keep open", function() app.asking = false end),
   })
 end
@@ -65,7 +58,7 @@ gpui.api.open_window({
     return gpui.ui.div({ style = PAGE }, {
       "This window: " .. describe(win),
       gpui.ui.text(("Open windows: %d. Last event: %s"):format(#gpui.api.list_wins(), app.last),
-        { style = { text_color = COLORS.muted } }),
+        { style = { text_color = "@muted" } }),
       gpui.ui.div({ style = ROW }, {
         button("Smaller", function() gpui.api.win_set_size(win, 480, 280) end),
         button("Larger", function() gpui.api.win_set_size(win, 720, 420) end),
@@ -76,10 +69,10 @@ gpui.api.open_window({
         end),
         button("Tools", open_tools),
       }),
-      button(app.dirty and "[x] Unsaved changes" or "[ ] Unsaved changes", function()
-        app.dirty = not app.dirty
-        gpui.api.win_set_title(win, app.dirty and "Windows (edited)" or "Windows")
-      end),
+      gpui.ui.checkbox({ label = "Unsaved changes", checked = app.dirty, on_change = function(dirty)
+        app.dirty = dirty
+        gpui.api.win_set_title(win, dirty and "Windows (edited)" or "Windows")
+      end }),
       app.asking and question(win),
     })
   end,

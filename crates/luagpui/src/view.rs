@@ -34,7 +34,9 @@ use crate::overlay;
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
 use crate::style::State;
+use crate::surround::{DragHandler, Dragging, Ring, Surround};
 use crate::theme::{self, Builtin, Palette};
+use crate::widgets::{self, Sweep};
 
 /// Components can contain themselves; deeper than this, it is a mistake (and
 /// would overflow the stack).
@@ -104,6 +106,9 @@ struct Kept {
     watches: ById<Entity<FocusWatch>>,
     inputs: ById<Entity<InputState>>,
     lists: ById<UniformListScrollHandle>,
+    /// The elements with an `on_mouse_drag` handler.
+    drags: ById<Dragging>,
+    sweeps: ById<Entity<Sweep>>,
     /// The scroll handles of `div`s with `overflow_*_scroll`.
     scrolls: ById<ScrollHandle>,
     components: ById<Entity<LuaView>>,
@@ -133,6 +138,8 @@ impl Kept {
         self.watches.begin_frame();
         self.inputs.begin_frame();
         self.lists.begin_frame();
+        self.drags.begin_frame();
+        self.sweeps.begin_frame();
         self.scrolls.begin_frame();
         self.components.begin_frame();
         self.rows.begin_frame();
@@ -148,6 +155,8 @@ impl Kept {
         self.watches.old.clear();
         self.inputs.old.clear();
         self.lists.old.clear();
+        self.drags.old.clear();
+        self.sweeps.old.clear();
         self.scrolls.old.clear();
         self.components.old.clear();
         self.rows.old.clear();
@@ -777,6 +786,16 @@ impl Builder<'_> {
                 let el = self.decorate(el, desc);
                 self.finish_stateful(el, desc, id, None)
             }
+            Content::Sweep(color) => {
+                let id = self.element_id(desc);
+                let sweep = self
+                    .kept
+                    .sweeps
+                    .claim(&id, || self.cx.new(|_| Sweep::default()));
+                let color = color.resolve(&self.palette);
+                sweep.update(self.cx, |sweep, _| sweep.color = color);
+                sweep.into_any_element()
+            }
             Content::Component(component) => self.component(component, desc.id.as_deref()),
         }
     }
@@ -974,9 +993,12 @@ impl Builder<'_> {
         Stateful<E>: StatefulInteractiveElement + IntoElement,
     {
         let el = self.decorate(el, desc);
-        let stateful = |(kind, _): &(Handler, _)| matches!(kind, Handler::Hover | Handler::Drag);
+        let stateful = |(kind, _): &(Handler, _)| {
+            matches!(kind, Handler::Hover | Handler::Drag | Handler::MouseDrag)
+        };
         let needs_id = desc.on_click.is_some()
             || desc.focusable
+            || desc.tooltip.is_some()
             || desc.handlers.iter().any(stateful)
             || desc.style.needs_id()
             // gpui times the delay before it shows `loading` by id.
@@ -1032,7 +1054,11 @@ impl Builder<'_> {
                 Handler::KeyUp => el.on_key_up(self.listener(desc, "on_key_up", f, events::key_up)),
                 Handler::Drop => el.on_drop(self.drop_listener(desc, f)),
                 // Stateful: these need the id, below.
-                Handler::Hover | Handler::Drag | Handler::Focus | Handler::Blur => el,
+                Handler::Hover
+                | Handler::Drag
+                | Handler::MouseDrag
+                | Handler::Focus
+                | Handler::Blur => el,
             };
         }
         el
@@ -1050,8 +1076,19 @@ impl Builder<'_> {
         E: Styled + InteractiveElement + IntoElement + 'static,
         Stateful<E>: StatefulInteractiveElement + IntoElement,
     {
+        let (mut drag, mut ring) = (None, None);
         if desc.focusable {
             let handle = self.focus_handle(desc, &id);
+            // A change of either redraws the window.
+            if desc.focus_ring
+                && self.window.last_input_was_keyboard()
+                && handle.is_focused(self.window)
+            {
+                ring = Some(Ring {
+                    color: self.palette.get(Builtin::Focus),
+                    corners: desc.style.corners(&self.palette, self.window.rem_size()),
+                });
+            }
             self.watch_focus(desc, &id, &handle);
             el = el.track_focus(&handle);
             if desc.handlers.iter().any(|(k, _)| *k == Handler::MouseDown) {
@@ -1069,7 +1106,28 @@ impl Builder<'_> {
                 el = el.focus(|s| desc.style.refined(State::Focus, s, &self.palette));
             }
         }
+        if let Some((_, f)) = desc.handlers.iter().find(|(k, _)| *k == Handler::MouseDrag) {
+            drag = Some(DragHandler {
+                rt: self.rt.clone(),
+                owners: self.owners(desc),
+                f: f.clone(),
+                state: self.kept.drags.claim(&id, Dragging::default),
+            });
+        }
         let mut el = el.id(id);
+        if let Some(tooltip) = &desc.tooltip {
+            let (rt, view, node) = (self.rt.clone(), self.view.clone(), tooltip.clone());
+            el = el.tooltip(move |_, cx| {
+                let tooltip = Detached {
+                    rt: rt.clone(),
+                    view: view.clone(),
+                    node: Some(node.clone()),
+                    kept: Kept::default(),
+                    frame: widgets::tooltip,
+                };
+                cx.new(|_| tooltip).into()
+            });
+        }
         if let Some(handle) = scroll {
             el = el.track_scroll(handle);
         }
@@ -1103,7 +1161,16 @@ impl Builder<'_> {
                 _ => el,
             };
         }
-        el.into_any_element()
+        let content = el.into_any_element();
+        if drag.is_none() && ring.is_none() {
+            return content;
+        }
+        Surround {
+            content,
+            drag,
+            ring,
+        }
+        .into_any_element()
     }
 
     /// A gpui listener that calls the Lua handler `f` with the event as a
@@ -1171,15 +1238,18 @@ struct LuaDrag {
     value: RefCell<Value>,
 }
 
-/// The element drawn under the mouse during a drag.
-struct DragPreview {
+/// An element that gpui draws over the window, not in its tree: what is under
+/// the mouse during a drag, and tooltips.
+struct Detached {
     rt: Runtime,
     view: WeakEntity<LuaView>,
     node: Option<Node>,
     kept: Kept,
+    /// Puts the built element in what is drawn around it.
+    frame: fn(AnyElement, &Palette) -> AnyElement,
 }
 
-impl Render for DragPreview {
+impl Render for Detached {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(node) = &self.node else {
             return Empty.into_any_element();
@@ -1208,7 +1278,7 @@ impl Render for DragPreview {
         }
         .build_node(node);
         // It is drawn outside of the window's element.
-        theme::base(preview, &palette, false)
+        theme::base((self.frame)(preview, &palette), &palette, false)
     }
 }
 
@@ -1219,7 +1289,7 @@ fn start_drag(
     f: &Function,
     window: &Window,
     cx: &mut App,
-) -> DragPreview {
+) -> Detached {
     let rt = &drag.rt;
     let result = events::at_mouse(&rt.lua, window)
         .and_then(|ev| f.call::<(Value, Value)>(ev))
@@ -1239,11 +1309,12 @@ fn start_drag(
     };
     owners.invalidate(cx);
     rt.flush(cx);
-    DragPreview {
+    Detached {
         rt: rt.clone(),
         view: owners.view.clone(),
         node,
         kept: Kept::default(),
+        frame: |element, _| element,
     }
 }
 

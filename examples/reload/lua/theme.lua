@@ -1,8 +1,8 @@
--- Try changing these colors while the app runs with --watch.
+-- Try changing these while the app runs with --watch: other names ("@success"), or
+-- colors like 0x7c3aed.
 return {
-  bg = 0x1e1e2e,
-  text = 0xcdd6f4,
-  muted = 0x7f849c,
-  accent = 0x89b4fa,
-  on_accent = 0x1e1e2e,
+  text = "@text",
+  muted = "@muted",
+  accent = "@accent",
+  on_accent = "@on_accent",
 }

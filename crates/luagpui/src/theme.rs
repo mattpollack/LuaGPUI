@@ -96,12 +96,14 @@ builtin! {
     Control "control" 0xe4e8f0ff 0x313244ff;
     ControlHover "control_hover" 0xd8dde8ff 0x45475aff;
     ControlActive "control_active" 0xc8cfddff 0x585b70ff;
+    ControlBorder "control_border" 0x72778fff 0x9399b2ff;
     Accent "accent" 0x1d57d8ff 0x89b4faff;
     AccentHover "accent_hover" 0x1747b3ff 0xb4befeff;
     OnAccent "on_accent" 0xffffffff 0x11111bff;
     Focus "focus" 0x1d57d8ff 0x89b4faff;
     TextSelection "text_selection" 0x3b82f666 0x3b82f666;
     Error "error" 0xb8143aff 0xf38ba8ff;
+    ErrorHover "error_hover" 0x961030ff 0xf7a8bdff;
     ErrorSurface "error_surface" 0xfde8ecff 0x2b0d0dff;
     Warning "warning" 0x7d4a00ff 0xf9e2afff;
     Success "success" 0x226b1aff 0xa6e3a1ff;

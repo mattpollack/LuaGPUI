@@ -164,6 +164,28 @@ expensive. The number of allocations is the same. A remembered style with names
 keeps its finished `StyleRefinement`s until the theme changes, so only the first
 frame after a change makes them again.
 
+### Widgets (T-034)
+
+1,000 buttons in a window, each with a label, `on_click`, `hover` and `active`
+(`1000_buttons`): `gpui.ui.button`, and the same button written by hand as a focusable
+`div`. One run on a busy machine:
+
+| | whole frame, k instr. | of which Lua `render` | allocations in the frame |
+| --- | ---: | ---: | ---: |
+| `gpui.ui.button` | 59,563 | 22,751 | 33,028 |
+| by hand, `style = { ... }` in `render` | 63,988 | 27,218 | 34,053 |
+| by hand, one `gpui.style` | 54,164 | 17,292 | 27,827 |
+| the same with `focus_ring = true` | 55,740 | 19,007 | 28,874 |
+
+A widget takes 7% less than a button with its style table in `render`, because its
+styles are made once, and 10% more than the best one written by hand (7% with the
+focus ring, which the widget has too). That is about 5k instructions per button, for
+checking the options and copying those for the outer element. In wall time the
+frames took 6 to 8 ms, too noisy to rank them.
+
+Frames without widgets cost what they did: `frame/lua/1000` 17,343k,
+`frame/lua_prestyled/1000` 15,484k, `frame/lua_kept/1000` 8,711k, `list/lua` 4,723k.
+
 ## Top costs
 
 From `sample` on `frame/lua/1000` (shares of the main thread's time):

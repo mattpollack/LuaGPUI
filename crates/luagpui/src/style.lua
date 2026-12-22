@@ -8,7 +8,7 @@
 -- of a tree: from the root, follow each key and then its value. (`next` may
 -- list equal tables in different orders. Then they have several leaves.)
 
-local div, text, parse = ...
+local div, text, widget, parse = ...
 local type, next, rawget = type, next, rawget
 
 -- The key of a node's parsed style: `false` if the table has mistakes.
@@ -84,4 +84,7 @@ return function(opts, children)
 end, function(content, opts)
   local rest, style = split(opts)
   return text(content, rest, style)
+end, function(name, opts, children)
+  local rest, style = split(opts)
+  return widget(rest, children, style, name)
 end

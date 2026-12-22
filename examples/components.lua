@@ -2,25 +2,17 @@
 -- Components: each one has its own state and re-renders alone. Every box shows
 -- how often it was rendered, so you can see which clicks reach what.
 
-local function button(label, on_click)
-  return gpui.ui.div({
-    style = { px = 3, py = 1, rounded_md = true, cursor_pointer = true,
-              bg = 0x89b4fa, text_color = 0x1e1e2e, active = { opacity = 0.8 } },
-    on_click = on_click,
-  }, { label })
-end
-
 local function box(children)
   return gpui.ui.div({
     style = { flex = true, items_center = true, gap = 3, p = 3, rounded_md = true,
-              bg = 0x313244 },
+              bg = "@surface", border_1 = true, border_color = "@border" },
   }, children)
 end
 
 local function renders(self)
   self.renders = (self.renders or 0) + 1
   return gpui.ui.text("rendered " .. self.renders .. "x",
-    { style = { text_sm = true, text_color = 0x7f849c } })
+    { style = { text_sm = true, text_color = "@muted" } })
 end
 
 -- A click changes self and re-renders this counter only. The total is the
@@ -37,8 +29,8 @@ local Counter = gpui.component({
     end
     return box({
       gpui.ui.text(props.key .. ": " .. self.count, { style = { w = 24, text_color = props.color } }),
-      button("-1", add(-1)),
-      button("+1", add(1)),
+      gpui.ui.button({ label = "-1", size = "sm", on_click = add(-1) }),
+      gpui.ui.button({ label = "+1", size = "sm", on_click = add(1) }),
       renders(self),
     })
   end,
@@ -78,17 +70,18 @@ local App = gpui.component({
     for i, counter in ipairs(props.counters) do
       children[#children + 1] = Counter({
         key = counter.name, start = counter.start, on_change = self.on_change,
-        color = self.red and i == 1 and 0xf38ba8 or nil,
+        color = self.red and i == 1 and "@error" or nil,
       })
     end
     children[#children + 1] = self.clock and Clock()
-    children[#children + 1] = gpui.ui.div({ style = { flex = true, gap = 2 } }, {
-      button("recolor " .. props.counters[1].name, function() self.red = not self.red end),
-      button(self.clock and "remove clock" or "add clock", function() self.clock = not self.clock end),
+    children[#children + 1] = gpui.ui.div({ style = { flex = true, gap = 4, pt = 1 } }, {
+      gpui.ui.checkbox({ label = "Red " .. props.counters[1].name, checked = self.red,
+                         on_change = function(red) self.red = red end }),
+      gpui.ui.checkbox({ label = "Clock", checked = self.clock,
+                         on_change = function(clock) self.clock = clock end }),
     })
     return gpui.ui.div({
-      style = { flex = true, flex_col = true, gap = 2, p = 4, size = "full",
-                bg = 0x1e1e2e, text_color = 0xcdd6f4 },
+      style = { flex = true, flex_col = true, gap = 2, p = 4, size = "full" },
     }, children)
   end,
 })
@@ -102,6 +95,6 @@ local counters = {
 gpui.api.open_window({
   title = "Components",
   width = 460,
-  height = 400,
+  height = 430,
   render = function() return App({ counters = counters }) end,
 })

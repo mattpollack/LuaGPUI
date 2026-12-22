@@ -44,7 +44,7 @@ gpui.argv = {}
 ---@alias gpui.Length number|string
 
 ---The built-in colors of the theme. `gpui.theme.set_colors` can add more.
----@alias gpui.ThemeColor "@background"|"@surface"|"@border"|"@text"|"@muted"|"@hover"|"@selected"|"@control"|"@control_hover"|"@control_active"|"@accent"|"@accent_hover"|"@on_accent"|"@focus"|"@text_selection"|"@error"|"@error_surface"|"@warning"|"@success"
+---@alias gpui.ThemeColor "@background"|"@surface"|"@border"|"@text"|"@muted"|"@hover"|"@selected"|"@control"|"@control_hover"|"@control_active"|"@control_border"|"@accent"|"@accent_hover"|"@on_accent"|"@focus"|"@text_selection"|"@error"|"@error_hover"|"@error_surface"|"@warning"|"@success"
 
 ---A color: `0xRRGGBB`, `"#RRGGBB"`, `"#RRGGBBAA"`, or `"@name"`, a color of the
 ---theme (`"@accent"`), which follows the theme when it changes.
@@ -3339,6 +3339,14 @@ function BubblingEvent:stop_propagation() end
 ---@class gpui.MouseMoveEvent: gpui.PointerEvent, gpui.BubblingEvent
 ---@field button gpui.MouseButton? The button held down, if any.
 
+---Passed to `on_mouse_drag`: the left button was pressed on the element and is
+---still down, wherever the mouse is. `stop_propagation` only works in `"start"`.
+---@class gpui.MouseDragEvent: gpui.PointerEvent, gpui.BubblingEvent
+---@field phase "start"|"move"|"end"
+---@field start_x number Where the button was pressed.
+---@field start_y number
+---@field bounds { x: number, y: number, width: number, height: number } The element's, in the window.
+
 ---Passed to `on_hover`.
 ---@class gpui.HoverEvent: gpui.PointerEvent
 ---@field hovered boolean `true` when the mouse enters, `false` when it leaves.
@@ -3440,7 +3448,15 @@ function BubblingEvent:stop_propagation() end
 ---Called when a drag of the element starts. Returns the value to carry, and
 ---an element to draw under the mouse. Always re-renders.
 ---@field on_drag (fun(ev: gpui.PointerEvent): any, gpui.Child)?
+---The left button was pressed on the element and is still down, also when the
+---mouse has left it. For sliders and dividers.
+---@field on_mouse_drag (fun(ev: gpui.MouseDragEvent): boolean?)?
 ---@field on_drop (fun(ev: gpui.DropEvent): boolean?)?
+---Shown in a box at the mouse once it has rested on the element for 0.5 s.
+---@field tooltip (string|gpui.Element)?
+---A ring around the element while it has the focus and the keyboard was used
+---last.
+---@field focus_ring boolean?
 ---Can receive keyboard focus: by a click, with tab, or with `gpui.api.focus`.
 ---@field focusable boolean?
 ---The place in the tab order: lower numbers first, then the order in the tree.
@@ -3490,6 +3506,64 @@ function BubblingEvent:stop_propagation() end
 ---The height of a `multiline` input, in lines of text. Default 3. A height in
 ---`style` wins.
 ---@field rows integer?
+
+---What `label`, `hint` and the like take.
+---@alias gpui.Label string|number|gpui.Element|false
+
+---@class gpui.ButtonOpts: gpui.ElementOpts
+---@field label gpui.Label? Required, unless there is an `icon`.
+---The path of an SVG file, drawn in the color of the text, or an element.
+---@field icon gpui.Label?
+---@field variant ("default"|"primary"|"danger"|"ghost")? Default `"default"`.
+---@field size ("sm"|"md"|"lg")? 24, 32 or 40 pixels high. Default `"md"`.
+---@field disabled boolean?
+
+---@class gpui.SwitchOpts: gpui.ElementOpts
+---@field checked boolean? What it shows. Default `false`.
+---@field label gpui.Label?
+---The user wants the opposite of `checked`. Nothing changes until you pass it.
+---@field on_change (fun(checked: boolean, ev: gpui.ClickEvent): boolean?)?
+---@field disabled boolean?
+---@field on_click nil Use `on_change`.
+
+---@class gpui.CheckboxOpts: gpui.SwitchOpts
+---@field indeterminate boolean? Shows a dash instead of `checked`.
+
+---@class gpui.RadioOption
+---@field value any
+---@field label (string|number|gpui.Element)? Default: the value.
+---@field disabled boolean?
+
+---@class gpui.RadioGroupOpts: gpui.ElementOpts
+---@field options (string|number|gpui.RadioOption)[]
+---@field value any The value of the chosen option, or `nil`.
+---@field on_change (fun(value: any, ev: gpui.ClickEvent|gpui.KeyEvent): boolean?)?
+---@field disabled boolean? Disables all options.
+---@field on_click nil Use `on_change`.
+
+---@class gpui.SliderOpts: gpui.ElementOpts
+---@field value number
+---@field min number? Default 0.
+---@field max number? Default 100.
+---@field step number? Default 1.
+---Called for every new step while the user drags, and for clicks and keys.
+---@field on_change (fun(value: number, ev: gpui.MouseDragEvent|gpui.KeyEvent): boolean?)?
+---@field disabled boolean?
+---@field on_click nil Use `on_change`.
+---@field on_mouse_drag nil Use `on_change`.
+
+---@class gpui.ProgressOpts: gpui.ElementOpts
+---@field value number? Without one, a piece of the bar moves back and forth.
+---@field max number? Default 100.
+---@field color gpui.Color? Default `"@accent"`.
+
+---The options of `gpui.ui.input`, and those of the parts around it.
+---@class gpui.TextFieldOpts: gpui.InputOpts
+---@field label gpui.Label? Above the input.
+---@field hint gpui.Label? Below it.
+---@field error gpui.Label? Instead of the hint, in red.
+---@field disabled boolean? Shows `value`, which can't be edited or focused.
+---@field input_style (gpui.Style|gpui.PreparedStyle)? For the input; `style` is for the whole.
 
 ---@class gpui.ListOpts: gpui.ElementOpts
 ---@field count integer The number of rows.
@@ -3769,6 +3843,41 @@ function gpui.ui.input(opts) end
 ---@param opts gpui.ListOpts
 ---@return gpui.Element
 function gpui.ui.list(opts) end
+
+---A button. Needs a `label` or an `icon`.
+---@param opts gpui.ButtonOpts
+---@return gpui.Element
+function gpui.ui.button(opts) end
+
+---A checkbox. It shows `checked`; store what `on_change` gets.
+---@param opts gpui.CheckboxOpts
+---@return gpui.Element
+function gpui.ui.checkbox(opts) end
+
+---A switch. It shows `checked`; store what `on_change` gets.
+---@param opts gpui.SwitchOpts
+---@return gpui.Element
+function gpui.ui.switch(opts) end
+
+---One choice of several. It shows `value`; store what `on_change` gets.
+---@param opts gpui.RadioGroupOpts
+---@return gpui.Element
+function gpui.ui.radio_group(opts) end
+
+---A number between `min` and `max`. It shows `value`; store what `on_change` gets.
+---@param opts gpui.SliderOpts
+---@return gpui.Element
+function gpui.ui.slider(opts) end
+
+---A progress bar. Without a `value`, it moves, and Lua doesn't run for that.
+---@param opts gpui.ProgressOpts?
+---@return gpui.Element
+function gpui.ui.progress(opts) end
+
+---`gpui.ui.input` with a border, a label and a hint or an error.
+---@param opts gpui.TextFieldOpts
+---@return gpui.Element
+function gpui.ui.text_field(opts) end
 
 ---How an item looks in `gpui.ui.select`.
 ---@class gpui.SelectLabel

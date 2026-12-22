@@ -16,6 +16,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
+//! gpui.ui.button, checkbox, switch, radio_group, slider, progress, text_field   see crate::widgets
 //! gpui.ui.select, gpui.ui.input_prompt, gpui.cmdline.*, gpui.palette.*   see crate::overlay
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
 //! gpui.style(style) -> style            a style parsed once, see crate::style
@@ -101,7 +102,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::window::install(lua, &api)?;
 
     let ui = lua.create_table()?;
-    let (div, text) = crate::style::wrap(
+    let (div, text, widget) = crate::style::wrap(
         lua,
         lua.create_function(
             |lua, (opts, children, style): (Option<Table>, Value, Value)| {
@@ -113,6 +114,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
                 element(lua, parse_text(lua, content, opts, style))
             },
         )?,
+        lua.create_function(crate::widgets::element)?,
     )?;
     ui.set("div", div)?;
     ui.set("text", text)?;
@@ -165,6 +167,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::keymap::install(lua, &gpui)?;
     crate::menu::install(lua, &gpui)?;
     crate::overlay::install(lua, &gpui)?;
+    crate::widgets::install(lua, &gpui, widget)?;
 
     // Always available as a global, and via require("gpui") for tooling.
     lua.globals().set("gpui", gpui.clone())?;
@@ -232,7 +235,7 @@ fn set_image_cache(lua: &Lua, opts: Table) -> mlua::Result<()> {
 /// paths against it.
 pub(crate) struct ScriptRoot(pub Option<PathBuf>);
 
-fn script_root(lua: &Lua) -> Option<PathBuf> {
+pub(crate) fn script_root(lua: &Lua) -> Option<PathBuf> {
     lua.app_data_ref::<ScriptRoot>().and_then(|r| r.0.clone())
 }
 
