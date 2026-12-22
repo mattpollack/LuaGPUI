@@ -19,7 +19,7 @@ use gpui::{
 use luagpui::Runtime;
 use luagpui::mlua::{Function, Table, Value};
 use luagpui::view::LuaView;
-use luagpui_bench::{ClickView, Discard, LUA, ListView, TreeView, WINDOW, tree};
+use luagpui_bench::{ClickView, CountersView, Discard, LUA, ListView, TreeView, WINDOW, tree};
 
 const SIZES: [usize; 4] = [10, 100, 1_000, 10_000];
 
@@ -306,6 +306,52 @@ fn async_callback(c: &mut C) {
     }
 }
 
+/// g. One of 100 counters changes: the counters built by one window render
+/// function, as Lua components, and as gpui entities with and without gpui's
+/// view caching.
+fn counters(c: &mut C) {
+    for (name, render, bump, renders) in [
+        ("lua_window", "counters_window", "bump_window", (1, 0)),
+        (
+            "lua_components",
+            "counters_components",
+            "bump_component",
+            (0, 1),
+        ),
+    ] {
+        bench(c, &format!("one_of_100_counters/{name}"), |cx| {
+            let (rt, _) = open_lua(cx, 1, render);
+            let globals = rt.lua().globals();
+            let bump: Function = globals.get(bump).unwrap();
+            let runtime = rt.clone();
+            let mut iteration = move |cx: &mut Cx| {
+                bump.call::<()>(()).unwrap();
+                cx.update(|cx| runtime.flush(cx));
+            };
+            let before: i64 = globals.get("component_renders").unwrap();
+            check_renders(cx, &rt, renders.0, &mut iteration);
+            let after: i64 = globals.get("component_renders").unwrap();
+            assert_eq!(after - before, renders.1);
+            iteration
+        });
+    }
+    for (name, cached) in [("rust_entities", false), ("rust_entities_cached", true)] {
+        bench(c, &format!("one_of_100_counters/{name}"), |cx| {
+            let view = cx.update(|cx| CountersView::new(cached, cx));
+            let counter = view.counters[49].clone();
+            open_rust(cx, view);
+            move |cx: &mut Cx| {
+                cx.update(|cx| {
+                    counter.update(cx, |counter, cx| {
+                        counter.count += 1;
+                        cx.notify();
+                    })
+                })
+            }
+        });
+    }
+}
+
 /// The pieces of `lua_tree`, 1,000 of each per iteration.
 fn parts(c: &mut C) {
     for name in ["div_empty", "div_opts", "div_child", "div_style7"] {
@@ -331,7 +377,7 @@ criterion_group! {
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = lua_tree, parts, build, frame, event, list, async_callback
+    targets = lua_tree, parts, build, frame, event, list, async_callback, counters
 }
 
 fn main() {

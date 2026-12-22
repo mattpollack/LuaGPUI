@@ -6,8 +6,9 @@
 //! The column itself is not counted.
 
 use luagpui::gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, rgb, uniform_list,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, rgb,
+    uniform_list,
 };
 
 /// Width and height of every benchmark window, in pixels.
@@ -16,7 +17,8 @@ pub const WINDOW: f32 = 800.;
 pub const LIST_ROW: f32 = 20.;
 pub const LIST_COUNT: usize = 100_000;
 
-/// Defines the Lua side: `row(i)`, `tree(n)`, `list()`, and `open(render)`.
+/// Defines the Lua side: `row(i)`, `tree(n)`, `list()`, the counters, and
+/// `open(render)`.
 pub const LUA: &str = include_str!("workloads.lua");
 
 /// `row(i)` of `workloads.lua`.
@@ -106,6 +108,81 @@ impl Render for ListView {
                 .collect()
         })
         .size_full()
+    }
+}
+
+/// One of the [`COUNTERS`] of the component benchmark.
+pub struct Counter {
+    pub index: usize,
+    pub count: usize,
+}
+
+pub const COUNTERS: usize = 100;
+
+impl Render for Counter {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h_7()
+            .w_full()
+            .rounded_md()
+            .bg(rgb(0x1e1e2e))
+            .child(
+                div()
+                    .flex_1()
+                    .text_color(rgb(0xcdd6f4))
+                    .child(format!("Counter {}", self.index)),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .rounded_md()
+                    .text_sm()
+                    .bg(rgb(0x89b4fa))
+                    .text_color(rgb(0x11111b))
+                    .child(self.count.to_string()),
+            )
+    }
+}
+
+/// A window of [`COUNTERS`] entities.
+pub struct CountersView {
+    pub counters: Vec<Entity<Counter>>,
+    /// Whether to use gpui's view caching: an entity that wasn't notified
+    /// reuses its layout and paint from the previous frame.
+    pub cached: bool,
+}
+
+impl CountersView {
+    pub fn new(cached: bool, cx: &mut App) -> Self {
+        let counters = (1..=COUNTERS).map(|index| cx.new(|_| Counter { index, count: 0 }));
+        Self {
+            counters: counters.collect(),
+            cached,
+        }
+    }
+}
+
+impl Render for CountersView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let counters = self.counters.iter().cloned().map(|counter| {
+            if self.cached {
+                let size = StyleRefinement::default().h_7().w_full();
+                counter.cached(size).into_any_element()
+            } else {
+                counter.into_any_element()
+            }
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .size_full()
+            .bg(rgb(0x11111b))
+            .children(counters)
     }
 }
 
