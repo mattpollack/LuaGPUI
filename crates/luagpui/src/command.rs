@@ -19,6 +19,7 @@ use mlua::{Function, Lua, Table, Value};
 use crate::api::located;
 use crate::element::rt_err;
 use crate::runtime::Runtime;
+use crate::text;
 
 #[derive(Clone)]
 struct UserCommand {
@@ -61,7 +62,14 @@ pub(crate) fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, (name, args): (String, Value)| {
             let args = match args {
                 Value::Nil => String::new(),
-                Value::String(s) => s.to_str()?.to_owned(),
+                Value::String(s) => match s.to_str() {
+                    Ok(s) => s.to_owned(),
+                    // Not replaced: arguments may be file names.
+                    Err(_) => {
+                        let msg = "exec_command: args must be valid UTF-8";
+                        return Err(located(lua, rt_err(msg.into())));
+                    }
+                },
                 Value::Table(t) => t
                     .sequence_values::<String>()
                     .collect::<mlua::Result<Vec<_>>>()?
@@ -133,7 +141,7 @@ fn create(lua: &Lua, name: String, callback: Function, opts: Option<Table>) -> m
         for pair in opts.pairs::<String, Value>() {
             let (key, value) = pair?;
             match key.as_str() {
-                "desc" => desc = lua.unpack(value)?,
+                "desc" => desc = text::option("create_user_command", "desc", &value)?,
                 "force" => force = lua.unpack(value)?,
                 other => {
                     return Err(rt_err(format!(

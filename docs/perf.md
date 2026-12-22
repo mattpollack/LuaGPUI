@@ -32,6 +32,10 @@ printed at the end.
   `click/*/10` (6%), so prefer them for comparisons. **Wall time** varied by up
   to 2 to 3 times in places; the tables give the lower of the two runs'
   medians. The 95th percentile is not reported for the same reason.
+- Measured at commit 19afede. After merging main at 073037b (images, text
+  conversion, `gpui.fs`), a Lua frame takes 3 to 4% more instructions (28,609k
+  for 1,000 nodes) and a fifth more allocations; the Rust numbers and the
+  one-component update are unchanged.
 - The tree of *n* nodes is a column of *n* / 5 rows. A row is a `div` with 7
   style keys, holding a label and a badge (`div`s with 2 and 5 keys) with a
   string each. Rows below the window's edge are laid out like the others, in

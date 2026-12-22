@@ -18,6 +18,7 @@
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
+//! gpui.fs.*                             files and paths, see crate::fs
 //! ```
 //!
 //! Runtime path and user commands live in [`crate::plugin`] and
@@ -31,8 +32,11 @@ use std::time::Duration;
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::element::{Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err};
+use crate::element::{
+    Content, Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err,
+};
 use crate::runtime::{Command, SharedRef, WindowId, WindowSpec};
+use crate::text::{self, Id};
 
 pub fn install(lua: &Lua) -> mlua::Result<()> {
     let gpui = lua.create_table()?;
@@ -51,11 +55,11 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     api.set(
         "focus",
-        lua.create_function(|lua, (win, id): (WindowId, Option<String>)| {
+        lua.create_function(|lua, (win, id): (WindowId, Option<Id>)| {
             if win == 0 || win > shared(lua).borrow().windows_requested() {
                 return Err(located(lua, rt_err(format!("focus: no window {win}"))));
             }
-            push(lua, Command::Focus(win, id));
+            push(lua, Command::Focus(win, id.map(|id| id.0)));
             Ok(())
         })?,
     )?;
@@ -88,7 +92,11 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     ui.set(
         "img",
         lua.create_function(|lua, opts: Table| {
-            element(lua, parse_img(opts, script_root(lua).as_deref()))
+            let el = element(lua, parse_img(opts, script_root(lua).as_deref()))?;
+            if let Content::Img(img) = &el.0.content {
+                shared(lua).borrow_mut().images.note(&img.source);
+            }
+            Ok(el)
         })?,
     )?;
     ui.set(
@@ -119,6 +127,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
 
     crate::component::install(lua, &gpui)?;
     crate::async_api::install(lua, &gpui)?;
+    crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
@@ -131,11 +140,16 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
 /// Prefixes an API error with the calling Lua code's `file:line:`, like
 /// `error(msg, 2)` does, so mistakes point at the user's script.
 pub(crate) fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
+    // Level 0 is this Rust function, level 1 is its Lua caller.
+    located_at(lua, 1, err)
+}
+
+/// [`located`] for the caller at `level` of the stack.
+pub(crate) fn located_at(lua: &Lua, level: usize, err: mlua::Error) -> mlua::Error {
     let mlua::Error::RuntimeError(msg) = &err else {
         return err;
     };
-    // Level 0 is this Rust function, level 1 is its Lua caller.
-    let location = lua.inspect_stack(1, |debug| {
+    let location = lua.inspect_stack(level, |debug| {
         let src = debug.source().short_src.map(|s| s.into_owned())?;
         let line = debug.current_line()?;
         Some(format!("{src}:{line}"))
@@ -182,14 +196,16 @@ fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
     let mut height = 600.0;
     let mut render = None;
     let mut name = None;
-    for pair in opts.pairs::<String, Value>() {
+    for pair in opts.pairs::<Value, Value>() {
         let (key, value) = pair?;
+        let key = text::coerce(&key).unwrap_or_else(|| key.type_name().into());
+        let bad = |e: mlua::Error| rt_err(format!("open_window: opts.{key}: {e}"));
         match key.as_str() {
-            "id" => name = Some(lua.unpack::<String>(value)?),
-            "title" => title = lua.unpack(value)?,
-            "width" => width = lua.unpack(value)?,
-            "height" => height = lua.unpack(value)?,
-            "render" => render = Some(lua.unpack::<Function>(value)?),
+            "id" => name = Some(lua.unpack::<Id>(value).map_err(bad)?.0),
+            "title" => title = text::option("open_window", "title", &value)?,
+            "width" => width = lua.unpack(value).map_err(bad)?,
+            "height" => height = lua.unpack(value).map_err(bad)?,
+            "render" => render = Some(lua.unpack::<Function>(value).map_err(bad)?),
             other => return Err(rt_err(format!("open_window: unknown option '{other}'"))),
         }
     }

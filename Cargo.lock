@@ -2843,6 +2843,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "libc",
  "mlua",
  "notify",
  "unicode-segmentation",

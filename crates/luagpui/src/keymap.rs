@@ -113,7 +113,7 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
         lua.create_function(
             |lua, (context, keys, rhs, opts): (String, String, Value, Option<Table>)| {
                 parse_rhs(rhs)
-                    .and_then(|rhs| set(lua, &context, &keys, rhs, parse_desc(lua, opts)?))
+                    .and_then(|rhs| set(lua, &context, &keys, rhs, parse_desc(opts)?))
                     .map_err(|e| located(lua, e))
             },
         )?,
@@ -156,13 +156,13 @@ fn parse_rhs(rhs: Value) -> mlua::Result<KeymapRhs> {
     }
 }
 
-fn parse_desc(lua: &Lua, opts: Option<Table>) -> mlua::Result<String> {
+fn parse_desc(opts: Option<Table>) -> mlua::Result<String> {
     let mut desc = String::new();
     if let Some(opts) = opts {
         for pair in opts.pairs::<String, Value>() {
             let (key, value) = pair?;
             match key.as_str() {
-                "desc" => desc = lua.unpack(value)?,
+                "desc" => desc = crate::text::option("keymap.set", "desc", &value)?,
                 other => return Err(rt_err(format!("keymap.set: unknown option '{other}'"))),
             }
         }

@@ -17,7 +17,7 @@ cargo run -p luagpui-cli -- examples/hello.lua
 ```
 
 Every example is covered by `cargo test` (`example_tests.rs`): it starts each
-`examples/*.lua`, `examples/app/init.lua`, `examples/reload/init.lua` and the Lua side of `examples/host-app`
+`examples/*.lua`, every app directory `examples/*/init.lua` and the Lua side of `examples/host-app`
 (with a stub `myapp` module) headless, renders, advances the clock 4 s, renders
 again, and fails on any reported Lua error, naming the example. New
 `examples/*.lua` files are found by glob. To opt one out, add
@@ -35,32 +35,37 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 
 - `crates/luagpui/src/`
   - `lib.rs`: module list and re-exports (`Host`, `with_app`, `Runtime`, `gpui`, `mlua`). `run(script)` is `Host::new().init(script).run()`.
-  - `host.rs`: `Host`, the embedding builder (`init`, `runtime_path`, `module`, `function`, `build`, `attach`, `run`), and `with_app`, which queues a host callback as `Command::App`.
+  - `host.rs`: `Host`, the embedding builder (`init`, `args` (Lua's `arg` and `gpui.argv`), `runtime_path`, `module`, `function`, `build`, `attach`, `run`), and `with_app`, which queues a host callback as `Command::App`.
   - `plugin.rs`: the runtime path (kept in Lua app data), the `require` searcher for `<rtp>/lua/`, `plugin/*.lua` sourcing, and `gpui.api.list_runtime_paths`.
   - `command.rs`: user commands (`gpui.api.create_user_command`, `exec_command`, `del_user_command`, `get_commands`) and `Runtime::run_command`.
   - `reload.rs`: hot reload (`gpui.api.reload`, `:Reload`, `gpui.g`). Tracks every file loaded through the `require` searcher (`Kind::Module`) or `Runtime::source` (`Kind::Script`), runs them again, forwards replaced module tables to the new ones, and hands out window handles (`window_handle`) so a reloaded file reuses its windows. The module docs describe the rules. `:Reload` is defined by `Host::build`, not `Runtime::new`.
-  - `watch.rs`: the file watcher (`Host::watch`, `luagpui --watch`). `notify`'s thread sends paths over a channel to a foreground task that debounces them and calls `Runtime::reload_target`.
+  - `watch.rs`: the file watcher (`Host::watch`, `luagpui --watch`). `notify`'s thread sends paths over a channel to a foreground task that debounces them and calls `Runtime::reload_target`. `changes` and `next_burst_within` also serve `gpui.fs.watch`.
   - `autocmd.rs`: `gpui.api.create_autocmd`/`del_autocmd`. Add events to `EVENTS` and fire them with `Runtime::fire`.
   - `runtime.rs`: `Runtime`, which holds the single `mlua::Lua` and the command queue. It also has `flush`, which executes queued commands against `&mut App`, and `report_error`.
   - `api.rs`: installs the `gpui` global (`gpui.api.*`, `gpui.ui.*`, `gpui.schedule`, `gpui.defer_fn`).
   - `element.rs`: `ElementDesc`/`Node`/`Element` userdata, which are immutable descriptions that Lua builds (`div`, `text`, `img`, `svg`; `input` and `list` have their own modules).
+  - `image.rs`: the image cache behind `gpui.ui.img`, one entry per source in `Shared::images`. `api.rs` notes the file's mtime and size there whenever Lua builds an `img`; `load` (called by gpui during layout and paint) loads a changed file again and frees the old picture. `LuaView`'s `Builder::image` looks up the `Status` to build `loading` or `fallback` and to call `on_error` once per failed load (`Kept::image_errors`).
+  - `text.rs`: Lua strings (bytes) to text, element ids and paths. See Conventions.
   - `events.rs`: gpui input events to the Lua tables handlers get.
   - `keymap.rs`: `gpui.keymap` and `Runtime::set_keymap`. All Lua bindings share one gpui action carrying a binding id, handled by one app-wide `cx.on_action`. `sync` rebuilds gpui's keymap after a change (gpui can't remove a binding), keeping the host's bindings.
   - `style.rs`: style tables, turned into `StyleOp`s and then into `Styled` calls on a `StyleRefinement` (so they serve every element kind and `hover`/`active`/`focus`). New style keys go in the `FLAGS`, `LENGTHS`, `COLORS`, `NUMBERS`, `STRINGS` or `CHOICES` tables. gpui's preset methods (`p_4`, `rounded_md`, `border_2`) are decoded by `decode_preset` from the `*_PREFIXES`/`*_SUFFIXES` tables, which mirror `gpui-macros`' `styles.rs`. `LENGTHS` order is the apply order (general before specific).
   - `async_api.rs`: installs `gpui.uv`, `gpui.system` and `gpui.async`. Holds `AsyncState` (Lua app data): the running timer/process tasks by id, the running processes, and the app-quit hook that drops the tasks and kills the processes. Also the coroutine driver (`drive`).
   - `async.lua`: the Lua half of the async API (`gpui.async.run/await/sleep/system`, the `gpui.system` object with `:kill`/`:wait`), embedded with `include_str!`. Its chunk name is `gpui.async`; `located_user` skips its frames so errors point at the user's line.
   - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
-  - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua.
+  - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua. Checks `cwd` before spawning; a start failure is a `StartError` (code, message), thrown at the call or, with `opts.on_error`, passed to it as `{code, message, cmd, cwd}` after the call (`gpui.async.system` uses that to return `nil, err`).
+  - `fs.rs`: `gpui.fs`. An operation is an `Op` (plain Rust data) that `Op::run` turns into an `Output` or an `FsError`, on gpui's background executor or, for `_sync`, in place. `parse` checks the Lua arguments, `answer` makes the Lua values. To add an operation, extend `OPS`, `Op` and `parse`. Failures are error tables, never Lua errors. `gpui.fs.watch` uses `watch.rs`.
+  - `fs.lua`: the Lua half of `gpui.fs`: yields inside `gpui.async.run` when there is no callback.
+  - `fs_path.rs`: the path helpers, pure functions on bytes (file names need not be UTF-8).
   - `view.rs`: `LuaView`, the gpui view of a Lua window or of a component. It calls Lua `render` and turns the descriptions into gpui elements. gpui asks every view around a changed one for its elements, so a view keeps Lua's last output (`output`, and `Kept::rows` for list rows) and calls Lua only after it was notified itself; re-render a view with `invalidate`. Handlers go through `handle_event`, which re-renders the view that draws the element and the one that built it (`Owners`). `Kept` holds what outlives a render, by element id: focus handles, input entities and list scroll handles. A frame claims what it uses; `after_draw` drops the rest, and applies or reports what named an element (`gpui.api.focus`, `set_value`, `scroll_to`). That waits for the end of the frame because list rows are built during layout.
   - `component.rs`: `gpui.component`. A `Definition` holds the Lua functions (reload swaps them, found by file and `name`); an `Instance` is the source of a `LuaView` of its own, kept in the parent's `Kept::components`. `component.lua` makes Lua's `self` (`set`, `update`, `notify`, `wrap`, `on_cleanup`), which knows its instance only by number (`Shared::components`).
   - `input.rs`: `gpui.ui.input`, `gpui.api.get_value`/`set_value`. `InputState` is the entity holding an input's text and selection (gpui's `EntityInputHandler`, so IMEs work), `TextElement` draws it. Editing keys are a key-down listener, not gpui actions, so key bindings beat them. Its Lua handlers are deferred, because they may `set_value` the input being edited. `Shared::input_values` mirrors the texts for `get_value` and holds the `set_value` calls not applied yet.
   - `list.rs`: `gpui.ui.list` (gpui's `uniform_list`) and `gpui.api.scroll_to`. Rows are built by `LuaView::build_rows` during layout, after `render` returned.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `image_tests.rs`, `text_tests.rs` (invalid UTF-8), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `fs_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `crates/luagpui-bench/`: benchmarks on gpui's `BenchAppContext`. `src/workloads.lua` and `src/lib.rs` define the same UI in Lua and Rust: change both. Compare instructions, not wall time, on a busy machine.
 - `docs/perf.md`: what Lua costs, and what to optimise next.
-- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
+- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), `examples/reload/` one for hot reload, and `examples/files/` a complete app (a file browser).
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 
 ## Conventions
@@ -110,6 +115,10 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - Lua code that builds elements runs inside `Runtime::rendering`, and elements
   are made with `Element::new`, which records the view that is rendering.
 - Style keys are named exactly after gpui `Styled` methods.
+- Never use `LuaString::to_str` or a `String` parameter for text from Lua: invalid
+  UTF-8 is replaced, not an error. Use `to_string_lossy` or `text::option` for
+  text and option names, `text::id` / `text::Id` for element ids and keys (keeps
+  them distinct), `text::path` for file paths (keeps the bytes).
 - Report Lua errors with `report_error` (message and traceback to stderr).
   Never panic on bad Lua input.
 - Don't edit `KANBAN.md` from a worker branch. The lead owns it.

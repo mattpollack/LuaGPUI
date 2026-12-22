@@ -606,7 +606,7 @@ fn parse_style_in(table: &Table, path: &str) -> mlua::Result<Vec<StyleOp>> {
                 key.type_name()
             )));
         };
-        let key = key.to_str()?;
+        let key = key.to_string_lossy();
         if let Some(op) = parse_entry(&key, value, path, nested)? {
             ops.push(op);
         }
@@ -724,7 +724,7 @@ fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Resul
     }
     if let Some((n, _)) = STRINGS.iter().find(|(n, _)| *n == key) {
         return match value {
-            Value::String(s) => Ok(Some(StyleOp::String(n, s.to_str()?.to_string().into()))),
+            Value::String(s) => Ok(Some(StyleOp::String(n, s.to_string_lossy().into()))),
             other => Err(err(format!(
                 "{} must be a string, got {}",
                 name(key),
@@ -734,7 +734,7 @@ fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Resul
     }
     if let Some((_, prefix, allowed)) = CHOICES.iter().find(|(n, _, _)| *n == key) {
         let choice = match &value {
-            Value::String(s) => s.to_str()?.to_string(),
+            Value::String(s) => s.to_string_lossy(),
             other => {
                 return Err(err(format!(
                     "{} must be a string, got {}",
@@ -770,7 +770,7 @@ fn parse_number(value: &Value, kind: NumKind) -> Result<f32, String> {
         Value::Integer(n) => *n as f64,
         Value::Number(n) => *n,
         Value::String(s) if kind == NumKind::FontWeight => {
-            let s = s.to_str().map_err(|e| e.to_string())?;
+            let s = s.to_string_lossy();
             return FONT_WEIGHTS
                 .iter()
                 .find(|(n, _)| *n == &*s)
@@ -883,7 +883,7 @@ pub fn parse_len(value: &Value) -> Result<Len, String> {
         Value::Integer(n) => Ok(Len::Units(*n as f32)),
         Value::Number(n) => Ok(Len::Units(*n as f32)),
         Value::String(s) => {
-            let s = s.to_str().map_err(|e| e.to_string())?;
+            let s = s.to_string_lossy();
             let s = s.trim();
             let num = |t: &str| {
                 t.trim()
@@ -918,7 +918,7 @@ pub fn parse_color(value: &Value) -> Result<u32, String> {
             Ok(((*n as u32) << 8) | 0xFF)
         }
         Value::String(s) => {
-            let s = s.to_str().map_err(|e| e.to_string())?;
+            let s = s.to_string_lossy();
             let hex = s.strip_prefix('#').unwrap_or(&s);
             let n = u32::from_str_radix(hex, 16).map_err(|_| format!("invalid color '{s}'"))?;
             match hex.len() {

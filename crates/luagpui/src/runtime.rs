@@ -83,6 +83,8 @@ pub(crate) struct Shared {
     pub input_values: crate::input::Values,
     /// Pending `gpui.api.scroll_to` calls.
     pub scrolls: crate::list::Scrolls,
+    /// The images that `gpui.ui.img` elements show.
+    pub images: crate::image::Images,
 }
 
 impl Shared {

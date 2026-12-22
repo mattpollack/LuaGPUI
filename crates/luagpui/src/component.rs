@@ -150,7 +150,7 @@ fn define(lua: &Lua, def: Table) -> mlua::Result<Function> {
     for pair in def.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let key = match &key {
-            Value::String(key) => key.to_str()?.to_string(),
+            Value::String(key) => key.to_string_lossy(),
             other => {
                 return Err(rt_err(format!(
                     "component: option keys must be strings, got {}",
@@ -159,7 +159,7 @@ fn define(lua: &Lua, def: Table) -> mlua::Result<Function> {
             }
         };
         match (key.as_str(), value) {
-            ("name", Value::String(s)) => name = Some(s.to_str()?.to_string()),
+            ("name", Value::String(s)) => name = Some(s.to_string_lossy()),
             ("init", Value::Function(f)) => init = Some(f),
             ("render", Value::Function(f)) => render = Some(f),
             ("mount", Value::Function(f)) => mount = Some(f),
@@ -246,7 +246,7 @@ fn instantiate(lua: &Lua, def: &Rc<Definition>, props: Option<Table>) -> mlua::R
     let mut desc = ElementDesc::new(Kind::Component);
     desc.id = match copy.raw_get("key")? {
         Value::Nil => None,
-        Value::String(s) => Some(s.to_str()?.to_string()),
+        Value::String(s) => Some(crate::text::id(&s)),
         Value::Integer(n) => Some(n.to_string()),
         Value::Number(n) => Some(n.to_string()),
         other => {

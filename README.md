@@ -57,6 +57,7 @@ cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
+cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -64,11 +65,22 @@ cargo test --workspace
 cargo bench -p luagpui-bench                       # what Lua costs: see docs/perf.md
 ```
 
+**A complete app.** `examples/files/` is a file browser in plain Lua, laid out
+like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
+and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
+one). It lists directories with `gpui.fs` in a virtualized list, previews text
+and images, uses components for the panes and rows, and keeps its
+state in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
+home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
+backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
+refreshes.
+
 The binary is `target/debug/luagpui`:
 
 ```
-luagpui [file.lua]           run file.lua, or ./init.lua when no file is given
-luagpui --watch [file.lua]   the same, and reload Lua files when they change
+luagpui [file.lua [args...]]           run file.lua, or ./init.lua when no file is given
+luagpui --watch [file.lua [args...]]   the same, and reload Lua files when they change
+luagpui [options] -- file.lua args...  `--` ends the options
 luagpui --types-path         print the directory of the LuaLS annotations
 ```
 
@@ -93,7 +105,7 @@ straight away if the script and its plugins open no window.
 | `gpui.api.quit()` | Quits the app. |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
-| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, the [element options](#events). |
+| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `fallback`, `loading`, `on_error` (see [Images](#images)), the [element options](#events). |
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
@@ -113,6 +125,7 @@ straight away if the script and its plugins open no window.
 | `gpui.uv.new_timer() -> timer` | A timer like `vim.uv.new_timer()`. See [Async](#async). |
 | `gpui.system(cmd, opts?, on_exit?) -> obj` | Runs a process off the main thread, like `vim.system`. See [Async](#async). |
 | `gpui.async.run(fn, ...)` | Runs `fn(...)` as a coroutine that can `gpui.async.sleep`, `.system` and `.await`. See [Async](#async). |
+| `gpui.fs.*` | Files and paths, without blocking the UI. See [File system](#file-system). |
 
 `gpui` is also returned by `require("gpui")`.
 
@@ -129,7 +142,14 @@ component changed, `render` is not called.
 
 **Paths.** A relative `img` `src` or `svg` `path` is resolved against the
 app's root (the directory of the main script), so `examples/styles.lua` uses
-`"assets/star.svg"`. A missing file is an error where the element is built.
+`"assets/star.svg"`. Paths are passed on as bytes. A missing `svg` file is an
+error where the element is built; for a missing `img` file, see
+[Images](#images).
+
+**Text.** Text should be UTF-8. Bytes that aren't are shown as `�` (U+FFFD),
+so a file name or a process's output needs no checking first. This goes for all
+text: children, runs, the value and placeholder of an input, window titles, font
+names.
 
 **Text runs.** `gpui.ui.text` takes a string, or a list whose items are strings
 or tables `{ "text", ...highlight }`. The highlight keys are the fields of
@@ -339,6 +359,38 @@ the component's place; everything around it keeps working, and the state is
 kept. The component tries again when it next re-renders. Two instances with the
 same `key` in one parent, and more than 32 components inside each other, are
 errors too.
+
+## Images
+
+```lua
+gpui.ui.img({
+  src = path,
+  style = { w = 60, h = 40 },
+  loading = "Loading…",
+  fallback = gpui.ui.div({ style = { text_color = 0xf38ba8 } }, { "No picture" }),
+  on_error = function(ev) print(ev.src, ev.message) end,
+})
+```
+
+Images are read and decoded in the background.
+
+| Option | |
+| --- | --- |
+| `fallback` | An element or a string, drawn inside the `img` if the image can't be loaded: the file is missing, or it isn't an image. |
+| `loading` | The same, while the image loads. It appears after 0.2 seconds, so fast images don't flicker. |
+| `on_error(ev)` | `src, message`. Called once per element each time loading fails. Like after other handlers, the window or component re-renders, unless it returns `false`. |
+
+With neither `fallback` nor `on_error`, the error goes to stderr, once.
+
+**Changed files.** Building an `img` element checks the file's modification time
+and size. If they changed, the file is loaded again, also after an error. The old
+picture stays until the new one is there, and is then freed. LuaGPUI doesn't
+watch the file: call `gpui.api.notify(win)` when you know that it changed (and
+`self:notify()` in a [component](#components) that shows it).
+
+**URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
+there an image from a URL fails with an error. A host can set one with
+`cx.set_http_client`. An image from a URL is loaded once.
 
 ## Events
 
@@ -570,6 +622,7 @@ exit status (0 if a signal killed it), `signal` the signal number (0 if none).
 | `stdin` | A string written to the process's stdin (else stdin is empty). |
 | `stdout`, `stderr` | `true` (default): collect into the result. `false`: discard. A function `fn(err, data)`: called on the main thread for every chunk as it arrives, and with `data = nil` at the end. `err` is `nil` unless reading failed. |
 | `timeout` | Milliseconds; then the process is killed and `code` is 124. |
+| `on_error` | `fn(err)`: receives a start failure instead of a throw. See below. |
 
 The returned object has `obj.pid`, `obj:kill()` (SIGKILL, the only signal
 supported) and `obj:wait(timeout_ms?)`. `wait` returns the result. If the
@@ -577,8 +630,20 @@ process is still running, `wait` works only inside `gpui.async.run` (it yields
 instead of blocking), and is an error elsewhere: blocking gpui's main thread
 would freeze every window, and the result could never arrive since it is
 delivered on that thread. After `timeout_ms`, `wait` kills the process (code
-124). A program that can't be started is an error at the call. Processes still
-running when the app quits are killed.
+124). Processes still running when the app quits are killed.
+
+**Start errors.** A process that can't be started (bad `cwd`, program not
+found, not executable) throws at the caller's line with a specific message:
+`cwd does not exist: <path>`, `cwd is not a directory: <path>`,
+`program not found: '<cmd>'`, `permission denied (not executable?): '<cmd>'`.
+Wrong arguments (unknown option, bad `cmd`) always throw. To handle a start
+failure as data, pass `opts.on_error(err)`: nothing is thrown, `on_error` runs
+on the main thread right after the call returns, and `gpui.system` returns a
+dead object (no `pid`; `kill` does nothing; `wait()` returns `nil, err`).
+`err` is `{ code, message, cmd, cwd }`: `code` is `"ENOENT"` (program or
+`cwd` missing), `"EACCES"` (permission denied), `"ENOTDIR"` (`cwd` is a file)
+or `"EUNKNOWN"`; `cmd` is the argument list and `cwd` is `opts.cwd` or `nil`.
+`gpui.async.system` never throws for this: it returns `nil, err`.
 
 ```lua
 gpui.system({ "uname", "-a" }, { text = true }, function(r)
@@ -597,7 +662,7 @@ thread when the work is done, so sequences read top to bottom:
 | Lua | |
 | --- | --- |
 | `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
-| `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. |
+| `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. Returns `nil, err` if the process can't start. |
 | `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
 | `gpui.async.running() -> bool` | True inside a `gpui.async.run` coroutine. |
 
@@ -616,6 +681,98 @@ end)
 Calling them outside `gpui.async.run` is an error. An error in the coroutine
 ends it and is printed to stderr with the coroutine's traceback. Don't call
 `coroutine.yield` directly in one: it would never be resumed.
+
+## File system
+
+`gpui.fs` has file operations that don't block the UI, path helpers like
+`vim.fs`, and file watching.
+
+```lua
+-- With a callback, which runs on the main thread:
+gpui.fs.readdir("/usr/share", { hidden = false }, function(err, entries)
+  if err then status = err.message else files = entries end
+end)
+
+-- Without one, inside gpui.async.run: yields, and returns result, err.
+gpui.async.run(function()
+  local text, err = gpui.fs.read(gpui.fs.normalize("~/.zshrc"))
+  if not text then
+    status = err.code == "ENOENT" and "No such file" or tostring(err)
+    return
+  end
+  assert(gpui.fs.write("/tmp/copy", text))
+end)
+
+-- Blocking, for small things such as a config file at startup:
+local text, err = gpui.fs.read_sync("settings.json")
+```
+
+**Operations.** They run on a background thread. The callback is always the
+last argument, and `opts` can be left out. It follows the
+[re-rendering rule](#async) of async callbacks; in a component, pass
+`self:wrap(fn)`. Calling one without a callback outside `gpui.async.run` is an
+error. Each has a `_sync` form (`gpui.fs.stat_sync(path, opts?)`), which blocks
+the UI and returns `result, err`.
+
+| Lua | Result |
+| --- | --- |
+| `gpui.fs.readdir(path, opts?, cb?)` | A list of `{ name, type, size, mtime, is_symlink }`, sorted by name (in byte order). `hidden = false` leaves out names that start with a dot. `follow = true` describes links by what they point to. |
+| `gpui.fs.stat(path, opts?, cb?)` | `{ type, size, mtime, mode, is_symlink, link_target? }`. Describes what a link points to; `follow = false` describes the link itself. |
+| `gpui.fs.read(path, opts?, cb?)` | The content, a string. With `max_bytes = n` it reads at most `n` bytes. A third value, `truncated`, says whether there is more: `cb(err, data, truncated)`, or `data, err, truncated`. |
+| `gpui.fs.write(path, data, cb?)` | `true`. Creates the file or replaces its content. |
+| `gpui.fs.mkdir(path, opts?, cb?)` | `true`. `parents = true` creates missing parents too, and accepts a directory that exists. |
+| `gpui.fs.remove(path, opts?, cb?)` | `true`. Removes a file, a link (never what it points to) or an empty directory. `recursive = true` removes a directory with everything in it. |
+
+`type` is `"file"`, `"directory"`, `"link"`, `"fifo"`, `"socket"`, `"char"`,
+`"block"` or `"unknown"`. A broken link is always a `"link"`. `mtime` is in
+seconds since 1970, with a fraction, and `mode` holds the permission bits
+(`("%o"):format(mode)`). `size` and `mtime` of a directory entry are `nil` if
+the entry can't be examined.
+
+- Paths are used as they are: only `normalize` and `abspath` expand `~`.
+  Relative paths start at the process's working directory.
+- Names are the bytes on disk, which may not be valid UTF-8.
+- Operations that run at the same time finish in any order. Wait for one
+  before you start another that depends on it.
+- Quitting doesn't wait for operations. Save with `write_sync` before
+  `gpui.api.quit()`.
+- Reading a fifo waits for a writer, and keeps a background thread busy
+  until there is one.
+
+**Errors.** A failure is never raised. It is a table
+`{ code, message, path }`: `code` is the errno name (`"ENOENT"`, `"EACCES"`,
+`"EEXIST"`, `"ENOTDIR"`, `"EISDIR"`, `"ENOTEMPTY"`, ..., or `"UNKNOWN"`),
+`path` the path you passed. `tostring(err)` gives
+`ENOENT: No such file or directory: /path`. Wrong arguments and unknown
+options are mistakes in the program, so they do raise an error.
+
+**Paths.** These work on the text only, except `root`, which looks for files
+(and blocks).
+
+| Lua | |
+| --- | --- |
+| `gpui.fs.joinpath(...)` | Joins with `/`, leaving out empty parts and doubled slashes. |
+| `gpui.fs.dirname(path)`, `basename(path)` | `"/a"` and `"b"` for `"/a/b"`. As in the shell, and unlike `vim.fs`, a trailing slash doesn't count: `basename("/a/b/")` is `"b"`. |
+| `gpui.fs.normalize(path)` | Expands a leading `~`, and resolves `.`, `..` and doubled slashes. |
+| `gpui.fs.abspath(path, base?)` | The same, made absolute from `base` (default: the working directory). |
+| `gpui.fs.parents(path)` | A list of the directories above `path`, the nearest first. |
+| `gpui.fs.root(path, markers)` | The nearest directory, from `path` up, that contains one of `markers` (a name or a list, such as `{ ".git", "init.lua" }`), or `nil`. |
+
+**Watching.** `gpui.fs.watch(path, opts?, callback)` calls `callback(paths)`
+with a list of changed paths, until `handle:close()`:
+
+```lua
+local watch, err = gpui.fs.watch(dir, function(paths) refresh() end)
+```
+
+It returns `nil, err` if `path` can't be watched. A directory is watched
+with its direct entries, or with everything below it if `recursive = true`.
+Changes that follow each other closely come in one call, at least once a
+second. The callback isn't told what happened to a path, and may get a few
+changes from just before the watch started, so look at the files again. Many
+editors replace a file when they save it, which can end the watch of a single
+file: watch its directory instead. In a component, close it with
+`self:on_cleanup(function() watch:close() end)`.
 
 ## Hot reload
 
@@ -705,7 +862,9 @@ dependency is enough. An error in `init.lua` when the app starts still ends
 - Watching covers the files LuaGPUI loads itself: `<dir>/*.lua`, `<dir>/lua/`
   and `<dir>/plugin/` of each runtime path directory. A new `plugin/*.lua` is
   loaded when it appears. Files loaded with `dofile` or through `package.path`
-  are not reloaded, and changed images are not noticed.
+  are not reloaded. A changed image file doesn't cause a re-render, but the next
+  one shows it (see [Images](#images)); a changed `gpui.ui.svg` file keeps its
+  old picture until the app restarts.
 - A deleted file keeps its loaded code.
 
 ## Editor support
@@ -731,7 +890,7 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async` and
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`, `gpui.async`, `gpui.fs` and
 `gpui.keymap` must be declared there. Declare new API in `types/gpui.lua` when
 you add it.
 
@@ -813,6 +972,7 @@ The `Host` methods:
 | `.runtime_path(dir)` | Appends a directory to the runtime path. |
 | `.module(name, \|lua\| -> Result<Table>)` | A Rust module for `require(name)`. It is built once, and it shadows a Lua module of the same name. |
 | `.function(name, \|lua, args\| -> Result<R>)` | A Rust function at `gpui.api.<name>`. Its errors point at the calling Lua line. A name `gpui.api` already has is an error. |
+| `.args(["a", "b"])` | The script's arguments: Lua's `arg` table (`arg[0]` is the `init` path, `arg[1..n]` the arguments, as in `lua script.lua a b`) and `gpui.argv` (`{ "a", "b" }`). |
 | `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
 | `.attach(cx)` | `build()`, then `init.lua`, then the plugins, then runs what they queued. An `init.lua` error is returned. |
@@ -835,6 +995,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

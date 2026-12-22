@@ -8,7 +8,7 @@ use gpui::{
     ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window,
 };
-use mlua::{Lua, Table};
+use mlua::{Lua, LuaString, Table};
 
 /// Builds the Lua table for a gpui event `E`.
 pub(crate) type ToTable<E> = fn(&Lua, &E, &Window) -> mlua::Result<Table>;
@@ -108,4 +108,12 @@ pub(crate) fn key_down(lua: &Lua, e: &KeyDownEvent, _: &Window) -> mlua::Result<
 
 pub(crate) fn key_up(lua: &Lua, e: &KeyUpEvent, _: &Window) -> mlua::Result<Table> {
     key(lua, &e.keystroke, false)
+}
+
+/// For `on_error` of images. `src` is `opts.src`.
+pub(crate) fn image_error(lua: &Lua, src: LuaString, message: &str) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("src", src)?;
+    t.raw_set("message", message)?;
+    Ok(t)
 }

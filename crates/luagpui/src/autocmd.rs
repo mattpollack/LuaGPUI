@@ -84,7 +84,7 @@ fn create(lua: &Lua, event: &str, opts: Table) -> mlua::Result<u64> {
         match key.as_str() {
             "callback" => callback = Some(lua.unpack::<Function>(value)?),
             // Checked, but nothing lists autocmds yet.
-            "desc" => drop(lua.unpack::<String>(value)?),
+            "desc" => drop(crate::text::option("create_autocmd", "desc", &value)?),
             other => return Err(rt_err(format!("create_autocmd: unknown option '{other}'"))),
         }
     }

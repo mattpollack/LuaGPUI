@@ -66,10 +66,26 @@ pub(crate) async fn next_burst(
     changes: &mut UnboundedReceiver<PathBuf>,
     executor: &BackgroundExecutor,
 ) -> Option<Vec<PathBuf>> {
+    next_burst_within(changes, executor, None).await
+}
+
+/// [`next_burst`], but a burst also ends after `limit`, so that a file that
+/// keeps changing is still reported.
+pub(crate) async fn next_burst_within(
+    changes: &mut UnboundedReceiver<PathBuf>,
+    executor: &BackgroundExecutor,
+    limit: Option<Duration>,
+) -> Option<Vec<PathBuf>> {
     let mut paths = BTreeSet::from([changes.next().await?]);
+    let mut over = match limit {
+        Some(limit) => executor.timer(limit).boxed(),
+        None => futures::future::pending().boxed(),
+    }
+    .fuse();
     loop {
         let mut quiet = executor.timer(DEBOUNCE).fuse();
         select_biased! {
+            _ = over => break,
             path = changes.next() => match path {
                 Some(path) => drop(paths.insert(path)),
                 None => break,
@@ -80,6 +96,27 @@ pub(crate) async fn next_burst(
     Some(paths.into_iter().collect())
 }
 
+/// A watcher that sends the changed paths that are `relevant` over a channel.
+pub(crate) fn changes(
+    relevant: impl Fn(&Path) -> bool + Send + 'static,
+) -> notify::Result<(RecommendedWatcher, UnboundedReceiver<PathBuf>)> {
+    let (tx, rx) = unbounded();
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // On notify's thread: only send paths.
+        match event {
+            Ok(event) if !event.kind.is_access() => {
+                for path in event.paths.into_iter().filter(|p| relevant(p)) {
+                    // Fails only when nothing listens any more.
+                    let _ = tx.unbounded_send(path);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("luagpui: watching files: {e}"),
+        }
+    })?;
+    Ok((watcher, rx))
+}
+
 impl Runtime {
     /// Watches the runtime path and reloads Lua files when they change, until
     /// the app quits. [`Host::watch`](crate::Host::watch) does this at
@@ -87,25 +124,14 @@ impl Runtime {
     /// [`Host::build`](crate::Host::build). If watching can't start, that is
     /// printed to stderr and the app goes on without it.
     pub fn watch(&self, cx: &mut App) {
-        let (tx, rx) = unbounded();
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            // On notify's thread: only send paths.
-            match event {
-                Ok(event) if !event.kind.is_access() => {
-                    for path in event.paths.into_iter().filter(|p| is_relevant(p)) {
-                        // Fails only when the app is quitting.
-                        let _ = tx.unbounded_send(path);
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("luagpui: watching files: {e}"),
-            }
-        });
-        let mut dirs = match watcher {
-            Ok(watcher) => Dirs {
-                watcher,
-                watched: HashSet::new(),
-            },
+        let (mut dirs, rx) = match changes(is_relevant) {
+            Ok((watcher, rx)) => (
+                Dirs {
+                    watcher,
+                    watched: HashSet::new(),
+                },
+                rx,
+            ),
             Err(e) => {
                 eprintln!("luagpui: cannot watch files: {e}");
                 return;
