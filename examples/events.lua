@@ -62,7 +62,8 @@ local function key_box(id)
 end
 
 local function drag_row()
-  local card = { px = 3, py = 2, rounded_md = true, bg = 0xf9e2af, text_color = 0x1e1e2e }
+  -- text_sm: the element under the mouse is not in the window's tree, so it inherits nothing.
+  local card = { px = 3, py = 2, rounded_md = true, bg = 0xf9e2af, text_color = 0x1e1e2e, text_sm = true }
   local opts, children = panel({ flex_1 = true }, { dropped })
   opts.on_drop = function(ev) dropped = "got the " .. ev.value.name end
   return gpui.ui.div({ style = { flex = true, gap = 3, items_center = true } }, {

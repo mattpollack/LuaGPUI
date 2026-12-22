@@ -96,10 +96,13 @@ gpui.api.open_window({
         }),
 
         section("Shadows and opacity", {
-          swatch("sm", { shadow_sm = true, bg = C.overlay }),
-          swatch("md", { shadow_md = true, bg = C.overlay }),
-          swatch("lg", { shadow_lg = true, bg = C.overlay }),
-          swatch("xl", { shadow_xl = true, bg = C.overlay }),
+          -- On a light panel: a shadow is hard to see on a dark one.
+          ui.div({ style = { flex = true, gap = 6, p = 5, bg = C.subtle } }, {
+            swatch("sm", { shadow_sm = true, bg = C.overlay }),
+            swatch("md", { shadow_md = true, bg = C.overlay }),
+            swatch("lg", { shadow_lg = true, bg = C.overlay }),
+            swatch("xl", { shadow_xl = true, bg = C.overlay }),
+          }),
           swatch("1.0", { bg = C.blue, text_color = C.base }),
           swatch("0.6", { bg = C.blue, text_color = C.base, opacity = 0.6 }),
           swatch("0.3", { bg = C.blue, text_color = C.base, opacity = 0.3 }),
@@ -136,7 +139,7 @@ gpui.api.open_window({
           ui.div({ style = { flex = true, gap = 1 } }, {
             swatch("visible"),
             swatch("hidden", { invisible = true }),
-            swatch("<- invisible keeps its space"),
+            ui.text("<- invisible keeps its space", { style = { self_center = true, text_xs = true } }),
           }),
         }),
 

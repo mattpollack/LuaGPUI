@@ -86,7 +86,7 @@ local function render()
     button("Send", { id = "send", tab_index = 1, on_click = send },
       { bg = 0x89b4fa, text_color = 0x1e1e2e }),
     button("?", { id = "help", tab_stop = false, on_click = function() show_help = not show_help end }),
-    gpui.ui.text(status, { style = { ml = 2, text_sm = true, text_color = 0xa6adc8 } }),
+    gpui.ui.text(status, { style = { ml = 2, flex_1 = true, min_w = 0, text_sm = true, text_color = 0xa6adc8 } }),
   })
   children[#children + 1] = show_help and gpui.ui.text(
     "tab: next field. enter: next field, or a new line in the notes. cmd-enter: send. cmd-z: undo.",
