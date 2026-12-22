@@ -25,6 +25,32 @@ function tree(n)
   }, rows)
 end
 
+-- tree(n) with its styles made once by gpui.style.
+local styles = {
+  row = gpui.style({
+    flex = true, items_center = true, gap = 2, px = 3, py = 1,
+    rounded_md = true, bg = 0x1e1e2e,
+  }),
+  label = gpui.style({ flex_1 = true, text_color = 0xcdd6f4 }),
+  badge = gpui.style({ px = 2, rounded_md = true, text_sm = true, bg = 0x89b4fa, text_color = 0x11111b }),
+  column = gpui.style({ flex = true, flex_col = true, gap = 1, size = "full", bg = 0x11111b }),
+}
+
+function prestyled_row(i)
+  return ui.div({ style = styles.row }, {
+    ui.div({ style = styles.label }, { "Item " .. i }),
+    ui.div({ style = styles.badge }, { "#" .. i }),
+  })
+end
+
+function prestyled_tree(n)
+  local rows = {}
+  for i = 1, n / 5 do
+    rows[i] = prestyled_row(i)
+  end
+  return ui.div({ style = styles.column }, rows)
+end
+
 function click_tree(n)
   return ui.div({
     id = "root",
@@ -66,11 +92,25 @@ end
 -- The smallest pieces, each run `n` times.
 local style = { flex = true, items_center = true, gap = 2, px = 3, py = 1, rounded_md = true, bg = 0x1e1e2e }
 local with_style, no_opts, children = { style = style }, {}, { "Item" }
+local prestyled = { style = gpui.style(style) }
+local composed = { style = { prestyled.style, bg = 0x313244 } }
+local animated = { style = { flex = true, items_center = true, gap = 2, px = 3, py = 1, rounded_md = true } }
+local width = 0
 parts = {
   div_empty = function(n) for _ = 1, n do ui.div() end end,
   div_opts = function(n) for _ = 1, n do ui.div(no_opts) end end,
   div_child = function(n) for _ = 1, n do ui.div(nil, children) end end,
   div_style7 = function(n) for _ = 1, n do ui.div(with_style) end end,
+  -- A different style every time.
+  div_animated7 = function(n)
+    for _ = 1, n do
+      width = width + 1
+      animated.style.w = width
+      ui.div(animated)
+    end
+  end,
+  div_prestyled7 = function(n) for _ = 1, n do ui.div(prestyled) end end,
+  div_composed = function(n) for _ = 1, n do ui.div(composed) end end,
 }
 
 -- 100 counters, of which bump() changes one: as one window render function,

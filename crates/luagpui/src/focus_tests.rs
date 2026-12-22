@@ -445,6 +445,27 @@ fn focus_scrolls_a_scrolled_div_to_the_element() {
 }
 
 #[test]
+fn focus_scrolls_a_div_whose_scrolling_comes_from_gpui_style() {
+    let plain = r#"{ h = "100px", w = "100px", overflow_y_scroll = true }"#;
+    assert!(COLUMN.contains(plain));
+    for style in [
+        "column",
+        "{ gpui.style({ overflow_y_scroll = true }), h = '100px', w = '100px' }",
+        "{ { overflow_scroll = true }, false, gpui.style({ h = '100px', w = '100px' }) }",
+        "gpui.style({ column, p = 0 })",
+    ] {
+        let (rt, mut vcx) = open(&format!(
+            "local column = gpui.style({plain})\n{}",
+            COLUMN.replace(plain, style)
+        ));
+        activate(&mut vcx);
+        exec(&rt, &mut vcx, "gpui.api.focus(win, 'i6')");
+        assert_eq!(under_90(&rt, &mut vcx), ["i6"], "{style}");
+        assert!(take_reported().is_empty());
+    }
+}
+
+#[test]
 fn tab_in_a_list_reaches_the_rows_that_are_drawn() {
     let (rt, mut vcx) = open(
         r#"

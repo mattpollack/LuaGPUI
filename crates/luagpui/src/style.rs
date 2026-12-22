@@ -26,17 +26,34 @@
 //!
 //! Colors: `0xRRGGBB` integers, or `"#RRGGBB"` / `"#RRGGBBAA"` strings.
 //!
-//! All setters operate on gpui's `StyleRefinement` (which is itself `Styled`),
-//! so the same tables serve `div`, `img`, `svg` and the nested styles.
+//! All setters operate on gpui's `StyleRefinement`, so the same tables serve
+//! `div`, `img`, `svg` and the nested styles.
+//!
+//! A parsed style is a [`Style`]: a list of layers, applied in order. A plain
+//! table is one layer of [`StyleOp`]s. `gpui.style(..)` makes a [`Prepared`]
+//! layer: an immutable userdata that holds finished `StyleRefinement`s, which
+//! elements share. The positional items of a style table are the layers below
+//! its keys: `{ card, selected and highlight, bg = 0 }`.
+//!
+//! For `div` and `text`, `style.lua` turns the tables that keep coming back into
+//! `Prepared` styles. Tables can change, so it recognises them by their
+//! contents, compared in every frame, never by their identity.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::rc::Rc;
+use std::sync::LazyLock;
 
 use gpui::{
-    AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, SharedString,
+    AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, Refineable, SharedString,
     StyleRefinement, Styled, px, relative, rems, rgba,
 };
-use mlua::{Table, Value};
+use mlua::{Function, Lua, LuaString, Table, UserData, Value};
+use smallvec::SmallVec;
+
+use crate::api::located;
+use crate::text;
 
 /// A parsed length, before it is converted to the gpui type a method wants.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,34 +139,310 @@ enum NumKind {
     FontWeight,
 }
 
-/// One parsed style operation. Ops are applied in a fixed order (see
-/// [`parse_style`]), not in Lua table order, which is unspecified.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StyleOp {
-    Flag(&'static str),
-    Length(&'static str, Len),
-    /// Color as 0xRRGGBBAA.
-    Color(&'static str, u32),
-    Number(&'static str, f32),
-    String(&'static str, SharedString),
-    /// `hover = { ... }`.
-    Hover(Vec<StyleOp>),
-    /// `active = { ... }`.
-    Active(Vec<StyleOp>),
-    /// `focus = { ... }`. Only applies to focusable elements.
-    Focus(Vec<StyleOp>),
+/// A state of an element that has a style of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Hover,
+    Active,
+    /// Only applies to focusable elements.
+    Focus,
 }
 
-type S = StyleRefinement;
-type FlagFn = fn(S) -> S;
-type LenFn = fn(S, Len) -> S;
-type ColorFn = fn(S, Hsla) -> S;
-type NumFn = fn(S, f32) -> S;
-type StrFn = fn(S, SharedString) -> S;
+static STATES: [(&str, State); 3] = [
+    ("hover", State::Hover),
+    ("active", State::Active),
+    ("focus", State::Focus),
+];
+
+/// One parsed style operation: the index of its key in the table of its kind,
+/// and the value. Ops are applied in a fixed order (see [`parse_ops`]), not in
+/// Lua table order, which is unspecified.
+#[derive(Clone, PartialEq)]
+pub enum StyleOp {
+    /// An index into [`FLAGS`], or after these into [`SCROLL_FLAGS`].
+    Flag(u16),
+    Length(u16, Len),
+    /// Color as 0xRRGGBBAA.
+    Color(u16, u32),
+    Number(u16, f32),
+    String(u16, SharedString),
+    /// `hover = { ... }` and the like.
+    Nested(State, Box<Style>),
+}
+
+/// Constructors for tests, by key.
+#[cfg(test)]
+impl StyleOp {
+    pub fn flag(name: &str) -> Self {
+        Self::Flag(position(
+            FLAGS.iter().chain(SCROLL_FLAGS).map(|k| k.0),
+            name,
+        ))
+    }
+
+    pub fn length(name: &str, len: Len) -> Self {
+        Self::Length(position(LENGTHS.iter().map(|k| k.0), name), len)
+    }
+
+    pub fn color(name: &str, color: u32) -> Self {
+        Self::Color(position(COLORS.iter().map(|k| k.0), name), color)
+    }
+
+    pub fn number(name: &str, n: f32) -> Self {
+        Self::Number(position(NUMBERS.iter().map(|k| k.0), name), n)
+    }
+
+    pub fn string(name: &str, text: &str) -> Self {
+        Self::String(position(STRINGS.iter().map(|k| k.0), name), text.into())
+    }
+
+    pub fn nested(state: State, ops: Vec<StyleOp>) -> Self {
+        Self::Nested(state, Box::new(ops.into()))
+    }
+}
+
+/// The style of one plain table.
+#[cfg(test)]
+impl From<Vec<StyleOp>> for Style {
+    fn from(ops: Vec<StyleOp>) -> Self {
+        Self(smallvec::smallvec![Layer::Ops(ops)])
+    }
+}
+
+/// Compares with one plain table's ops.
+#[cfg(test)]
+impl PartialEq<Vec<StyleOp>> for Style {
+    fn eq(&self, other: &Vec<StyleOp>) -> bool {
+        matches!(&self.0[..], [Layer::Ops(ops)] if ops == other)
+    }
+}
+
+#[cfg(test)]
+impl Style {
+    /// The ops, if this is one plain table.
+    pub fn ops(&self) -> Vec<StyleOp> {
+        match &self.0[..] {
+            [Layer::Ops(ops)] => ops.clone(),
+            other => panic!("not a plain style table: {other:?}"),
+        }
+    }
+}
+
+impl StyleOp {
+    /// Where the op comes in the order of application: flags, then lengths
+    /// from general to specific (the order of [`LENGTHS`]), then the rest.
+    fn rank(&self) -> (u8, u16) {
+        match self {
+            StyleOp::Flag(i) => (0, *i),
+            StyleOp::Length(i, _) => (1, *i),
+            StyleOp::Color(i, _) => (2, *i),
+            StyleOp::Number(i, _) => (3, *i),
+            StyleOp::String(i, _) => (4, *i),
+            StyleOp::Nested(state, _) => (5, *state as u16),
+        }
+    }
+
+    fn apply(&self, style: &mut StyleRefinement) {
+        let s = Target(style);
+        let _ = match self {
+            StyleOp::Flag(i) => flag(*i).1(s),
+            StyleOp::Length(i, len) => LENGTHS[*i as usize].2(s, *len),
+            StyleOp::Color(i, color) => COLORS[*i as usize].1(s, rgba(*color).into()),
+            StyleOp::Number(i, n) => NUMBERS[*i as usize].2(s, *n),
+            StyleOp::String(i, text) => STRINGS[*i as usize].1(s, text.clone()),
+            StyleOp::Nested(..) => s,
+        };
+    }
+}
+
+impl fmt::Debug for StyleOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StyleOp::Flag(i) => write!(f, "{}", flag(*i).0),
+            StyleOp::Length(i, len) => write!(f, "{} = {len:?}", LENGTHS[*i as usize].0),
+            StyleOp::Color(i, color) => write!(f, "{} = {color:#010x}", COLORS[*i as usize].0),
+            StyleOp::Number(i, n) => write!(f, "{} = {n}", NUMBERS[*i as usize].0),
+            StyleOp::String(i, text) => write!(f, "{} = {text:?}", STRINGS[*i as usize].0),
+            StyleOp::Nested(state, style) => write!(f, "{state:?} = {style:?}"),
+        }
+    }
+}
+
+/// A style that `gpui.style` made: finished refinements instead of ops.
+#[derive(Debug, Default)]
+pub struct Prepared {
+    normal: StyleRefinement,
+    /// By [`State`].
+    states: [Option<Box<StyleRefinement>>; 3],
+    scrolls: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Layer {
+    Ops(Vec<StyleOp>),
+    Prepared(Rc<Prepared>),
+}
+
+impl PartialEq for Layer {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Layer::Ops(a), Layer::Ops(b)) => a == b,
+            (Layer::Prepared(a), Layer::Prepared(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// The parsed value of a `style` option: layers, of which later ones win.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Style(SmallVec<[Layer; 2]>);
+
+impl Style {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether gpui needs the element to have an id for this style to work
+    /// (scrolling keeps its offset in per-id element state; `active` is a
+    /// stateful-element method).
+    pub fn needs_id(&self) -> bool {
+        self.scrolls() || self.has(State::Active)
+    }
+
+    /// Whether the style makes the element scroll.
+    pub fn scrolls(&self) -> bool {
+        self.0.iter().any(|layer| match layer {
+            Layer::Ops(ops) => ops
+                .iter()
+                .any(|op| matches!(op, StyleOp::Flag(i) if *i as usize >= FLAGS.len())),
+            Layer::Prepared(style) => style.scrolls,
+        })
+    }
+
+    /// Whether there is a style for `state`.
+    pub fn has(&self, state: State) -> bool {
+        self.0.iter().any(|layer| match layer {
+            Layer::Ops(ops) => nested(ops, state).is_some(),
+            Layer::Prepared(style) => style.states[state as usize].is_some(),
+        })
+    }
+
+    /// Applies the style, without those of the [`State`]s, to a gpui element.
+    pub fn apply<E: Styled>(&self, mut el: E) -> E {
+        if !self.is_empty() {
+            self.refine(el.style());
+        }
+        el
+    }
+
+    /// Applies the style, without those of the [`State`]s.
+    pub fn refine(&self, style: &mut StyleRefinement) {
+        for layer in &self.0 {
+            match layer {
+                Layer::Ops(ops) => ops.iter().for_each(|op| op.apply(style)),
+                Layer::Prepared(prepared) => style.refine(&prepared.normal),
+            }
+        }
+    }
+
+    /// `style` with the style for `state` applied. For gpui's `.hover(..)`,
+    /// `.active(..)` and `.focus(..)`.
+    pub fn refined(&self, state: State, mut style: StyleRefinement) -> StyleRefinement {
+        for layer in &self.0 {
+            match layer {
+                Layer::Ops(ops) => {
+                    if let Some(nested) = nested(ops, state) {
+                        nested.refine(&mut style);
+                    }
+                }
+                Layer::Prepared(prepared) => {
+                    if let Some(refinement) = &prepared.states[state as usize] {
+                        style.refine(refinement);
+                    }
+                }
+            }
+        }
+        style
+    }
+
+    fn prepare(&self) -> Prepared {
+        let mut normal = StyleRefinement::default();
+        self.refine(&mut normal);
+        Prepared {
+            normal,
+            states: STATES.map(|(_, state)| {
+                self.has(state)
+                    .then(|| Box::new(self.refined(state, StyleRefinement::default())))
+            }),
+            scrolls: self.scrolls(),
+        }
+    }
+}
+
+fn nested(ops: &[StyleOp], state: State) -> Option<&Style> {
+    ops.iter().find_map(|op| match op {
+        StyleOp::Nested(s, style) if *s == state => Some(&**style),
+        _ => None,
+    })
+}
+
+/// The Lua userdata `gpui.style` returns.
+#[derive(Debug, Clone)]
+pub struct PreparedStyle(Rc<Prepared>);
+
+impl UserData for PreparedStyle {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method("__tostring", |_, _, ()| Ok("gpui.style"));
+    }
+}
+
+/// Wraps the Rust half of `gpui.ui.div` and `gpui.ui.text` in `style.lua`, which
+/// passes them the parsed style as a third argument, if it has it.
+pub(crate) fn wrap(lua: &Lua, div: Function, text: Function) -> mlua::Result<(Function, Function)> {
+    // An error is not reported here: the element's constructor parses again.
+    let parse = lua.create_function(|_, style: Table| {
+        let style = parse_style(&Value::Table(style)).ok();
+        Ok(style.map(|style| PreparedStyle(Rc::new(style.prepare()))))
+    })?;
+    lua.load(include_str!("style.lua"))
+        .set_name("=gpui.style")
+        .call((div, text, parse))
+}
+
+/// Installs `gpui.style(style)`.
+pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
+    gpui.set(
+        "style",
+        lua.create_function(|lua, style: Value| {
+            let style = parse_style(&style).map_err(|e| located(lua, e))?;
+            // Nothing to add to a finished style.
+            if let [Layer::Prepared(prepared)] = &style.0[..] {
+                return Ok(PreparedStyle(prepared.clone()));
+            }
+            Ok(PreparedStyle(Rc::new(style.prepare())))
+        })?,
+    )
+}
+
+/// What the setters below work on. (`StyleRefinement` is `Styled` too, but its
+/// methods would move all of it in and out.)
+struct Target<'a>(&'a mut StyleRefinement);
+
+impl Styled for Target<'_> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0
+    }
+}
+
+type FlagFn = fn(Target) -> Target;
+type LenFn = fn(Target, Len) -> Target;
+type ColorFn = fn(Target, Hsla) -> Target;
+type NumFn = fn(Target, f32) -> Target;
+type StrFn = fn(Target, SharedString) -> Target;
 
 macro_rules! flags {
     ($($name:ident),* $(,)?) => {
-        &[$((stringify!($name), (|s: S| s.$name()) as FlagFn)),*]
+        &[$((stringify!($name), |s| s.$name())),*]
     };
 }
 
@@ -287,29 +580,37 @@ static FLAGS: &[(&str, FlagFn)] = flags![
 
 /// Scroll flags. They are `StatefulInteractiveElement` methods in gpui, which
 /// only scroll when the element has an id, so an element using one gets an
-/// id automatically (see [`needs_id`]).
+/// id automatically (see [`Style::needs_id`]).
 static SCROLL_FLAGS: &[(&str, FlagFn)] = &[
-    ("overflow_scroll", |mut s| {
-        s.overflow.x = Some(Overflow::Scroll);
-        s.overflow.y = Some(Overflow::Scroll);
+    ("overflow_scroll", |s| {
+        s.0.overflow.x = Some(Overflow::Scroll);
+        s.0.overflow.y = Some(Overflow::Scroll);
         s
     }),
-    ("overflow_x_scroll", |mut s| {
-        s.overflow.x = Some(Overflow::Scroll);
+    ("overflow_x_scroll", |s| {
+        s.0.overflow.x = Some(Overflow::Scroll);
         s
     }),
-    ("overflow_y_scroll", |mut s| {
-        s.overflow.y = Some(Overflow::Scroll);
+    ("overflow_y_scroll", |s| {
+        s.0.overflow.y = Some(Overflow::Scroll);
         s
     }),
 ];
+
+/// The flag that [`StyleOp::Flag`] stands for.
+fn flag(i: u16) -> &'static (&'static str, FlagFn) {
+    let i = i as usize;
+    FLAGS
+        .get(i)
+        .unwrap_or_else(|| &SCROLL_FLAGS[i - FLAGS.len()])
+}
 
 macro_rules! lengths {
     ($($kind:ident: $($name:ident),*;)*) => {
         &[$($((
             stringify!($name),
             LenKind::$kind,
-            (|s: S, l: Len| s.$name(lengths!(@conv $kind l))) as LenFn,
+            |s, l| s.$name(lengths!(@conv $kind l)),
         )),*),*]
     };
     (@conv Any $l:ident) => { $l.length() };
@@ -552,10 +853,10 @@ static BORDER_PREFIXES: &[&str] = &[
     "border", "border_t", "border_b", "border_r", "border_l", "border_x", "border_y",
 ];
 
-/// Decodes a gpui preset method name (`p_4`, `m_neg_2`, `w_1_2`, `mx_auto`,
-/// `rounded_tl_md`, `border_t_2`) into the value method it presets and the
-/// length it passes. Only names gpui actually generates are accepted.
-fn decode_preset(key: &str) -> Option<(&'static str, Len)> {
+/// The preset methods gpui generates (`p_4`, `m_neg_2`, `w_1_2`, `mx_auto`,
+/// `rounded_tl_md`, `border_t_2`): the name, the index in [`LENGTHS`] of the
+/// value method it presets, and the length it passes.
+fn presets() -> impl Iterator<Item = (String, u16, Len)> {
     type Family = (
         &'static [&'static str],
         &'static [(&'static str, Len)],
@@ -566,198 +867,303 @@ fn decode_preset(key: &str) -> Option<(&'static str, Len)> {
         (CORNER_PREFIXES, CORNER_SUFFIXES, false),
         (BORDER_PREFIXES, BORDER_SUFFIXES, false),
     ];
-    for (prefixes, suffixes, negatable) in families {
-        for prefix in prefixes {
-            let Some(rest) = key.strip_prefix(prefix).and_then(|r| r.strip_prefix('_')) else {
-                continue;
-            };
-            let (negative, rest) = match rest.strip_prefix("neg_") {
-                Some(r) if negatable => (true, r),
-                _ => (false, rest),
-            };
-            let Some((_, len)) = suffixes.iter().find(|(s, _)| *s == rest) else {
-                continue;
-            };
-            let (name, kind, _) = LENGTHS.iter().find(|(n, _, _)| n == prefix)?;
-            // gpui has no `p_auto` or `m_neg_auto`.
-            if !kind.accepts(*len) || (negative && *len == Len::Auto) {
-                continue;
-            }
-            return Some((name, if negative { len.negate() } else { *len }));
+    families
+        .into_iter()
+        .flat_map(|(prefixes, suffixes, negatable)| {
+            prefixes.iter().flat_map(move |prefix| {
+                let i = position(LENGTHS.iter().map(|l| l.0), prefix);
+                let kind = LENGTHS[i as usize].1;
+                // gpui has no `p_auto` or `m_neg_auto`.
+                let suffixes = suffixes.iter().filter(move |(_, len)| kind.accepts(*len));
+                suffixes.flat_map(move |(suffix, len)| {
+                    let negative = (negatable && *len != Len::Auto)
+                        .then(|| (format!("{prefix}_neg_{suffix}"), i, len.negate()));
+                    std::iter::once((format!("{prefix}_{suffix}"), i, *len)).chain(negative)
+                })
+            })
+        })
+}
+
+fn position(mut names: impl Iterator<Item = &'static str>, name: &str) -> u16 {
+    names
+        .position(|n| n == name)
+        .unwrap_or_else(|| panic!("no style key '{name}'")) as u16
+}
+
+/// What a style key stands for. The numbers are indices into the tables above.
+#[derive(Clone, Copy)]
+enum Key {
+    Flag(u16),
+    Preset(u16, Len),
+    Length(u16),
+    Color(u16),
+    Number(u16),
+    String(u16),
+    Choice(u16),
+    State(State),
+}
+
+/// FNV-1a. The keys are short and known, and looked up for every element.
+struct KeyHasher(u64);
+
+impl Default for KeyHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
         }
     }
-    None
+
+    fn write_usize(&mut self, _: usize) {} // the length
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
-/// Parses a Lua style table into a list of ops, validating every key and value
-/// so mistakes are reported where the element is built, not at render time.
-pub fn parse_style(table: &Table) -> mlua::Result<Vec<StyleOp>> {
-    parse_style_in(table, "style")
+/// Every style key.
+static KEYS: LazyLock<HashMap<Box<[u8]>, Key, BuildHasherDefault<KeyHasher>>> =
+    LazyLock::new(|| {
+        fn indexed<'a>(
+            names: impl Iterator<Item = &'a str>,
+            key: fn(u16) -> Key,
+        ) -> impl Iterator<Item = (String, Key)> {
+            let names = names.enumerate();
+            names.map(move |(i, name)| (name.to_string(), key(i as u16)))
+        }
+        // Of equal names, the last one counts.
+        presets()
+            .map(|(name, i, len)| (name, Key::Preset(i, len)))
+            .chain(indexed(CHOICES.iter().map(|k| k.0), Key::Choice))
+            .chain(indexed(STRINGS.iter().map(|k| k.0), Key::String))
+            .chain(indexed(NUMBERS.iter().map(|k| k.0), Key::Number))
+            .chain(indexed(COLORS.iter().map(|k| k.0), Key::Color))
+            .chain(indexed(LENGTHS.iter().map(|k| k.0), Key::Length))
+            .chain(indexed(
+                FLAGS.iter().chain(SCROLL_FLAGS).map(|k| k.0),
+                Key::Flag,
+            ))
+            .chain(STATES.map(|(name, state)| (name.to_string(), Key::State(state))))
+            .map(|(name, key)| (name.into_bytes().into(), key))
+            .collect()
+    });
+
+/// Parses a `style` option: a table, or what `gpui.style` returned. Checks
+/// every key and value, so mistakes are reported where the element is built,
+/// not at render time.
+pub fn parse_style(value: &Value) -> mlua::Result<Style> {
+    let mut style = Style::default();
+    let place = Place {
+        path: "style",
+        nested: false,
+        depth: 0,
+    };
+    if !add_layers(&mut style, value, place)? {
+        return Err(err(format!(
+            "style must be a table or a gpui.style, got {}",
+            value.type_name()
+        )));
+    }
+    Ok(style)
 }
 
-fn parse_style_in(table: &Table, path: &str) -> mlua::Result<Vec<StyleOp>> {
-    let nested = path != "style";
+/// Where a style is.
+#[derive(Clone, Copy)]
+struct Place {
+    /// For error messages.
+    path: &'static str,
+    /// Whether it is the style of a [`State`].
+    nested: bool,
+    /// How many style tables are around it.
+    depth: u32,
+}
+
+/// Deeper than this, a style table probably contains itself.
+const MAX_DEPTH: u32 = 32;
+
+/// Adds the layers of `value` to `style`; `false` if it isn't a style.
+fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bool> {
+    let Place { path, nested, .. } = place;
+    match value {
+        Value::Table(_) if place.depth > MAX_DEPTH => {
+            return Err(err(format!(
+                "{path}: more than {MAX_DEPTH} nested style tables"
+            )));
+        }
+        Value::Table(table) => {
+            let mut items = SmallVec::<[(i64, Value); 2]>::new();
+            let ops = parse_ops(table, place, &mut items)?;
+            // The order of a table's traversal is unspecified.
+            items.sort_by_key(|(i, _)| *i);
+            let inner = Place {
+                depth: place.depth + 1,
+                ..place
+            };
+            for (i, item) in items {
+                if matches!(item, Value::Boolean(false)) {
+                    continue; // `cond and style`
+                }
+                if !add_layers(style, &item, inner)? {
+                    return Err(err(format!(
+                        "{path}[{i}] must be a style table or a gpui.style, got {}",
+                        item.type_name()
+                    )));
+                }
+            }
+            if !ops.is_empty() {
+                style.0.push(Layer::Ops(ops));
+            }
+        }
+        Value::UserData(ud) => {
+            let Ok(prepared) = ud.borrow::<PreparedStyle>() else {
+                return Ok(false);
+            };
+            if nested && let Some(i) = prepared.0.states.iter().position(Option::is_some) {
+                return Err(err(format!(
+                    "a style with '{}' is not allowed inside {path}",
+                    STATES[i].0
+                )));
+            }
+            style.0.push(Layer::Prepared(prepared.0.clone()));
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Parses the keys of a style table. Its positional items go to `items`.
+fn parse_ops(
+    table: &Table,
+    place: Place,
+    items: &mut SmallVec<[(i64, Value); 2]>,
+) -> mlua::Result<Vec<StyleOp>> {
     let mut ops = Vec::new();
     for pair in table.pairs::<Value, Value>() {
         let (key, value) = pair?;
-        let Value::String(key) = key else {
-            return Err(err(format!(
-                "{path} keys must be strings, got {}",
-                key.type_name()
-            )));
-        };
-        let key = key.to_string_lossy();
-        if let Some(op) = parse_entry(&key, value, path, nested)? {
-            ops.push(op);
-        }
-    }
-    // Lua table iteration order is unspecified, so apply in a fixed order:
-    // flags, then lengths from general to specific (table order), then the
-    // rest. The Debug form breaks ties (e.g. `p_4` and `p` both set `p`).
-    // Ties are rare and formatting is slow, so only they are formatted.
-    let mut ranked: Vec<_> = ops.into_iter().map(|op| (rank(&op), op)).collect();
-    ranked.sort_by(|(a, x), (b, y)| {
-        a.cmp(b)
-            .then_with(|| format!("{x:?}").cmp(&format!("{y:?}")))
-    });
-    Ok(ranked.into_iter().map(|(_, op)| op).collect())
-}
-
-fn rank(op: &StyleOp) -> (u8, usize) {
-    fn pos<T>(table: &[(&str, T)], n: &str) -> usize {
-        table.iter().position(|e| e.0 == n).unwrap_or(usize::MAX)
-    }
-    fn pos3<T, U>(table: &[(&str, T, U)], n: &str) -> usize {
-        table.iter().position(|e| e.0 == n).unwrap_or(usize::MAX)
-    }
-    match op {
-        StyleOp::Flag(n) => (
-            0,
-            pos(FLAGS, n).min(pos(SCROLL_FLAGS, n).saturating_add(FLAGS.len())),
-        ),
-        StyleOp::Length(n, _) => (1, pos3(LENGTHS, n)),
-        StyleOp::Color(n, _) => (2, pos(COLORS, n)),
-        StyleOp::Number(n, _) => (3, pos3(NUMBERS, n)),
-        StyleOp::String(n, _) => (4, pos(STRINGS, n)),
-        StyleOp::Hover(_) => (5, 0),
-        StyleOp::Active(_) => (5, 1),
-        StyleOp::Focus(_) => (5, 2),
-    }
-}
-
-/// The op of a flag or preset key, `None` for any other key. Searching the
-/// tables is slow and render functions use the same few keys every frame, so
-/// the results are remembered. (Unknown keys are errors, so there are few.)
-fn flag_op(key: &str) -> Option<StyleOp> {
-    thread_local! {
-        static KNOWN: RefCell<HashMap<String, Option<StyleOp>>> = RefCell::default();
-    }
-    if let Some(op) = KNOWN.with_borrow(|known| known.get(key).cloned()) {
-        return op;
-    }
-    let op = FLAGS
-        .iter()
-        .chain(SCROLL_FLAGS)
-        .find(|(n, _)| *n == key)
-        .map(|(n, _)| StyleOp::Flag(n))
-        .or_else(|| decode_preset(key).map(|(n, l)| StyleOp::Length(n, l)));
-    KNOWN.with_borrow_mut(|known| known.insert(key.to_string(), op.clone()));
-    op
-}
-
-fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Result<Option<StyleOp>> {
-    let name = |key: &str| format!("{path}.{key}");
-    if matches!(key, "hover" | "active" | "focus") {
-        if nested {
-            return Err(err(format!("{} is not allowed inside {path}", name(key))));
-        }
-        return match value {
-            Value::Nil | Value::Boolean(false) => Ok(None),
-            Value::Table(t) => {
-                let inner = parse_style_in(&t, &name(key))?;
-                Ok(Some(match key {
-                    "hover" => StyleOp::Hover(inner),
-                    "active" => StyleOp::Active(inner),
-                    _ => StyleOp::Focus(inner),
-                }))
+        match key {
+            Value::String(key) => {
+                let key = key.as_bytes();
+                ops.extend(parse_entry(&key, value, place)?);
             }
-            other => Err(err(format!(
-                "{} must be a style table, got {}",
-                name(key),
-                other.type_name()
-            ))),
-        };
-    }
-
-    if let Some(op) = flag_op(key) {
-        return match value {
-            Value::Boolean(true) => Ok(Some(op)),
-            Value::Boolean(false) | Value::Nil => Ok(None),
-            other => Err(err(format!(
-                "{} is a flag and must be true or false, got {}",
-                name(key),
-                other.type_name()
-            ))),
-        };
-    }
-    if let Some((n, kind, _)) = LENGTHS.iter().find(|(n, _, _)| *n == key) {
-        let len = parse_len(&value).map_err(|m| err(format!("{}: {m}", name(key))))?;
-        if !kind.accepts(len) {
-            let what = match kind {
-                LenKind::Absolute => "px or rem lengths",
-                _ => "\"auto\"",
-            };
-            return Err(err(match kind {
-                LenKind::Absolute => format!("{} only accepts {what}", name(key)),
-                _ => format!("{} does not accept {what}", name(key)),
-            }));
-        }
-        return Ok(Some(StyleOp::Length(n, len)));
-    }
-    if let Some((n, _)) = COLORS.iter().find(|(n, _)| *n == key) {
-        let color = parse_color(&value).map_err(|m| err(format!("{}: {m}", name(key))))?;
-        return Ok(Some(StyleOp::Color(n, color)));
-    }
-    if let Some((n, kind, _)) = NUMBERS.iter().find(|(n, _, _)| *n == key) {
-        let num = parse_number(&value, *kind).map_err(|m| err(format!("{}: {m}", name(key))))?;
-        return Ok(Some(StyleOp::Number(n, num)));
-    }
-    if let Some((n, _)) = STRINGS.iter().find(|(n, _)| *n == key) {
-        return match value {
-            Value::String(s) => Ok(Some(StyleOp::String(n, s.to_string_lossy().into()))),
-            other => Err(err(format!(
-                "{} must be a string, got {}",
-                name(key),
-                other.type_name()
-            ))),
-        };
-    }
-    if let Some((_, prefix, allowed)) = CHOICES.iter().find(|(n, _, _)| *n == key) {
-        let choice = match &value {
-            Value::String(s) => s.to_string_lossy(),
-            other => {
+            Value::Integer(i) => items.push((i, value)),
+            key => {
                 return Err(err(format!(
-                    "{} must be a string, got {}",
-                    name(key),
-                    other.type_name()
+                    "{} keys must be strings, got {}",
+                    place.path,
+                    key.type_name()
                 )));
             }
-        };
-        if !allowed.contains(&choice.as_str()) {
-            return Err(err(format!(
-                "{}: unknown value '{choice}' (expected one of: {})",
-                name(key),
-                allowed.join(", ")
-            )));
         }
-        let flag = format!("{prefix}{choice}");
-        let (n, _) = FLAGS
-            .iter()
-            .find(|(n, _)| *n == flag)
-            .ok_or_else(|| err(format!("{}: unsupported value '{choice}'", name(key))))?;
-        return Ok(Some(StyleOp::Flag(n)));
     }
-    Err(err(format!("unknown {path} key '{key}'")))
+    // Lua table iteration order is unspecified, so apply in a fixed order. The
+    // Debug form breaks ties (e.g. `p_4` and `p` both set `p`). Ties are rare
+    // and formatting is slow, so only they are formatted.
+    ops.sort_by(|a, b| {
+        a.rank()
+            .cmp(&b.rank())
+            .then_with(|| format!("{a:?}").cmp(&format!("{b:?}")))
+    });
+    Ok(ops)
+}
+
+fn parse_entry(key: &[u8], value: Value, place: Place) -> mlua::Result<Option<StyleOp>> {
+    let path = place.path;
+    let name = || format!("{path}.{}", text::lossy(key));
+    let Some(known) = KEYS.get(key) else {
+        let key = text::lossy(key);
+        return Err(err(format!("unknown {path} key '{key}'")));
+    };
+    let is_flag = |op| match value {
+        Value::Boolean(true) => Ok(Some(op)),
+        Value::Boolean(false) | Value::Nil => Ok(None),
+        _ => Err(err(format!(
+            "{} is a flag and must be true or false, got {}",
+            name(),
+            value.type_name()
+        ))),
+    };
+    Ok(Some(match *known {
+        Key::Flag(i) => return is_flag(StyleOp::Flag(i)),
+        Key::Preset(i, len) => return is_flag(StyleOp::Length(i, len)),
+        Key::Length(i) => {
+            let len = parse_len(&value).map_err(|m| err(format!("{}: {m}", name())))?;
+            match LENGTHS[i as usize].1 {
+                kind if kind.accepts(len) => {}
+                LenKind::Absolute => {
+                    return Err(err(format!("{} only accepts px or rem lengths", name())));
+                }
+                _ => return Err(err(format!("{} does not accept \"auto\"", name()))),
+            }
+            StyleOp::Length(i, len)
+        }
+        Key::Color(i) => {
+            let color = parse_color(&value).map_err(|m| err(format!("{}: {m}", name())))?;
+            StyleOp::Color(i, color)
+        }
+        Key::Number(i) => {
+            let n = parse_number(&value, NUMBERS[i as usize].1)
+                .map_err(|m| err(format!("{}: {m}", name())))?;
+            StyleOp::Number(i, n)
+        }
+        Key::String(i) => StyleOp::String(i, text::shared(string(&value, name)?)),
+        Key::Choice(i) => {
+            let choice = string(&value, name)?.to_string_lossy();
+            let (_, prefix, allowed) = CHOICES[i as usize];
+            if !allowed.contains(&choice.as_str()) {
+                return Err(err(format!(
+                    "{}: unknown value '{choice}' (expected one of: {})",
+                    name(),
+                    allowed.join(", ")
+                )));
+            }
+            match KEYS.get(format!("{prefix}{choice}").as_bytes()) {
+                Some(Key::Flag(i)) => StyleOp::Flag(*i),
+                _ => return Err(err(format!("{}: unsupported value '{choice}'", name()))),
+            }
+        }
+        Key::State(_) if place.nested => {
+            return Err(err(format!("{} is not allowed inside {path}", name())));
+        }
+        Key::State(state) => {
+            if matches!(value, Value::Nil | Value::Boolean(false)) {
+                return Ok(None);
+            }
+            let inside = Place {
+                path: match state {
+                    State::Hover => "style.hover",
+                    State::Active => "style.active",
+                    State::Focus => "style.focus",
+                },
+                nested: true,
+                depth: place.depth + 1,
+            };
+            let mut inner = Style::default();
+            if !add_layers(&mut inner, &value, inside)? {
+                return Err(err(format!(
+                    "{} must be a style table, got {}",
+                    inside.path,
+                    value.type_name()
+                )));
+            }
+            StyleOp::Nested(state, Box::new(inner))
+        }
+    }))
+}
+
+fn string(value: &Value, name: impl Fn() -> String) -> mlua::Result<&LuaString> {
+    match value {
+        Value::String(s) => Ok(s),
+        other => Err(err(format!(
+            "{} must be a string, got {}",
+            name(),
+            other.type_name()
+        ))),
+    }
 }
 
 /// A font weight: 100..=900 or a name such as `"bold"`.
@@ -770,7 +1176,8 @@ fn parse_number(value: &Value, kind: NumKind) -> Result<f32, String> {
         Value::Integer(n) => *n as f64,
         Value::Number(n) => *n,
         Value::String(s) if kind == NumKind::FontWeight => {
-            let s = s.to_string_lossy();
+            let bytes = s.as_bytes();
+            let s = text::lossy(&bytes);
             return FONT_WEIGHTS
                 .iter()
                 .find(|(n, _)| *n == &*s)
@@ -802,96 +1209,13 @@ fn parse_number(value: &Value, kind: NumKind) -> Result<f32, String> {
     Ok(n as f32)
 }
 
-/// Whether gpui needs the element to have an id for these ops to work
-/// (scrolling keeps its offset in per-id element state; `active` is a
-/// stateful-element method).
-pub fn needs_id(ops: &[StyleOp]) -> bool {
-    ops.iter().any(|op| match op {
-        StyleOp::Flag(n) => SCROLL_FLAGS.iter().any(|(m, _)| m == n),
-        StyleOp::Active(_) => true,
-        _ => false,
-    })
-}
-
-/// Whether the ops make the element scroll.
-pub fn scrolls(ops: &[StyleOp]) -> bool {
-    ops.iter().any(|op| match op {
-        StyleOp::Flag(n) => SCROLL_FLAGS.iter().any(|(m, _)| m == n),
-        _ => false,
-    })
-}
-
-/// The `hover` sub-style, if any.
-pub fn hover_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
-    ops.iter().find_map(|op| match op {
-        StyleOp::Hover(inner) => Some(inner.as_slice()),
-        _ => None,
-    })
-}
-
-/// The `active` sub-style, if any.
-pub fn active_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
-    ops.iter().find_map(|op| match op {
-        StyleOp::Active(inner) => Some(inner.as_slice()),
-        _ => None,
-    })
-}
-
-/// The `focus` sub-style, if any.
-pub fn focus_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
-    ops.iter().find_map(|op| match op {
-        StyleOp::Focus(inner) => Some(inner.as_slice()),
-        _ => None,
-    })
-}
-
-/// Applies parsed ops to any gpui `Styled` element (its base style). `hover`,
-/// `active` and `focus` ops are skipped: the caller applies them with
-/// [`refine`] inside gpui's `.hover(..)` / `.active(..)` / `.focus(..)`.
-pub fn apply<E: Styled>(mut el: E, ops: &[StyleOp]) -> E {
-    let base = std::mem::take(el.style());
-    *el.style() = refine(base, ops);
-    el
-}
-
-/// Applies parsed ops to a `StyleRefinement`.
-pub fn refine(mut s: StyleRefinement, ops: &[StyleOp]) -> StyleRefinement {
-    for op in ops {
-        s = match op {
-            StyleOp::Flag(name) => {
-                match FLAGS.iter().chain(SCROLL_FLAGS).find(|(n, _)| n == name) {
-                    Some((_, f)) => f(s),
-                    None => s,
-                }
-            }
-            StyleOp::Length(name, len) => match LENGTHS.iter().find(|(n, _, _)| n == name) {
-                Some((_, _, f)) => f(s, *len),
-                None => s,
-            },
-            StyleOp::Color(name, c) => match COLORS.iter().find(|(n, _)| n == name) {
-                Some((_, f)) => f(s, rgba(*c).into()),
-                None => s,
-            },
-            StyleOp::Number(name, v) => match NUMBERS.iter().find(|(n, _, _)| n == name) {
-                Some((_, _, f)) => f(s, *v),
-                None => s,
-            },
-            StyleOp::String(name, v) => match STRINGS.iter().find(|(n, _)| n == name) {
-                Some((_, f)) => f(s, v.clone()),
-                None => s,
-            },
-            StyleOp::Hover(_) | StyleOp::Active(_) | StyleOp::Focus(_) => s,
-        };
-    }
-    s
-}
-
 pub fn parse_len(value: &Value) -> Result<Len, String> {
     match value {
         Value::Integer(n) => Ok(Len::Units(*n as f32)),
         Value::Number(n) => Ok(Len::Units(*n as f32)),
         Value::String(s) => {
-            let s = s.to_string_lossy();
+            let bytes = s.as_bytes();
+            let s = text::lossy(&bytes);
             let s = s.trim();
             let num = |t: &str| {
                 t.trim()
@@ -926,7 +1250,8 @@ pub fn parse_color(value: &Value) -> Result<u32, String> {
             Ok(((*n as u32) << 8) | 0xFF)
         }
         Value::String(s) => {
-            let s = s.to_string_lossy();
+            let bytes = s.as_bytes();
+            let s = text::lossy(&bytes);
             let hex = s.strip_prefix('#').unwrap_or(&s);
             let n = u32::from_str_radix(hex, 16).map_err(|_| format!("invalid color '{s}'"))?;
             match hex.len() {
@@ -949,7 +1274,7 @@ fn err(msg: String) -> mlua::Error {
 }
 
 /// The style keys, by kind, for `types/gpui.lua` (see `types_tests.rs`).
-/// Read from the same tables `parse_style` uses, so a key added there shows
+/// Read from the same tables [`KEYS`] uses, so a key added there shows
 /// up here.
 #[cfg(test)]
 pub(crate) mod keys {
@@ -971,27 +1296,6 @@ pub(crate) mod keys {
     }
 
     pub fn keys() -> Keys {
-        let mut presets = Vec::new();
-        type Family<'a> = (&'a [&'a str], &'a [(&'a str, Len)]);
-        let families: [Family; 3] = [
-            (BOX_PREFIXES, BOX_SUFFIXES),
-            (CORNER_PREFIXES, CORNER_SUFFIXES),
-            (BORDER_PREFIXES, BORDER_SUFFIXES),
-        ];
-        for (prefixes, suffixes) in families {
-            for prefix in prefixes {
-                for (suffix, _) in suffixes {
-                    for name in [
-                        format!("{prefix}_{suffix}"),
-                        format!("{prefix}_neg_{suffix}"),
-                    ] {
-                        if decode_preset(&name).is_some() {
-                            presets.push(name);
-                        }
-                    }
-                }
-            }
-        }
         Keys {
             flags: FLAGS.iter().chain(SCROLL_FLAGS).map(|f| f.0).collect(),
             lengths: LENGTHS
@@ -1019,7 +1323,7 @@ pub(crate) mod keys {
                 .collect(),
             strings: STRINGS.iter().map(|s| s.0).collect(),
             choices: CHOICES.iter().map(|c| (c.0, c.2)).collect(),
-            presets,
+            presets: presets().map(|(name, ..)| name).collect(),
         }
     }
 }

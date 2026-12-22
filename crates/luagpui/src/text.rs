@@ -8,11 +8,26 @@
 //!   different.
 //! * file paths: [`path`], which keeps the bytes.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
+use gpui::SharedString;
 use mlua::{FromLua, Lua, LuaString, Value};
 
 use crate::element::rt_err;
+
+/// The text in the bytes of a Lua string, copied only if it is invalid.
+pub(crate) fn lossy(bytes: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => Cow::Borrowed(s),
+        Err(_) => String::from_utf8_lossy(bytes),
+    }
+}
+
+/// `to_string_lossy` as gpui's string type, without a `String` in between.
+pub(crate) fn shared(s: &LuaString) -> SharedString {
+    lossy(&s.as_bytes()).into()
+}
 
 /// An option that is text: a string, or a number.
 pub(crate) fn option(what: &str, key: &str, value: &Value) -> mlua::Result<String> {

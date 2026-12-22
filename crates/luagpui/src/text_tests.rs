@@ -35,7 +35,7 @@ fn invalid_utf8_is_replaced_in_elements() {
     ];
     for src in children {
         let el = element(&rt, &format!("return {src}"));
-        assert_eq!(el.0.children, [Node::Text(FIXED.into())], "{src}");
+        assert_eq!(el.0.children[..], [Node::Text(FIXED.into())], "{src}");
     }
     for src in ["bad", "{ bad }", "{ { bad, color = 0xff0000 } }"] {
         let el = element(&rt, &format!("return gpui.ui.text({src})"));
@@ -57,11 +57,7 @@ fn invalid_utf8_is_replaced_in_elements() {
     assert_eq!(input.placeholder, FIXED);
 
     let el = element(&rt, "return gpui.ui.div({ style = { font_family = bad } })");
-    assert!(
-        matches!(&el.0.style[..], [StyleOp::String("font_family", s)] if s == FIXED),
-        "{:?}",
-        el.0.style
-    );
+    assert_eq!(el.0.style, vec![StyleOp::string("font_family", FIXED)]);
 }
 
 #[test]

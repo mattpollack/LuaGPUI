@@ -2846,6 +2846,7 @@ dependencies = [
  "libc",
  "mlua",
  "notify",
+ "smallvec",
  "unicode-segmentation",
 ]
 

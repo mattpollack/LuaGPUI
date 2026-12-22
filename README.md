@@ -117,6 +117,7 @@ straight away if the script and its plugins open no window.
 | `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
 | `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
+| `gpui.style(style) -> style` | A style that is checked and converted once, to share between elements. See [Shared styles](#shared-styles). |
 | `gpui.store(initial?) -> store` | Shared state that re-renders what reads it. See [Shared state](#shared-state). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, `complete` (see [Command line and pickers](#command-line-and-pickers)), and `force` (default `true`; `false` makes redefining an error). |
@@ -247,7 +248,8 @@ Keys apply in a fixed order, not in table order: general before specific, so
 `top`.
 
 An unknown key or a wrong value raises a Lua error at the line that built the
-element.
+element. A style table can include other styles, and `gpui.style` makes one to
+share: see [Shared styles](#shared-styles).
 
 **Commands.** User commands are how plugins offer actions to the host and to
 each other, as in Neovim:
@@ -263,6 +265,42 @@ gpui.api.exec_command("Hello", "Lua")   -- from Lua; Rust uses runtime.run_comma
 **Errors.** Lua errors are printed to stderr with their message and traceback.
 An error in the main script exits with status 1. An error in `render` is shown
 in the window, and the app keeps running.
+
+## Shared styles
+
+A `style` can be built on other styles. The items of the table (the values
+without a key) apply first, in order. Then come its own keys. Later styles
+replace what earlier ones set, also inside `hover`, `active` and `focus`:
+
+```lua
+local card = gpui.style({ p = 4, rounded_md = true, bg = 0x1e1e2e, hover = { bg = 0x313244 } })
+local selected = gpui.style({ bg = 0x3b4261 })
+
+gpui.ui.div({ style = card })
+gpui.ui.div({ style = { card, is_selected and selected, w = 64 } })
+```
+
+- An item is a table or what `gpui.style` returned. `false` items are skipped,
+  so `cond and style` works.
+- `gpui.style(style)` takes the same tables and returns an immutable style:
+  changing the table later doesn't change it. It works wherever a style table
+  does: as `style`, as an item, and as `hover`, `active` or `focus` if it has
+  none of these itself. Mistakes are reported at the `gpui.style` call.
+- `false` only leaves a flag out. It doesn't remove a flag that an item set.
+- A whole layer replaces the one below: with `card` from above, `{ card, pt = 0 }`
+  changes the top padding, but `{ { pt = 0 }, p = 4 }` sets all four sides.
+
+Use `gpui.style` for styles that several elements share, such as those of a
+theme, and make them outside `render`. It is also the fastest way to style an
+element, but not by much: for `div` and `text`, LuaGPUI remembers the contents
+of style tables, so a table in `render` that has the same keys and values as
+before isn't parsed again. A table that changed always gives the changed style.
+See [docs/perf.md](docs/perf.md).
+
+With [hot reload](#hot-reload), make styles in the file that has their colors
+(`examples/files/lua/files/theme.lua` does), and read them from that module in
+`render`. A style made in another file keeps the old colors until that file is
+loaded again too.
 
 ## Components
 

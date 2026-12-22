@@ -9,20 +9,26 @@ local C = {
 local ui = gpui.ui
 local clicks = 0
 
+-- Styles used by many elements, checked and converted once.
+local styles = {
+  section = gpui.style({ flex = true, flex_col = true, gap = 2 }),
+  title = gpui.style({ text_sm = true, font_weight = "semibold", text_color = C.subtle }),
+  samples = gpui.style({ flex = true, flex_wrap = true, gap = 3, items_center = true }),
+  swatch = gpui.style({ flex = true, items_center = true, justify_center = true, size = 16,
+                        bg = C.surface, text_xs = true }),
+}
+
 -- A titled section of the gallery.
 local function section(title, children)
-  return ui.div({ style = { flex = true, flex_col = true, gap = 2 } }, {
-    ui.text(title, { style = { text_sm = true, font_weight = "semibold", text_color = C.subtle } }),
-    ui.div({ style = { flex = true, flex_wrap = true, gap = 3, items_center = true } }, children),
+  return ui.div({ style = styles.section }, {
+    ui.text(title, { style = styles.title }),
+    ui.div({ style = styles.samples }, children),
   })
 end
 
--- A small labelled box.
+-- A small labelled box. `style` goes on top of the common one.
 local function swatch(label, style)
-  local s = { flex = true, items_center = true, justify_center = true, size = 16,
-              bg = C.surface, text_xs = true }
-  for k, v in pairs(style or {}) do s[k] = v end
-  return ui.div({ style = s }, { label })
+  return ui.div({ style = { styles.swatch, style } }, { label })
 end
 
 gpui.api.open_window({

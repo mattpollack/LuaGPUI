@@ -32,7 +32,7 @@ use crate::list::{self, Rows};
 use crate::overlay;
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
-use crate::style;
+use crate::style::State;
 
 /// Components can contain themselves; deeper than this, it is a mistake (and
 /// would overflow the stack).
@@ -606,7 +606,7 @@ impl Builder<'_> {
         match &desc.content {
             Content::None => {
                 // Scrolling needs the id and the handle before the children.
-                let scroll = style::scrolls(&desc.style).then(|| {
+                let scroll = desc.style.scrolls().then(|| {
                     let id = self.element_id(desc);
                     let handle = self.kept.scrolls.claim(&id, ScrollHandle::new);
                     (id, handle)
@@ -879,7 +879,7 @@ impl Builder<'_> {
         let needs_id = desc.on_click.is_some()
             || desc.focusable
             || desc.handlers.iter().any(stateful)
-            || style::needs_id(&desc.style)
+            || desc.style.needs_id()
             // gpui times the delay before it shows `loading` by id.
             || matches!(&desc.content, Content::Img(opts) if opts.loading.is_some());
         if !needs_id {
@@ -891,9 +891,9 @@ impl Builder<'_> {
 
     /// The part of [`Self::finish`] that works without an id.
     fn decorate<E: Styled + InteractiveElement>(&self, el: E, desc: &ElementDesc) -> E {
-        let mut el = style::apply(el, &desc.style);
-        if let Some(hover) = style::hover_ops(&desc.style) {
-            el = el.hover(|s| style::refine(s, hover));
+        let mut el = desc.style.apply(el);
+        if desc.style.has(State::Hover) {
+            el = el.hover(|s| desc.style.refined(State::Hover, s));
         }
         if let Some(context) = &desc.key_context {
             el = el.key_context(context.clone());
@@ -961,16 +961,16 @@ impl Builder<'_> {
                     }
                 });
             }
-            if let Some(focus) = style::focus_ops(&desc.style) {
-                el = el.focus(|s| style::refine(s, focus));
+            if desc.style.has(State::Focus) {
+                el = el.focus(|s| desc.style.refined(State::Focus, s));
             }
         }
         let mut el = el.id(id);
         if let Some(handle) = scroll {
             el = el.track_scroll(handle);
         }
-        if let Some(active) = style::active_ops(&desc.style) {
-            el = el.active(|s| style::refine(s, active));
+        if desc.style.has(State::Active) {
+            el = el.active(|s| desc.style.refined(State::Active, s));
         }
         if let Some(on_click) = &desc.on_click {
             let listener = self.listener(desc, "on_click", on_click, events::click);

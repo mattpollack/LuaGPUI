@@ -2,7 +2,7 @@
 
 use crate::element::{Element, Kind, Node};
 use crate::runtime::{Command, Runtime};
-use crate::style::{Len, StyleOp};
+use crate::style::{Len, State, Style, StyleOp};
 
 fn rt() -> Runtime {
     Runtime::new(None).unwrap()
@@ -50,11 +50,11 @@ fn builds_div_tree_from_lua() {
     assert_eq!(
         d.style,
         vec![
-            StyleOp::Flag("flex"),
-            StyleOp::Flag("justify_center"),
-            StyleOp::Length("size", Len::Fraction(1.0)),
-            StyleOp::Length("p", Len::Units(4.0)),
-            StyleOp::Color("bg", 0x1e1e2eff),
+            StyleOp::flag("flex"),
+            StyleOp::flag("justify_center"),
+            StyleOp::length("size", Len::Fraction(1.0)),
+            StyleOp::length("p", Len::Units(4.0)),
+            StyleOp::color("bg", 0x1e1e2eff),
         ]
     );
     assert_eq!(d.children.len(), 3, "false child is skipped");
@@ -62,7 +62,7 @@ fn builds_div_tree_from_lua() {
     let Node::Element(inner) = &d.children[1] else {
         panic!("expected element")
     };
-    assert_eq!(inner.style, vec![StyleOp::Color("text_color", 0xff000080)]);
+    assert_eq!(inner.style, vec![StyleOp::color("text_color", 0xff000080)]);
     assert!(matches!(&inner.children[0], Node::Text(s) if s.as_ref() == "42"));
     let Node::Element(single) = &d.children[2] else {
         panic!("expected element")
@@ -93,11 +93,11 @@ fn lengths_parse_units() {
     assert_eq!(
         el.0.style,
         vec![
-            StyleOp::Length("m", Len::Auto),
-            StyleOp::Length("gap", Len::Rems(1.5)),
-            StyleOp::Length("rounded", Len::Units(2.0)),
-            StyleOp::Length("w", Len::Px(120.0)),
-            StyleOp::Length("h", Len::Fraction(0.5)),
+            StyleOp::length("m", Len::Auto),
+            StyleOp::length("gap", Len::Rems(1.5)),
+            StyleOp::length("rounded", Len::Units(2.0)),
+            StyleOp::length("w", Len::Px(120.0)),
+            StyleOp::length("h", Len::Fraction(0.5)),
         ]
     );
 }
@@ -241,7 +241,7 @@ fn api_errors_point_at_the_calling_line() {
 
 // --- T-005: style coverage, hover/active, text/img/svg ---
 
-fn style_of(src: &str) -> Vec<StyleOp> {
+fn style_of(src: &str) -> Style {
     let rt = rt();
     eval_element(&rt, &format!("return gpui.ui.div({{ style = {src} }})"))
         .0
@@ -252,26 +252,26 @@ fn style_of(src: &str) -> Vec<StyleOp> {
 #[test]
 fn preset_methods_decode_to_their_value_method() {
     let cases: &[(&str, StyleOp)] = &[
-        ("p_4", StyleOp::Length("p", Len::Units(4.0))),
-        ("px_2p5", StyleOp::Length("px", Len::Units(2.5))),
-        ("p_px", StyleOp::Length("p", Len::Px(1.0))),
-        ("m_neg_2", StyleOp::Length("m", Len::Units(-2.0))),
-        ("mx_auto", StyleOp::Length("mx", Len::Auto)),
-        ("w_1_2", StyleOp::Length("w", Len::Fraction(0.5))),
-        ("size_full", StyleOp::Length("size", Len::Fraction(1.0))),
-        ("min_h_0", StyleOp::Length("min_h", Len::Px(0.0))),
-        ("gap_x_4", StyleOp::Length("gap_x", Len::Units(4.0))),
-        ("inset_0", StyleOp::Length("inset", Len::Px(0.0))),
-        ("top_neg_1", StyleOp::Length("top", Len::Units(-1.0))),
-        ("rounded_md", StyleOp::Length("rounded", Len::Units(1.5))),
+        ("p_4", StyleOp::length("p", Len::Units(4.0))),
+        ("px_2p5", StyleOp::length("px", Len::Units(2.5))),
+        ("p_px", StyleOp::length("p", Len::Px(1.0))),
+        ("m_neg_2", StyleOp::length("m", Len::Units(-2.0))),
+        ("mx_auto", StyleOp::length("mx", Len::Auto)),
+        ("w_1_2", StyleOp::length("w", Len::Fraction(0.5))),
+        ("size_full", StyleOp::length("size", Len::Fraction(1.0))),
+        ("min_h_0", StyleOp::length("min_h", Len::Px(0.0))),
+        ("gap_x_4", StyleOp::length("gap_x", Len::Units(4.0))),
+        ("inset_0", StyleOp::length("inset", Len::Px(0.0))),
+        ("top_neg_1", StyleOp::length("top", Len::Units(-1.0))),
+        ("rounded_md", StyleOp::length("rounded", Len::Units(1.5))),
         (
             "rounded_tl_lg",
-            StyleOp::Length("rounded_tl", Len::Units(2.0)),
+            StyleOp::length("rounded_tl", Len::Units(2.0)),
         ),
-        ("rounded_full", StyleOp::Length("rounded", Len::Px(9999.0))),
-        ("border_1", StyleOp::Length("border", Len::Px(1.0))),
-        ("border_t_2", StyleOp::Length("border_t", Len::Px(2.0))),
-        ("border_x_4", StyleOp::Length("border_x", Len::Px(4.0))),
+        ("rounded_full", StyleOp::length("rounded", Len::Px(9999.0))),
+        ("border_1", StyleOp::length("border", Len::Px(1.0))),
+        ("border_t_2", StyleOp::length("border_t", Len::Px(2.0))),
+        ("border_x_4", StyleOp::length("border_x", Len::Px(4.0))),
     ];
     for (key, op) in cases {
         assert_eq!(
@@ -315,17 +315,18 @@ fn style_keys_of_every_kind_parse() {
           font_family = "Menlo",
         }"##,
     );
+    let ops = ops.ops();
     let has = |op: StyleOp| assert!(ops.contains(&op), "missing {op:?} in {ops:?}");
-    has(StyleOp::Flag("items_stretch"));
-    has(StyleOp::Flag("cursor_grab"));
-    has(StyleOp::Length("flex_basis", Len::Fraction(0.25)));
-    has(StyleOp::Length("line_height", Len::Rems(1.5)));
-    has(StyleOp::Length("border_l", Len::Px(2.0)));
-    has(StyleOp::Color("border_color", 0x445566ff));
-    has(StyleOp::Number("opacity", 0.5));
-    has(StyleOp::Number("font_weight", 600.0));
-    has(StyleOp::Number("line_clamp", 2.0));
-    has(StyleOp::String("font_family", "Menlo".into()));
+    has(StyleOp::flag("items_stretch"));
+    has(StyleOp::flag("cursor_grab"));
+    has(StyleOp::length("flex_basis", Len::Fraction(0.25)));
+    has(StyleOp::length("line_height", Len::Rems(1.5)));
+    has(StyleOp::length("border_l", Len::Px(2.0)));
+    has(StyleOp::color("border_color", 0x445566ff));
+    has(StyleOp::number("opacity", 0.5));
+    has(StyleOp::number("font_weight", 600.0));
+    has(StyleOp::number("line_clamp", 2.0));
+    has(StyleOp::string("font_family", "Menlo"));
     assert_eq!(ops.len(), 34);
 }
 
@@ -334,9 +335,9 @@ fn choice_keys_are_flag_shorthands() {
     assert_eq!(
         style_of(r#"{ cursor = "pointer", text_align = "center", font_weight = "bold" }"#),
         vec![
-            StyleOp::Flag("cursor_pointer"),
-            StyleOp::Flag("text_center"),
-            StyleOp::Number("font_weight", 700.0),
+            StyleOp::flag("cursor_pointer"),
+            StyleOp::flag("text_center"),
+            StyleOp::number("font_weight", 700.0),
         ]
     );
 }
@@ -347,16 +348,16 @@ fn general_lengths_apply_before_specific_ones() {
     assert_eq!(
         style_of("{ pt = 0, p = 4, px = 2 }"),
         vec![
-            StyleOp::Length("p", Len::Units(4.0)),
-            StyleOp::Length("px", Len::Units(2.0)),
-            StyleOp::Length("pt", Len::Units(0.0)),
+            StyleOp::length("p", Len::Units(4.0)),
+            StyleOp::length("px", Len::Units(2.0)),
+            StyleOp::length("pt", Len::Units(0.0)),
         ]
     );
     assert_eq!(
         style_of("{ bottom = 2, inset = 0 }"),
         vec![
-            StyleOp::Length("inset", Len::Units(0.0)),
-            StyleOp::Length("bottom", Len::Units(2.0)),
+            StyleOp::length("inset", Len::Units(0.0)),
+            StyleOp::length("bottom", Len::Units(2.0)),
         ]
     );
 }
@@ -368,7 +369,8 @@ fn style_ops_set_the_gpui_style() {
         r#"{ overflow_y_scroll = true, opacity = 0.25, font_weight = "semibold",
              font_family = "Menlo", p_4 = true, rounded_tl_md = true }"#,
     );
-    let s = crate::style::refine(StyleRefinement::default(), &ops);
+    let mut s = StyleRefinement::default();
+    ops.refine(&mut s);
     assert_eq!(s.overflow.y, Some(Overflow::Scroll));
     assert_eq!(s.overflow.x, None);
     assert_eq!(s.opacity, Some(0.25));
@@ -410,7 +412,11 @@ fn style_value_errors_are_clear() {
         ),
         ("{ gap = 'auto' }", "style.gap does not accept \"auto\""),
         ("{ p_4 = 1 }", "style.p_4 is a flag"),
-        ("{ [1] = true }", "style keys must be strings"),
+        ("{ [1.5] = true }", "style keys must be strings"),
+        (
+            "{ true }",
+            "style[1] must be a style table or a gpui.style, got boolean",
+        ),
     ];
     for (style, expected) in cases {
         let msg = eval_err(&format!("gpui.ui.div({{ style = {style} }})"));
@@ -426,22 +432,27 @@ fn hover_and_active_hold_nested_styles() {
     assert_eq!(
         ops,
         vec![
-            StyleOp::Color("bg", 0x000000ff),
-            StyleOp::Hover(vec![
-                StyleOp::Flag("cursor_pointer"),
-                StyleOp::Color("bg", 0x111111ff),
-            ]),
-            StyleOp::Active(vec![StyleOp::Number("opacity", 0.5)]),
+            StyleOp::color("bg", 0x000000ff),
+            StyleOp::nested(
+                State::Hover,
+                vec![
+                    StyleOp::flag("cursor_pointer"),
+                    StyleOp::color("bg", 0x111111ff),
+                ]
+            ),
+            StyleOp::nested(State::Active, vec![StyleOp::number("opacity", 0.5)]),
         ]
     );
-    assert_eq!(crate::style::hover_ops(&ops).map(|h| h.len()), Some(2));
-    assert!(crate::style::needs_id(&ops), "active needs an element id");
-    assert!(!crate::style::needs_id(&style_of("{ hover = { bg = 0 } }")));
-    assert!(crate::style::needs_id(&style_of(
-        "{ overflow_x_scroll = true }"
-    )));
+    assert_eq!(
+        (ops.has(State::Hover), ops.has(State::Focus)),
+        (true, false)
+    );
+    assert!(ops.needs_id(), "active needs an element id");
+    assert!(!style_of("{ hover = { bg = 0 } }").needs_id());
+    assert!(style_of("{ overflow_x_scroll = true }").needs_id());
     // hover/active ops never leak into the base style.
-    let base = crate::style::refine(gpui::StyleRefinement::default(), &ops);
+    let mut base = gpui::StyleRefinement::default();
+    ops.refine(&mut base);
     assert_eq!(base.opacity, None);
 
     let cases = [
@@ -478,7 +489,7 @@ fn text_element_from_string_and_runs() {
         r#"return gpui.ui.text("plain", { style = { text_xl = true } })"#,
     );
     assert_eq!(el.0.kind, Kind::Text);
-    assert_eq!(el.0.style, vec![StyleOp::Flag("text_xl")]);
+    assert_eq!(el.0.style, vec![StyleOp::flag("text_xl")]);
     assert_eq!(
         el.0.content,
         Content::Text {
@@ -583,7 +594,7 @@ fn img_and_svg_resolve_paths_against_the_script_root() {
             data: None
         }
     );
-    assert_eq!(el.0.style.len(), 2);
+    assert_eq!(el.0.style.ops().len(), 2);
 
     let el = eval_element(
         &rt,

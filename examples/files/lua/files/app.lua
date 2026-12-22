@@ -35,34 +35,28 @@ local function breadcrumb(dir)
   }, children)
 end
 
-local function input(opts, style)
-  opts.style = { px = 2.5, py = 1, rounded_md = true, bg = theme.panel, border_1 = true,
-                 border_color = theme.border, focus = { border_color = theme.accent } }
-  for key, value in pairs(style) do opts.style[key] = value end
-  return gpui.ui.input(opts)
-end
-
 local function top_bar(s)
   return gpui.ui.div({
     style = { flex = true, flex_none = true, items_center = true, gap = 3, px = 3, py = 2 },
   }, {
     breadcrumb(s.dir),
-    input({
+    gpui.ui.input({
       id = "filter", value = s.filter, placeholder = "Filter  /",
+      style = { theme.input, w = 56, flex_none = true },
       on_change = function(ev) state.set_filter(ev.value) end,
       on_submit = function() state.focus_list() end,
-    }, { w = 56, flex_none = true }),
+    }),
   })
 end
 
 local function status_bar(s)
   local left
   if s.error then
-    left = gpui.ui.text(s.error, { style = { flex_1 = true, min_w = 0, truncate = true, text_color = theme.error } })
+    left = gpui.ui.text(s.error, { style = { theme.line, text_color = theme.error } })
   else
     local text = ("%d of %d entries"):format(#s.shown, #s.entries)
     if s.loading then text = "Reading " .. s.loading .. " …" end
-    left = gpui.ui.text(text, { style = { flex_1 = true, min_w = 0, truncate = true } })
+    left = gpui.ui.text(text, { style = theme.line })
   end
   return gpui.ui.div({
     style = { flex = true, flex_none = true, items_center = true, gap = 4, px = 4, h = 9,
@@ -71,12 +65,6 @@ local function status_bar(s)
     left,
     gpui.ui.text("j k move   ⏎ open   - up   / filter   . hidden   : command", { style = { flex_none = true } }),
   })
-end
-
-local function pane(style, child)
-  style.min_w, style.overflow_hidden, style.bg = 0, true, theme.panel
-  style.rounded_lg, style.border_1, style.border_color = true, true, theme.border
-  return gpui.ui.div({ style = style }, { child })
 end
 
 local function empty_message(s)
@@ -97,12 +85,14 @@ function M.render()
   }, {
     top_bar(s),
     gpui.ui.div({ style = { flex_1 = true, min_h = 0, flex = true, gap = 2, px = 2 } }, {
-      pane({ flex_1 = true }, listing.Listing({
-        entries = s.shown, selected = s.index, message = empty_message(s),
-      })),
-      pane({ w = "45%", flex_none = true }, entry and preview({
-        key = path .. "@" .. entry.mtime .. "/" .. entry.size, entry = entry, dir = s.dir, path = path,
-      })),
+      gpui.ui.div({ style = { theme.pane, flex_1 = true } }, {
+        listing.Listing({ entries = s.shown, selected = s.index, message = empty_message(s) }),
+      }),
+      gpui.ui.div({ style = { theme.pane, w = "45%", flex_none = true } }, {
+        entry and preview({
+          key = path .. "@" .. entry.mtime .. "/" .. entry.size, entry = entry, dir = s.dir, path = path,
+        }),
+      }),
     }),
     status_bar(s),
   })
