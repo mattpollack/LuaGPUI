@@ -1,16 +1,21 @@
-//! `luagpui [file.lua]`: run a LuaGPUI app. Without an argument, runs
+//! `luagpui [--watch] [file.lua]`: run a LuaGPUI app. Without an argument, runs
 //! `init.lua` from the current directory (like Neovim's config entry point).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: luagpui [file.lua]\n       luagpui --types-path\n\nRuns file.lua, or ./init.lua when no file is given, then\nsources plugin/*.lua next to it. --types-path prints the directory of the\nLuaLS annotations (for workspace.library).";
+const USAGE: &str = "usage: luagpui [--watch] [file.lua]\n       luagpui --types-path\n\nRuns file.lua, or ./init.lua when no file is given, then\nsources plugin/*.lua next to it. --watch reloads Lua files when they change.\n--types-path prints the directory of the\nLuaLS annotations (for workspace.library).";
 
 /// The `types/` directory of the source tree this binary was built from.
 const TYPES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../types");
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
+    let mut watch = false;
+    let mut args = std::env::args_os().skip(1).filter(|arg| {
+        let is_watch = arg == "--watch";
+        watch |= is_watch;
+        !is_watch
+    });
     let script = match (args.next(), args.next()) {
         (Some(arg), None) if arg == "-h" || arg == "--help" => {
             println!("{USAGE}");
@@ -41,6 +46,6 @@ fn main() -> ExitCode {
     }
     // The script's directory is the first runtime path entry: its lua/ is
     // require-able and its plugin/*.lua load after the script.
-    luagpui::Host::new().init(script).run();
+    luagpui::Host::new().init(script).watch(watch).run();
     ExitCode::SUCCESS
 }

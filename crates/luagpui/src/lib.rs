@@ -7,15 +7,18 @@
 
 pub mod api;
 pub mod async_api;
+pub mod autocmd;
 pub mod command;
 pub mod element;
 pub mod host;
 pub mod plugin;
+pub mod reload;
 pub mod runtime;
 pub mod style;
 pub mod system;
 pub mod timer;
 pub mod view;
+pub mod watch;
 
 #[cfg(test)]
 mod async_tests;
@@ -23,6 +26,8 @@ mod async_tests;
 mod example_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod reload_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

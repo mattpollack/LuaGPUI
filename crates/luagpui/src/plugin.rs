@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use gpui::App;
 use mlua::{Function, Lua, Table, Value};
 
+use crate::reload::{self, Kind};
 use crate::runtime::{Runtime, report_error};
 
 /// The runtime path, kept in the Lua state's app data so the `require`
@@ -72,7 +73,7 @@ fn search_runtime_path(lua: &Lua, name: String) -> mlua::Result<Value> {
             lua_dir.join(&rel).join("init.lua"),
         ] {
             if candidate.is_file() {
-                let loader = load_file(lua, &candidate)?;
+                let loader = load_module(lua, &name, &candidate)?;
                 return Ok(Value::Function(loader));
             }
             tried.push_str(&format!("\n\tno file '{}'", candidate.display()));
@@ -81,9 +82,10 @@ fn search_runtime_path(lua: &Lua, name: String) -> mlua::Result<Value> {
     Ok(Value::String(lua.create_string(&tried)?))
 }
 
-fn load_file(lua: &Lua, path: &Path) -> mlua::Result<Function> {
+fn load_module(lua: &Lua, name: &str, path: &Path) -> mlua::Result<Function> {
     let src = std::fs::read(path)
         .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display())))?;
+    reload::track(lua, path, Kind::Module(name.to_string()), &src);
     lua.load(&src[..])
         .set_name(format!("@{}", path.display()))
         .into_function()

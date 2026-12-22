@@ -42,6 +42,7 @@ pub struct Host {
     init: Option<PathBuf>,
     runtime_paths: Vec<PathBuf>,
     setup: Vec<Setup>,
+    watch: bool,
 }
 
 impl Host {
@@ -107,6 +108,13 @@ impl Host {
         self
     }
 
+    /// Whether to watch the runtime path and hot-reload Lua files when they
+    /// change (off by default). For development. See [`crate::reload`].
+    pub fn watch(mut self, watch: bool) -> Self {
+        self.watch = watch;
+        self
+    }
+
     /// Creates the Lua state with the `gpui` global, the runtime path and the
     /// host's modules and functions. Runs no Lua files: see
     /// [`attach`](Self::attach) for that.
@@ -122,6 +130,7 @@ impl Host {
         rt.lua
             .set_app_data(crate::api::ScriptRoot(paths.first().cloned()));
         crate::plugin::set_runtime_paths(&rt.lua, paths);
+        crate::reload::install_command(&rt.lua)?;
         let api: Table = rt.lua.globals().get::<Table>("gpui")?.get("api")?;
         for setup in self.setup {
             setup(&rt.lua, &api)?;
@@ -139,6 +148,7 @@ impl Host {
     /// last Lua window closes.
     pub fn attach(self, cx: &mut App) -> mlua::Result<Runtime> {
         let init = self.init_path();
+        let watch = self.watch;
         let rt = self.build()?;
         if let Some(init) = init
             && let Err(e) = rt.source(&init)
@@ -147,6 +157,9 @@ impl Host {
             return Err(e);
         }
         rt.load_plugins(cx);
+        if watch {
+            rt.watch(cx);
+        }
         Ok(rt)
     }
 

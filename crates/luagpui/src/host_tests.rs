@@ -9,10 +9,10 @@ use mlua::{Lua, Table};
 use crate::{Host, Runtime, with_app};
 
 /// A fresh temporary directory, removed on drop.
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "luagpui-host-{tag}-{}-{:?}",
             std::process::id(),
@@ -23,14 +23,14 @@ impl TempDir {
         Self(dir.canonicalize().unwrap())
     }
 
-    fn write(&self, rel: &str, src: &str) -> PathBuf {
+    pub(crate) fn write(&self, rel: &str, src: &str) -> PathBuf {
         let path = self.0.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, src).unwrap();
         path
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
