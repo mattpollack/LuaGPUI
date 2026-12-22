@@ -86,6 +86,7 @@ impl Runtime {
         let shared: SharedRef = Rc::default();
         lua.set_app_data(shared.clone());
         crate::api::install(&lua)?;
+        lua.set_app_data(crate::api::ScriptRoot(root.map(Path::to_path_buf)));
         if let Some(root) = root {
             let package: mlua::Table = lua.globals().get("package")?;
             let old: String = package.get("path")?;

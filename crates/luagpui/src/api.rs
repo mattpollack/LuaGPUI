@@ -5,6 +5,9 @@
 //! gpui.api.notify(win)                  (like vim.api.*)
 //! gpui.api.quit()
 //! gpui.ui.div(opts?, children?) -> el   element constructors
+//! gpui.ui.text(content, opts?) -> el
+//! gpui.ui.img(opts) -> el
+//! gpui.ui.svg(opts) -> el
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! ```
@@ -12,12 +15,13 @@
 //! Reserved for later cards: `gpui.keymap.set(...)` (T-007),
 //! `gpui.api.create_autocmd(...)` (event hooks), `plugin/*.lua` (T-010).
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::element::{Element, parse_div, rt_err};
+use crate::element::{Element, ElementDesc, parse_div, parse_img, parse_svg, parse_text, rt_err};
 use crate::runtime::{Command, SharedRef, WindowId, WindowSpec};
 
 pub fn install(lua: &Lua) -> mlua::Result<()> {
@@ -50,6 +54,24 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (opts, children): (Option<Table>, Value)| {
             let desc = parse_div(opts, children).map_err(|e| located(lua, e))?;
             Ok(Element(Rc::new(desc)))
+        })?,
+    )?;
+    ui.set(
+        "text",
+        lua.create_function(|lua, (content, opts): (Value, Option<Table>)| {
+            element(lua, parse_text(content, opts))
+        })?,
+    )?;
+    ui.set(
+        "img",
+        lua.create_function(|lua, opts: Table| {
+            element(lua, parse_img(opts, script_root(lua).as_deref()))
+        })?,
+    )?;
+    ui.set(
+        "svg",
+        lua.create_function(|lua, opts: Table| {
+            element(lua, parse_svg(opts, script_root(lua).as_deref()))
         })?,
     )?;
     gpui.set("ui", ui)?;
@@ -92,6 +114,19 @@ fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
         Some(location) => rt_err(format!("{location}: {msg}")),
         None => err,
     }
+}
+
+fn element(lua: &Lua, desc: mlua::Result<ElementDesc>) -> mlua::Result<Element> {
+    Ok(Element(Rc::new(desc.map_err(|e| located(lua, e))?)))
+}
+
+/// The app's root directory (the directory of the main script), stored as
+/// Lua app data by [`crate::Runtime::new`]. `img`/`svg` resolve relative
+/// paths against it.
+pub(crate) struct ScriptRoot(pub Option<PathBuf>);
+
+fn script_root(lua: &Lua) -> Option<PathBuf> {
+    lua.app_data_ref::<ScriptRoot>().and_then(|r| r.0.clone())
 }
 
 fn shared(lua: &Lua) -> SharedRef {

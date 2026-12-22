@@ -4,29 +4,94 @@
 //! builds an immutable *description* — style ops, children, handlers — which
 //! [`crate::view::LuaView`] turns into gpui elements on every render.
 
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::SharedString;
+use gpui::{FontStyle, FontWeight, HighlightStyle, SharedString, StrikethroughStyle};
+use gpui::{UnderlineStyle, px, rgba};
 use mlua::{AnyUserData, Function, Table, UserData, Value};
 
-use crate::style::{StyleOp, parse_style};
+use crate::style::{StyleOp, parse_color, parse_style};
 
-/// What kind of gpui element a description stands for. Only `div` exists so
-/// far; `img`, `svg`, `uniform_list`, ... are T-005/T-009.
+/// What kind of gpui element a description stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Div,
+    Text,
+    Img,
+    Svg,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Div => "div",
+            Kind::Text => "text",
+            Kind::Img => "img",
+            Kind::Svg => "svg",
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct ElementDesc {
     pub kind: Kind,
-    /// Explicit element id (`opts.id`). Interactive elements without one get a
-    /// positional id at render time.
+    /// Explicit element id (`opts.id`). Elements that need one (click
+    /// handlers, `active` styles, scrolling) get a positional id at render
+    /// time otherwise.
     pub id: Option<String>,
     pub style: Vec<StyleOp>,
     pub children: Vec<Node>,
     pub on_click: Option<Function>,
+    /// Kind-specific content (`text`, `img` and `svg`).
+    pub content: Content,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    None,
+    /// `gpui.ui.text`: the text plus highlighted byte ranges.
+    Text {
+        text: SharedString,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+    },
+    Img {
+        source: ImgSource,
+        object_fit: Option<ObjectFit>,
+        grayscale: bool,
+    },
+    Svg {
+        path: PathBuf,
+    },
+}
+
+/// gpui's `ObjectFit` (which is neither `Clone` nor `Debug` in gpui 0.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectFit {
+    Fill,
+    Contain,
+    Cover,
+    ScaleDown,
+    None,
+}
+
+impl ObjectFit {
+    pub fn to_gpui(self) -> gpui::ObjectFit {
+        match self {
+            ObjectFit::Fill => gpui::ObjectFit::Fill,
+            ObjectFit::Contain => gpui::ObjectFit::Contain,
+            ObjectFit::Cover => gpui::ObjectFit::Cover,
+            ObjectFit::ScaleDown => gpui::ObjectFit::ScaleDown,
+            ObjectFit::None => gpui::ObjectFit::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImgSource {
+    Path(PathBuf),
+    Uri(SharedString),
 }
 
 #[derive(Debug, Clone)]
@@ -35,8 +100,8 @@ pub enum Node {
     Element(Rc<ElementDesc>),
 }
 
-/// The Lua userdata returned by `gpui.ui.div(...)`. Cheap to clone and safe to
-/// reuse: the same element may appear in several places or several frames.
+/// The Lua userdata returned by `gpui.ui.*`. Cheap to clone and safe to reuse:
+/// the same element may appear in several places or several frames.
 #[derive(Debug, Clone)]
 pub struct Element(pub Rc<ElementDesc>);
 
@@ -44,13 +109,65 @@ impl UserData for Element {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method("__tostring", |_, this, ()| {
             Ok(format!(
-                "gpui.ui.{:?}({} children)",
-                this.0.kind,
+                "gpui.ui.{}({} children)",
+                this.0.kind.name(),
                 this.0.children.len()
-            )
-            .to_lowercase())
+            ))
         });
     }
+}
+
+impl ElementDesc {
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            id: None,
+            style: Vec::new(),
+            children: Vec::new(),
+            on_click: None,
+            content: Content::None,
+        }
+    }
+}
+
+/// Parses the options every element takes (`id`, `style`, `on_click`) into
+/// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
+fn parse_opts(
+    desc: &mut ElementDesc,
+    opts: Option<Table>,
+    mut extra: impl FnMut(&mut ElementDesc, &str, Value) -> mlua::Result<bool>,
+) -> mlua::Result<()> {
+    let what = desc.kind.name();
+    let Some(opts) = opts else { return Ok(()) };
+    for pair in opts.pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let Value::String(key) = key else {
+            return Err(rt_err(format!(
+                "{what}: option keys must be strings, got {}",
+                key.type_name()
+            )));
+        };
+        let key = key.to_str()?.to_string();
+        match (key.as_str(), value) {
+            (_, Value::Nil) => {}
+            ("id", Value::String(s)) => desc.id = Some(s.to_str()?.to_string()),
+            ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
+            ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
+            ("on_click", Value::Function(f)) => desc.on_click = Some(f),
+            (key @ ("id" | "style" | "on_click"), v) => {
+                return Err(rt_err(format!(
+                    "{what}: opts.{key} has the wrong type ({})",
+                    v.type_name()
+                )));
+            }
+            (key, value) => {
+                if !extra(desc, key, value)? {
+                    return Err(rt_err(format!("{what}: unknown option '{key}'")));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `gpui.ui.div(opts?, children?)`.
@@ -59,34 +176,272 @@ impl UserData for Element {
 /// * `children`: a list of elements / strings (`false`/`nil` entries are
 ///   skipped so `cond and gpui.ui.div(...)` works), or a single element/string.
 pub fn parse_div(opts: Option<Table>, children: Value) -> mlua::Result<ElementDesc> {
-    let mut desc = ElementDesc {
-        kind: Kind::Div,
-        id: None,
-        style: Vec::new(),
-        children: Vec::new(),
-        on_click: None,
-    };
-    if let Some(opts) = opts {
-        for pair in opts.pairs::<String, Value>() {
-            let (key, value) = pair?;
-            match (key.as_str(), value) {
-                (_, Value::Nil) => {}
-                ("id", Value::String(s)) => desc.id = Some(s.to_str()?.to_string()),
-                ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
-                ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
-                ("on_click", Value::Function(f)) => desc.on_click = Some(f),
-                (key @ ("id" | "style" | "on_click"), v) => {
-                    return Err(rt_err(format!(
-                        "div: opts.{key} has the wrong type ({})",
-                        v.type_name()
-                    )));
-                }
-                (key, _) => return Err(rt_err(format!("div: unknown option '{key}'"))),
-            }
-        }
-    }
+    let mut desc = ElementDesc::new(Kind::Div);
+    parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
     desc.children = parse_children(children)?;
     Ok(desc)
+}
+
+/// `gpui.ui.text(content, opts?)`.
+///
+/// * `content`: a string, or a list of runs. A run is a string or a table
+///   `{ "text", color =, background_color =, font_weight =, font_style =,
+///   italic =, underline =, strikethrough =, fade_out = }` (gpui
+///   `HighlightStyle` fields).
+/// * `opts`: `{ id?, style?, on_click? }`; the style applies to the whole text
+///   and its text keys (`text_color`, `text_size`, ...) are the runs' defaults.
+pub fn parse_text(content: Value, opts: Option<Table>) -> mlua::Result<ElementDesc> {
+    let mut desc = ElementDesc::new(Kind::Text);
+    parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    match content {
+        Value::String(s) => text.push_str(&s.to_str()?),
+        Value::Integer(n) => text.push_str(&n.to_string()),
+        Value::Number(n) => text.push_str(&n.to_string()),
+        Value::Table(runs) => {
+            for i in 1..=runs.raw_len() {
+                let run: Value = runs.raw_get(i)?;
+                let start = text.len();
+                let style = parse_run(run, &mut text)
+                    .map_err(|m| rt_err(format!("text: run #{i}: {m}")))?;
+                if let Some(style) = style
+                    && text.len() > start
+                {
+                    highlights.push((start..text.len(), style));
+                }
+            }
+        }
+        other => {
+            return Err(rt_err(format!(
+                "text: expected a string or a list of runs, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    desc.content = Content::Text {
+        text: text.into(),
+        highlights,
+    };
+    Ok(desc)
+}
+
+/// Appends one run's text; returns its highlight, if it has any styling.
+fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, String> {
+    let table = match run {
+        Value::Nil | Value::Boolean(false) => return Ok(None),
+        Value::String(s) => {
+            text.push_str(&s.to_str().map_err(|e| e.to_string())?);
+            return Ok(None);
+        }
+        Value::Integer(n) => {
+            text.push_str(&n.to_string());
+            return Ok(None);
+        }
+        Value::Number(n) => {
+            text.push_str(&n.to_string());
+            return Ok(None);
+        }
+        Value::Table(t) => t,
+        other => {
+            return Err(format!(
+                "expected a string or a table, got {}",
+                other.type_name()
+            ));
+        }
+    };
+    let mut style = HighlightStyle::default();
+    let mut has_text = false;
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        let key = match key {
+            Value::Integer(1) => {
+                let Value::String(s) = value else {
+                    return Err(format!(
+                        "run[1] must be a string, got {}",
+                        value.type_name()
+                    ));
+                };
+                text.push_str(&s.to_str().map_err(|e| e.to_string())?);
+                has_text = true;
+                continue;
+            }
+            Value::String(s) => s.to_str().map_err(|e| e.to_string())?.to_string(),
+            other => return Err(format!("unexpected run key {other:?}")),
+        };
+        let color = |v: &Value| {
+            parse_color(v)
+                .map(|c| rgba(c).into())
+                .map_err(|m| format!("{key}: {m}"))
+        };
+        match (key.as_str(), &value) {
+            (_, Value::Nil) => {}
+            ("color", v) => style.color = Some(color(v)?),
+            ("background_color", v) => style.background_color = Some(color(v)?),
+            ("font_weight", v) => {
+                let w = crate::style::parse_font_weight(v).map_err(|m| format!("{key}: {m}"))?;
+                style.font_weight = Some(FontWeight(w));
+            }
+            ("font_style", Value::String(s)) => {
+                style.font_style = Some(match &*s.to_str().map_err(|e| e.to_string())? {
+                    "normal" => FontStyle::Normal,
+                    "italic" => FontStyle::Italic,
+                    "oblique" => FontStyle::Oblique,
+                    other => {
+                        return Err(format!(
+                            "font_style: unknown value '{other}' (expected normal, italic or oblique)"
+                        ));
+                    }
+                })
+            }
+            ("italic", Value::Boolean(b)) => {
+                style.font_style = Some(if *b {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                })
+            }
+            ("underline", Value::Boolean(false)) | ("strikethrough", Value::Boolean(false)) => {}
+            ("underline", v) => {
+                style.underline = Some(UnderlineStyle {
+                    thickness: px(1.),
+                    color: match v {
+                        Value::Boolean(true) => None,
+                        v => Some(color(v)?),
+                    },
+                    wavy: false,
+                })
+            }
+            ("strikethrough", v) => {
+                style.strikethrough = Some(StrikethroughStyle {
+                    thickness: px(1.),
+                    color: match v {
+                        Value::Boolean(true) => None,
+                        v => Some(color(v)?),
+                    },
+                })
+            }
+            ("fade_out", v) => {
+                let f = match v {
+                    Value::Integer(n) => *n as f32,
+                    Value::Number(n) => *n as f32,
+                    other => {
+                        return Err(format!(
+                            "fade_out must be a number, got {}",
+                            other.type_name()
+                        ));
+                    }
+                };
+                if !(0.0..=1.0).contains(&f) {
+                    return Err(format!("fade_out must be between 0 and 1, got {f}"));
+                }
+                style.fade_out = Some(f);
+            }
+            (key @ ("font_style" | "italic"), v) => {
+                return Err(format!("{key} has the wrong type ({})", v.type_name()));
+            }
+            (key, _) => return Err(format!("unknown run key '{key}'")),
+        }
+    }
+    if !has_text {
+        return Err("a run table needs its text as the first item: { \"text\", ... }".into());
+    }
+    Ok((style != HighlightStyle::default()).then_some(style))
+}
+
+/// `gpui.ui.img({ src, style?, id?, on_click?, object_fit?, grayscale? })`.
+///
+/// `src` is a URL (anything with `://`) or a file path; a relative path is
+/// resolved against `root` (the script's directory).
+pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
+    let mut desc = ElementDesc::new(Kind::Img);
+    let mut source = None;
+    let mut object_fit = None;
+    let mut grayscale = false;
+    parse_opts(&mut desc, Some(opts), |_, key, value| {
+        match (key, value) {
+            ("src", Value::String(s)) => {
+                let s = s.to_str()?.to_string();
+                source = Some(if s.contains("://") {
+                    ImgSource::Uri(s.into())
+                } else {
+                    let path = resolve(root, &s);
+                    if !path.is_file() {
+                        return Err(rt_err(format!("img: file not found: {}", path.display())));
+                    }
+                    ImgSource::Path(path)
+                });
+            }
+            ("object_fit", Value::String(s)) => {
+                object_fit = Some(match &*s.to_str()? {
+                    "fill" => ObjectFit::Fill,
+                    "contain" => ObjectFit::Contain,
+                    "cover" => ObjectFit::Cover,
+                    "scale_down" => ObjectFit::ScaleDown,
+                    "none" => ObjectFit::None,
+                    other => {
+                        return Err(rt_err(format!(
+                            "img: unknown object_fit '{other}' (expected fill, contain, cover, scale_down or none)"
+                        )));
+                    }
+                })
+            }
+            ("grayscale", Value::Boolean(b)) => grayscale = b,
+            (key @ ("src" | "object_fit" | "grayscale"), v) => {
+                return Err(rt_err(format!(
+                    "img: opts.{key} has the wrong type ({})",
+                    v.type_name()
+                )));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+    let source = source.ok_or_else(|| rt_err("img: opts.src (string) is required".into()))?;
+    desc.content = Content::Img {
+        source,
+        object_fit,
+        grayscale,
+    };
+    Ok(desc)
+}
+
+/// `gpui.ui.svg({ path, style?, id?, on_click? })`. A relative `path` is
+/// resolved against `root` (the script's directory). The icon is drawn in
+/// the element's `text_color` and needs a size (`size`, `w`/`h`).
+pub fn parse_svg(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
+    let mut desc = ElementDesc::new(Kind::Svg);
+    let mut path = None;
+    parse_opts(&mut desc, Some(opts), |_, key, value| {
+        match (key, value) {
+            ("path", Value::String(s)) => {
+                let p = resolve(root, &s.to_str()?);
+                if !p.is_file() {
+                    return Err(rt_err(format!("svg: file not found: {}", p.display())));
+                }
+                path = Some(p);
+            }
+            ("path", v) => {
+                return Err(rt_err(format!(
+                    "svg: opts.path has the wrong type ({})",
+                    v.type_name()
+                )));
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+    let path = path.ok_or_else(|| rt_err("svg: opts.path (string) is required".into()))?;
+    desc.content = Content::Svg { path };
+    Ok(desc)
+}
+
+fn resolve(root: Option<&Path>, path: &str) -> PathBuf {
+    let path = Path::new(path);
+    match root {
+        Some(root) if path.is_relative() => root.join(path),
+        _ => path.to_path_buf(),
+    }
 }
 
 fn parse_children(children: Value) -> mlua::Result<Vec<Node>> {
