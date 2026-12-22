@@ -23,12 +23,12 @@ the block is lifted.
 ## Backlog
 
 ## In Progress
-- [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
-  Rust with caching uses 35% fewer instructions; needs component to declare size.
 
 ## Review
 
 ## Done
+- [x] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
+  `Component(props, { cached = { w=, h= } })`. Changing one counter beside 1,000 nodes takes 91% less work, one of 100 counters 63% less. Off by default. The file browser's preview uses it. Merged 2026-12-22.
 - [x] **T-028** LuaGPUI: investigate the todo example's window vanishing once, and small polish from the visual review
   Not reproduced (30,000 random steps, live runs); most likely the test driver closed the window. Fixed two real silent deaths: closed stderr aborted the app, fatal LuaJIT errors exited without a message. Clearer image errors, example polish. Merged 2026-12-22.
 - [x] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
