@@ -20,6 +20,8 @@ pub mod view;
 #[cfg(test)]
 mod async_tests;
 #[cfg(test)]
+mod example_tests;
+#[cfg(test)]
 mod host_tests;
 #[cfg(test)]
 mod tests;
