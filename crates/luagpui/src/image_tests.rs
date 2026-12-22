@@ -111,7 +111,10 @@ impl Test {
 #[test]
 fn a_broken_image_calls_on_error_and_draws_the_fallback() {
     let files: &[(&str, &[u8])] = &[("corrupt.png", b"not a png"), ("good.png", &bmp(3))];
-    for (file, reason) in [("corrupt.png", ""), ("missing.png", "No such file")] {
+    for (file, reason) in [
+        ("corrupt.png", "unknown image format"),
+        ("missing.png", "No such file"),
+    ] {
         let mut t = open(
             &format!("broken-{file}"),
             files,
@@ -155,6 +158,38 @@ fn a_broken_image_calls_on_error_and_draws_the_fallback() {
         assert!(t.log().iter().any(|l| l.starts_with(&prefix)));
         assert_eq!(take_reported(), [] as [String; 0]);
     }
+}
+
+#[test]
+fn on_error_names_the_problem() {
+    // A bitmap that ends too soon.
+    let cut = &bmp(100)[..60];
+    let files: &[(&str, &[u8])] = &[
+        ("text.png", b"hello"),
+        ("empty.png", b""),
+        ("cut.bmp", cut),
+        ("broken.svg", b"<svg"),
+    ];
+    let mut t = open(
+        "problem",
+        files,
+        r#"
+        file = "text.png"
+        function build() return gpui.ui.img({ src = file, on_error = on_error }) end"#,
+    );
+    let mut errors = t.log();
+    for (file, _) in &files[1..] {
+        t.exec(&format!("file = '{file}'; gpui.api.notify(win)"));
+        t.render();
+        errors.extend(t.log());
+    }
+    let [text, empty, cut, svg] = &errors[..] else {
+        panic!("{errors:?}");
+    };
+    assert!(text.contains("unknown image format"), "{text}");
+    assert!(empty.contains("empty"), "{empty}");
+    assert!(cut.contains("decoding image: "), "with the cause: {cut}");
+    assert!(svg.contains("svg error"), "{svg}");
 }
 
 #[test]

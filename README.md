@@ -408,7 +408,7 @@ Images are read and decoded in the background.
 | --- | --- |
 | `fallback` | An element or a string, drawn inside the `img` if the image can't be loaded: the file is missing, or it isn't an image. |
 | `loading` | The same, while the image loads. It appears after 0.2 seconds, so fast images don't flicker. |
-| `on_error(ev)` | `src, message`. Called once per element each time loading fails. Like after other handlers, the window or component re-renders, unless it returns `false`. |
+| `on_error(ev)` | `src, message`. The message names the problem, such as `the file is empty` or `decoding image: unexpected end of file`. Called once per element each time loading fails. Like after other handlers, the window or component re-renders, unless it returns `false`. |
 
 With neither `fallback` nor `on_error`, the error goes to stderr, once.
 
