@@ -119,8 +119,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    crate::component::install(lua, &gpui)?;
-    crate::async_api::install(lua, &gpui)?;
+    let run_in = crate::async_api::install(lua, &gpui)?;
+    crate::component::install(lua, &gpui, run_in)?;
     crate::store::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;

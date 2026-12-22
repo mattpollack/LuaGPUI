@@ -3617,7 +3617,33 @@ function ComponentSelf:notify() end
 ---@return fun(...): boolean
 function ComponentSelf:wrap(fn) end
 
----Calls `fn` after unmount, the last added first: close timers here.
+---Runs `fn(...)` as a coroutine, like `gpui.async.run`. Each time it resumes, it
+---re-renders just this component. After unmount it is never resumed again, and
+---the process that it waits for in `gpui.async.system` is killed.
+---@param fn fun(...): any Returning `false` skips the last re-render.
+---@param ... any
+function ComponentSelf:async(fn, ...) end
+
+---Starts a timer that is closed on unmount: fires after `timeout` ms, then
+---every `repeat_ms` (0 fires once, and closes it). Re-renders just this
+---component, unless `fn` returns `false`.
+---@param timeout integer
+---@param repeat_ms integer
+---@param fn fun(): any
+---@return gpui.Timer timer Close it to stop earlier.
+function ComponentSelf:timer(timeout, repeat_ms, fn) end
+
+---`gpui.system` with a process that is killed on unmount. The callbacks,
+---those in `opts` included, re-render just this component, unless they return
+---`false`, and aren't called after unmount.
+---@param cmd string[]
+---@param opts gpui.SystemOpts?
+---@param on_exit (fun(result: gpui.SystemResult): boolean?)?
+---@return gpui.SystemObj
+function ComponentSelf:system(cmd, opts, on_exit) end
+
+---Calls `fn` after unmount, the last added first. Timers and processes started
+---with `self` are stopped by then.
 ---@param fn fun()
 function ComponentSelf:on_cleanup(fn) end
 
@@ -3767,12 +3793,14 @@ function gpui.system(cmd, opts, on_exit) end
 -- ===========================================================================
 
 ---Coroutine helpers. `sleep`, `system` and `await` work only inside
----`gpui.async.run`.
+---`gpui.async.run` or a component's `self:async`.
 ---@class gpui.async
 gpui.async = {}
 
----Runs `fn(...)` as a coroutine, right away until its first wait.
----@param fn fun(...)
+---Runs `fn(...)` as a coroutine, right away until its first wait. Every window
+---re-renders each time it resumes, except for a last step that returns `false`.
+---In a component, use `self:async`.
+---@param fn fun(...): any
 ---@param ... any
 function gpui.async.run(fn, ...) end
 
@@ -3794,7 +3822,7 @@ function gpui.async.system(cmd, opts) end
 ---@return any ...
 function gpui.async.await(start) end
 
----True inside a `gpui.async.run` coroutine.
+---True inside a `gpui.async.run` or `self:async` coroutine.
 ---@return boolean
 function gpui.async.running() end
 

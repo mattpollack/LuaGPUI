@@ -19,6 +19,8 @@
 //!   see [`crate::view`].
 //! * Lua's `self` is a table made by `component.lua`. It knows its instance
 //!   only by number, so `self:set` queues a command like any API function.
+//!   Its metatable owns the timers and processes started with `self:timer`,
+//!   `self:system` and `self:async`, and stops them when the instance is gone.
 //!
 //! Hot reload: a definition made while a file is being loaded is known by
 //! that file and its `name` (or its position among the unnamed ones).
@@ -34,10 +36,11 @@ use std::rc::Rc;
 use gpui::{App, AppContext, Entity};
 use mlua::{Function, Lua, Table, Value};
 
-use crate::api::{located, push, shared};
+use crate::api::{located, shared};
 use crate::element::{Content, Element, ElementDesc, Kind, rt_err};
 use crate::reload;
-use crate::runtime::{Command, Runtime, WindowId, report_error};
+use crate::runtime::{Runtime, WindowId, report_error};
+use crate::store;
 use crate::view::LuaView;
 
 /// The functions of a definition: what a hot reload replaces.
@@ -110,26 +113,16 @@ fn state<R>(lua: &Lua, f: impl FnOnce(&mut State) -> R) -> R {
         .expect("luagpui component state missing"))
 }
 
-pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
-    let notify = lua.create_function(|lua, id: u64| {
-        let shared = shared(lua);
-        push(
-            lua,
-            Command::App(Box::new(move |cx| {
-                let view = shared.borrow().components.get(&id).cloned();
-                if let Some(view) = view {
-                    // Fails only if the component is gone.
-                    let _ = view.update(cx, |view, cx| view.invalidate(cx));
-                }
-            })),
-        );
-        Ok(())
-    })?;
+/// Chunk name of `component.lua`; error locations skip its frames.
+pub(crate) const COMPONENT_CHUNK: &str = "gpui.component";
+
+/// `run_in` comes from [`crate::async_api::install`].
+pub(crate) fn install(lua: &Lua, gpui: &Table, run_in: Function) -> mlua::Result<()> {
     let rendering = lua.create_function(|lua, ()| Ok(shared(lua).borrow().rendering.is_some()))?;
     let (create, dispose) = lua
         .load(include_str!("component.lua"))
-        .set_name("=gpui.component")
-        .call((notify, rendering))?;
+        .set_name(format!("={COMPONENT_CHUNK}"))
+        .call((store::notify_fn(lua)?, rendering, gpui.clone(), run_in))?;
     lua.set_app_data(State {
         last_id: 0,
         by_file: HashMap::new(),

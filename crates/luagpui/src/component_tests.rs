@@ -425,7 +425,13 @@ fn endless_nesting_and_changes_while_rendering_are_errors() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("nested components"));
 
-    for call in ["set({})", "notify()", "update(print)", "on_cleanup(print)"] {
+    for call in [
+        "set({})",
+        "notify()",
+        "update(print)",
+        "on_cleanup(print)",
+        "async(print)",
+    ] {
         let (_rt, _vcx) = open(&format!(
             "local C = gpui.component({{ render = function(self) self:{call} end }})
              show(function() return {{ C() }} end)"
@@ -455,6 +461,12 @@ fn bad_definitions_and_props_are_errors() {
         ("selves.a:set({ set = 1 })", "'set' is reserved"),
         ("selves.a:set(1)", "expected a table, got number"),
         ("selves.a:wrap()", "expected a function, got nil"),
+        ("selves.a:async(1)", "expected a function, got number"),
+        ("selves.a:timer(10, print)", "must be non-negative numbers"),
+        ("selves.a:timer(10, 0)", "expected a function, got nil"),
+        ("selves.a:system({ 'true' }, print)", "opts must be a table"),
+        ("selves.a:system({})", "cmd must be a non-empty list"),
+        ("selves.a:set({ timer = 1 })", "'timer' is reserved"),
         ("selves.a.set({ count = 1 })", "use a colon: self:set(...)"),
     ] {
         let err = rt.lua().load(chunk).set_name("=user").exec();
@@ -470,4 +482,246 @@ fn bad_definitions_and_props_are_errors() {
          show(function() return { C() } end)",
     );
     assert!(take_reported()[0].contains("'win' is reserved"));
+}
+
+fn advance(vcx: &mut VisualTestContext, ms: u64) {
+    vcx.executor().advance_clock(Duration::from_millis(ms));
+    vcx.run_until_parked();
+}
+
+/// Waits, in real time, for processes and background work.
+fn wait_for(rt: &Runtime, vcx: &mut VisualTestContext, cond: &str) {
+    for _ in 0..1000 {
+        vcx.run_until_parked();
+        if eval::<bool>(rt, cond) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for `{cond}`");
+}
+
+const UNMOUNT_B: &str = "gone = true; gpui.api.notify(win)";
+
+#[test]
+fn a_component_coroutine_rerenders_only_its_component() {
+    let (rt, mut vcx) = open(TWO);
+    renders(&rt);
+    exec(
+        &rt,
+        &mut vcx,
+        r#"
+        local b = selves.b
+        b:async(function(first)
+          b.count = first
+          gpui.async.sleep(10)
+          b.count = 2
+          b.count = gpui.async.await(function(resume) gpui.schedule(function() return resume(3) end) end)
+          local result = gpui.async.system({ "sh", "-c", "exit 4" })
+          b.count = result.code
+          local process = gpui.system({ "sh", "-c", "exit 5" })
+          b.count = process:wait().code
+          b.count = gpui.fs.stat("/") and 6
+          b.count = gpui.async.system({ "/no/such/program" }) or 7
+          gpui.async.sleep(10)
+          return false
+        end, 1)
+        "#,
+    );
+    assert_eq!(renders(&rt), (0, 0, 0), "the first step is the caller's");
+    advance(&mut vcx, 10);
+    wait_for(&rt, &mut vcx, "selves.b.count == 7 and counts.b == 7");
+    let (root, a, b) = renders(&rt);
+    assert_eq!((root, a), (0, 0));
+    assert!((1..=6).contains(&b), "at most one per resume: {b}");
+    advance(&mut vcx, 10);
+    assert_eq!(renders(&rt), (0, 0, 0), "a last step that returns false");
+
+    exec(
+        &rt,
+        &mut vcx,
+        "selves.b:async(function() gpui.async.sleep(10) selves.b.count = 9 error('oops') end)",
+    );
+    advance(&mut vcx, 10);
+    assert_eq!(renders(&rt), (0, 0, 1), "an error re-renders too");
+    let errors = take_reported();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("oops"));
+}
+
+#[test]
+fn unmount_cancels_coroutines() {
+    let (rt, mut vcx) = open(TWO);
+    exec(
+        &rt,
+        &mut vcx,
+        r#"
+        steps = {}
+        for name, wait in pairs({
+          sleep = function() gpui.async.sleep(50) end,
+          fs = function() gpui.async.sleep(50) gpui.fs.stat("/") end,
+          await = function() gpui.async.await(function(resume) resume_later = resume end) end,
+          system = function() gpui.async.system({ "sh", "-c", "echo $$; exec sleep 100" }, {
+            stdout = function(_, data) pid = pid or tonumber(data) return false end }) end,
+        }) do
+          selves.b:async(function() steps[name] = 1 wait() steps[name] = 2 end)
+        end
+        "#,
+    );
+    wait_for(&rt, &mut vcx, "pid ~= nil");
+    exec(&rt, &mut vcx, UNMOUNT_B);
+    renders(&rt);
+    wait_exit(&rt, &mut vcx);
+    advance(&mut vcx, 100);
+    exec(&rt, &mut vcx, "assert(resume_later() == false)");
+    exec(
+        &rt,
+        &mut vcx,
+        "selves.b:async(function() steps.late = 1 end)",
+    );
+    assert!(eval::<bool>(
+        &rt,
+        "steps.sleep == 1 and steps.fs == 1 and steps.await == 1 and steps.system == 1"
+    ));
+    assert!(eval::<bool>(&rt, "steps.late == nil"));
+    assert_eq!(renders(&rt), (0, 0, 0));
+    assert_eq!(crate::async_api::task_count(rt.lua()), 0);
+    assert!(take_reported().is_empty());
+}
+
+/// Waits until the process with the Lua global `pid` is gone.
+fn wait_exit(rt: &Runtime, vcx: &mut VisualTestContext) {
+    let pid: i64 = eval(rt, "pid");
+    let alive = || {
+        let kill = std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status();
+        kill.unwrap().success()
+    };
+    for _ in 0..1000 {
+        vcx.run_until_parked();
+        if !alive() && crate::async_api::task_count(rt.lua()) == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("process {pid} is still running");
+}
+
+#[test]
+fn component_timers_rerender_it_and_stop_with_it() {
+    let (rt, mut vcx) = open(TWO);
+    renders(&rt);
+    exec(
+        &rt,
+        &mut vcx,
+        "local b = selves.b
+         ticks = 0
+         every = b:timer(10, 20, function() ticks = ticks + 1 b.count = ticks end)
+         once = b:timer(10, 0, function() b.count = b.count + 100 return false end)
+         stopped = b:timer(10, 0, function() ticks = 1000 end)
+         stopped:close()",
+    );
+    advance(&mut vcx, 10);
+    advance(&mut vcx, 20);
+    assert_eq!(eval::<i64>(&rt, "ticks"), 2);
+    assert_eq!(renders(&rt), (0, 0, 2));
+    assert!(eval::<bool>(&rt, "once:is_closing() and every:is_active()"));
+    exec(
+        &rt,
+        &mut vcx,
+        "pending = selves.b:timer(50, 0, function() ticks = 1000 end)
+         held = 0
+         for _ in pairs(getmetatable(selves.b).timers) do held = held + 1 end",
+    );
+    assert_eq!(eval::<i64>(&rt, "held"), 2, "closed timers are forgotten");
+
+    exec(&rt, &mut vcx, UNMOUNT_B);
+    renders(&rt);
+    advance(&mut vcx, 100);
+    assert_eq!(eval::<i64>(&rt, "ticks"), 2);
+    assert!(eval::<bool>(
+        &rt,
+        "every:is_closing() and pending:is_closing()"
+    ));
+    assert_eq!(crate::async_api::task_count(rt.lua()), 0);
+    assert!(eval::<bool>(
+        &rt,
+        "selves.b:timer(1, 1, print):is_closing()"
+    ));
+    assert_eq!(renders(&rt), (0, 0, 0));
+    assert!(take_reported().is_empty());
+}
+
+#[test]
+fn component_processes_rerender_it_and_are_killed_with_it() {
+    let (rt, mut vcx) = open(TWO);
+    renders(&rt);
+    exec(
+        &rt,
+        &mut vcx,
+        r#"
+        local b = selves.b
+        b:system({ "echo", "hi" }, { text = true }, function(r) b.count = r.stdout end)
+        b:system({ "/no/such/program" }, { on_error = function(err) failed = err.code end })
+        "#,
+    );
+    wait_for(&rt, &mut vcx, "counts.b == 'hi\\n' and failed == 'ENOENT'");
+    let (root, a, b) = renders(&rt);
+    assert_eq!((root, a), (0, 0));
+    assert!((1..=2).contains(&b), "{b}");
+
+    exec(
+        &rt,
+        &mut vcx,
+        r#"
+        process = selves.b:system({ "sh", "-c", "echo $$; exec sleep 100" }, {
+          stdout = function(_, data) pid = pid or tonumber(data) end,
+        }, function() exited = true end)
+        "#,
+    );
+    wait_for(&rt, &mut vcx, "pid ~= nil");
+    assert_eq!(eval::<i64>(&rt, "pid"), eval::<i64>(&rt, "process.pid"));
+    exec(&rt, &mut vcx, UNMOUNT_B);
+    renders(&rt);
+    wait_exit(&rt, &mut vcx);
+    assert!(eval::<bool>(&rt, "exited == nil"), "no callback either");
+    exec(
+        &rt,
+        &mut vcx,
+        "local dead = selves.b:system({ 'echo' }, {}, function() exited = true end)
+         dead:kill()
+         local result, err = dead:wait()
+         assert(result == nil and err.code == 'ECANCELED' and dead.pid == nil)",
+    );
+    assert_eq!(renders(&rt), (0, 0, 0));
+    assert!(take_reported().is_empty());
+}
+
+#[test]
+fn an_app_coroutine_rerenders_the_windows_unless_it_ends_with_false() {
+    let (rt, mut vcx) = open(TWO);
+    renders(&rt);
+    exec(
+        &rt,
+        &mut vcx,
+        "gpui.async.run(function() gpui.async.sleep(10) gpui.async.sleep(10) return false end)",
+    );
+    advance(&mut vcx, 10);
+    assert_eq!(renders(&rt), (1, 0, 0));
+    advance(&mut vcx, 10);
+    assert_eq!(renders(&rt), (0, 0, 0));
+
+    exec(
+        &rt,
+        &mut vcx,
+        "gpui.async.run(function()
+           code = gpui.system({ 'true' }, {}, function() return false end):wait().code
+           return false
+         end)",
+    );
+    wait_for(&rt, &mut vcx, "code == 0");
+    assert_eq!(renders(&rt), (0, 0, 0));
+    assert!(take_reported().is_empty());
 }
