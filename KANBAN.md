@@ -21,12 +21,12 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-028** LuaGPUI: investigate the todo example's window vanishing once, and small polish from the visual review
-  One todo run lost its window with nothing on stderr (seen once in a test driver, not reproduced in two later runs). Polish: host-app button stretches, files says "svg error" for a broken png, :Cd completion sorts capitals first, black svgs on dark, form Send border.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 
 ## In Progress
+- [ ] **T-028** LuaGPUI: investigate the todo example's window vanishing once, and small polish from the visual review
+  One todo run lost its window with nothing on stderr (seen once in a test driver, not reproduced in two later runs). Polish: host-app button stretches, files says "svg error" for a broken png, :Cd completion sorts capitals first, black svgs on dark, form Send border.
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
