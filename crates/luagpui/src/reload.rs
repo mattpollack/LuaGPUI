@@ -634,5 +634,6 @@ impl Runtime {
                 }
             });
         }
+        crate::window::repoint(self, replacement);
     }
 }

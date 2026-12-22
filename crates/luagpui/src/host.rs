@@ -220,8 +220,9 @@ impl Host {
                 cx.quit();
                 return;
             }
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            cx.on_window_closed(move |cx, _| {
+                // A window on its way counts: a handler may replace the last one.
+                if cx.windows().is_empty() && !rt.shared.borrow().opens_window() {
                     cx.quit();
                 }
             })
