@@ -21,6 +21,10 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
+  From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
+- [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
+  Rust with caching uses 35% fewer instructions; needs component to declare size.
 - [ ] **T-023** LuaGPUI image memory cap and svg cache invalidation
   From T-019: every decoded image stays in memory (photo folders grow unbounded); overwritten svg icons stay stale.
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
@@ -30,18 +34,16 @@ the block is lifted.
 - [ ] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
   Focus applied next frame can drop a fast keystroke. Also multi-line input + undo (from T-009).
   Worker luagpui-focus-tab-naviga-b0d1.
-- [ ] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
-  Coroutines re-render every window; component work should re-render only itself and stop on unmount.
-- [ ] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
-  Today every action touching shared state must call gpui.api.notify(win).
-  Worker luagpui-component-scoped-7454 does T-017 + T-018 together.
-- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
-  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
-  Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
 
 ## Review
 
 ## Done
+- [x] **T-018** LuaGPUI shared state: notify all windows / observable store for cross-component state
+  gpui.store(initial): reads during render track dependents, assignment re-renders exactly them; survives reload in gpui.g. examples/store.lua. Merged 2026-12-22.
+- [x] **T-017** Component-scoped async in LuaGPUI: self:async, self:system, self:timer
+  Re-render only the component, cancelled/killed on unmount. Plain gpui.async.run still re-renders all windows. Merged 2026-12-22.
+- [x] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
+  crates/luagpui-bench + docs/perf.md: full frame Lua ≈2.5–3.2× Rust; components halve work for local changes; top cost style-table parsing (28%). Small style.rs win (-27% instructions). Merged 2026-12-22.
 - [x] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
   Lossy U+FFFD everywhere text is shown (ids keep byte identity), img fallback/loading/on_error, own image cache keyed by mtime+size (old image freed). Left: svg cache stale, no image memory cap, URL images unsupported (gpui stub HTTP client). Merged 2026-12-22.
 - [x] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
