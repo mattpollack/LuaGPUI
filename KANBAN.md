@@ -21,12 +21,13 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
-  From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
 - [ ] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   Rust with caching uses 35% fewer instructions; needs component to declare size.
 
 ## In Progress
+- [ ] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
+  From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
+  Worker luagpui-reliable-pending-7baa (Sonnet).
 - [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   Each app currently writes its own `:` prompt; add completion.
   Worker luagpui-built-in-command-1654.
