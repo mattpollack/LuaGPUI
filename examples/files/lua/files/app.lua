@@ -20,21 +20,15 @@ end
 
 --- The path, as segments that go to their directory.
 local function breadcrumb(dir)
-  local paths = {}
-  local path = dir
-  while path ~= "/" do
-    table.insert(paths, 1, path)
-    path = fs.split(path)
-  end
+  local paths = { dir, unpack(gpui.fs.parents(dir)) }    -- up to "/"
   local children = { crumb("/", "/") }
-  local first = math.max(1, #paths - MAX_CRUMBS + 1)
-  for i = first, #paths do
-    local _, name = fs.split(paths[i])
-    if i > 1 then
+  local first = math.min(#paths - 1, MAX_CRUMBS)
+  for i = first, 1, -1 do
+    if i < #paths - 1 then
       children[#children + 1] = gpui.ui.text(i == first and "… ›" or "›",
         { style = { flex_none = true, text_color = theme.muted } })
     end
-    children[#children + 1] = crumb(fs.utf8(name), paths[i])
+    children[#children + 1] = crumb(fs.utf8(gpui.fs.basename(paths[i])), paths[i])
   end
   return gpui.ui.div({
     style = { flex_1 = true, min_w = 0, overflow_hidden = true, flex = true, items_center = true, gap = 0.5 },
@@ -99,7 +93,7 @@ end
 function M.render()
   local s = state.data
   local entry = state.selected()
-  local path = entry and fs.join(s.dir, entry.name)
+  local path = entry and gpui.fs.joinpath(s.dir, entry.name)
   return gpui.ui.div({
     -- Focusable, so that keys work when no input has the focus.
     id = "root", focusable = true, key_context = "Files",

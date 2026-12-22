@@ -92,7 +92,7 @@ end
 function M.start(win, dir)
   S.win = win
   if S.dir then return false end
-  S.dir = fs.resolve(dir, os.getenv("PWD"))
+  S.dir = gpui.fs.abspath(dir)
   load(S.dir)
   return true
 end
@@ -100,7 +100,7 @@ end
 --- Goes to `path`, which may start with "~" or be relative. `name` is the
 --- entry to select there.
 function M.cd(path, name)
-  load(fs.resolve(path, S.dir), name)
+  load(gpui.fs.abspath(path, S.dir), name)
 end
 
 function M.refresh()
@@ -108,14 +108,13 @@ function M.refresh()
 end
 
 function M.parent()
-  local dir, name = fs.split(S.dir)
-  if name then M.cd(dir, name) end
+  if S.dir ~= "/" then M.cd(gpui.fs.dirname(S.dir), gpui.fs.basename(S.dir)) end
 end
 
 --- Opens the selected entry, if it is a directory.
 function M.open()
   local entry = M.selected()
-  if entry and entry.kind == "directory" then M.cd(fs.join(S.dir, entry.name)) end
+  if entry and entry.kind == "directory" then M.cd(gpui.fs.joinpath(S.dir, entry.name)) end
 end
 
 function M.select(index)
