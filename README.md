@@ -2166,6 +2166,17 @@ same flush.
 `luagpui` re-exports `gpui` and `mlua`, so a host uses exactly the versions
 LuaGPUI is built with.
 
+**On Apple Silicon (ARM64), patch LuaJIT in your workspace, too.** LuaJIT 2.1 has a bug
+there that can, rarely, crash an app while compiled Lua code runs. This repository
+builds a copy with the fix, but Cargo takes patches only from the workspace that is
+being built. So add this to your root `Cargo.toml`, with the path to your copy of this repository
+([details](vendor/luajit-src/LUAGPUI.md)):
+
+```toml
+[patch.crates-io]
+luajit-src = { path = "../LuaGPUI/vendor/luajit-src" }
+```
+
 ## Layout
 
 ```
@@ -2174,4 +2185,5 @@ crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
 examples/             Lua examples (hello.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
+vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)
 ```

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/luagpui", "crates/luagpui-cli", "crates/luagpui-bench", "examples/host-app"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +15,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"]
 mlua = { version = "0.12.3", default-features = false, features = ["vendored"] }
 unicode-segmentation = "1"
 luagpui = { path = "crates/luagpui" }
+
+# LuaJIT with a fix for a crash on ARM64: see vendor/luajit-src/LUAGPUI.md.
+[patch.crates-io]
+luajit-src = { path = "vendor/luajit-src" }

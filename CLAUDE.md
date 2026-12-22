@@ -104,6 +104,9 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - The Lua runtime is LuaJIT (the person decided this). It is selected only in
   `crates/luagpui/Cargo.toml` (`[features] default = ["luajit"]`). mlua's
   `vendored` feature builds it, so no system Lua is needed.
+  `vendor/luajit-src` replaces the crate that builds it (`[patch.crates-io]`), because
+  of a crash on ARM64: `LUAGPUI.md` there has the reason and how to upgrade, and
+  `crates/luagpui/tests/luajit_patch.rs` crashes in a child process without the fix.
 - In the embedded Lua files, keep state that changes in a field of a table (`tree.root`),
   not in a file-level local that functions assign to, if it is read for every element.
   LuaJIT's ARM64 compiler can crash on such an upvalue, rarely and depending on

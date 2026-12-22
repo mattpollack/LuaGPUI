@@ -22,6 +22,7 @@ local MAX_DEPTH = 4
 -- assigned to: LuaJIT 2.1 on ARM64 miscompiles reads of such an upvalue if it was
 -- allocated less than 256 bytes before the global state (asm_fuseahuref takes the
 -- negative offset for a register), and crashes. This is read for every element.
+-- vendor/luajit-src fixes that, but an app that embeds LuaGPUI may be built without it.
 local tree = { root = {}, nodes = 0 }
 
 -- The node of the contents of `t`. If there is none, adds the first one that
