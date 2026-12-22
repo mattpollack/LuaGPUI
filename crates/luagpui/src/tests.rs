@@ -192,6 +192,7 @@ fn api_calls_are_queued_as_commands() {
                 "defer"
             }
             Command::Quit => "quit",
+            Command::App(_) => "app",
         })
         .collect();
     assert_eq!(kinds, ["open", "notify", "schedule", "defer", "quit"]);
