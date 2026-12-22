@@ -193,6 +193,8 @@ fn api_calls_are_queued_as_commands() {
             }
             Command::Quit => "quit",
             Command::App(_) => "app",
+            Command::Focus(..) => "focus",
+            Command::SyncKeymap => "keymap",
         })
         .collect();
     assert_eq!(kinds, ["open", "notify", "schedule", "defer", "quit"]);
@@ -537,8 +539,8 @@ fn text_errors_are_clear() {
             "font_style: unknown value 'bold'",
         ),
         (
-            "gpui.ui.text('x', { on_hover = print })",
-            "text: unknown option 'on_hover'",
+            "gpui.ui.text('x', { on_hoover = print })",
+            "text: unknown option 'on_hoover'",
         ),
         (
             "gpui.ui.text('x', { style = { bogus = true } })",

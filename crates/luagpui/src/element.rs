@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{FontStyle, FontWeight, HighlightStyle, SharedString, StrikethroughStyle};
+use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, StrikethroughStyle};
 use gpui::{UnderlineStyle, px, rgba};
 use mlua::{AnyUserData, Function, Table, UserData, Value};
 
@@ -34,16 +34,49 @@ impl Kind {
     }
 }
 
+/// Event handlers other than `on_click`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handler {
+    MouseDown,
+    MouseUp,
+    MouseMove,
+    Hover,
+    ScrollWheel,
+    KeyDown,
+    KeyUp,
+    Drag,
+    Drop,
+}
+
+/// Option names of the [`Handler`]s.
+const HANDLERS: &[(&str, Handler)] = &[
+    ("on_mouse_down", Handler::MouseDown),
+    ("on_mouse_up", Handler::MouseUp),
+    ("on_mouse_move", Handler::MouseMove),
+    ("on_hover", Handler::Hover),
+    ("on_scroll_wheel", Handler::ScrollWheel),
+    ("on_key_down", Handler::KeyDown),
+    ("on_key_up", Handler::KeyUp),
+    ("on_drag", Handler::Drag),
+    ("on_drop", Handler::Drop),
+];
+
 #[derive(Debug)]
 pub struct ElementDesc {
     pub kind: Kind,
     /// Explicit element id (`opts.id`). Elements that need one (click
-    /// handlers, `active` styles, scrolling) get a positional id at render
+    /// handlers, focus, `active` styles, scrolling) get a positional id at render
     /// time otherwise.
     pub id: Option<String>,
     pub style: Vec<StyleOp>,
     pub children: Vec<Node>,
     pub on_click: Option<Function>,
+    /// The other handlers, at most one of each kind.
+    pub handlers: Vec<(Handler, Function)>,
+    /// Can receive keyboard focus.
+    pub focusable: bool,
+    /// Context name(s) for key bindings.
+    pub key_context: Option<KeyContext>,
     /// Kind-specific content (`text`, `img` and `svg`).
     pub content: Content,
 }
@@ -125,12 +158,16 @@ impl ElementDesc {
             style: Vec::new(),
             children: Vec::new(),
             on_click: None,
+            handlers: Vec::new(),
+            focusable: false,
+            key_context: None,
             content: Content::None,
         }
     }
 }
 
-/// Parses the options every element takes (`id`, `style`, `on_click`) into
+/// Parses the options every element takes (`id`, `style`, `focusable`,
+/// `key_context` and the event handlers) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
 fn parse_opts(
     desc: &mut ElementDesc,
@@ -154,11 +191,27 @@ fn parse_opts(
             ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
             ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
             ("on_click", Value::Function(f)) => desc.on_click = Some(f),
-            (key @ ("id" | "style" | "on_click"), v) => {
+            ("focusable", Value::Boolean(b)) => desc.focusable = b,
+            ("key_context", Value::String(s)) => {
+                desc.key_context = Some(
+                    parse_key_context(&s.to_str()?).map_err(|m| rt_err(format!("{what}: {m}")))?,
+                );
+            }
+            (key @ ("id" | "style" | "on_click" | "focusable" | "key_context"), v) => {
                 return Err(rt_err(format!(
                     "{what}: opts.{key} has the wrong type ({})",
                     v.type_name()
                 )));
+            }
+            (key, value) if HANDLERS.iter().any(|(n, _)| *n == key) => {
+                let Value::Function(f) = value else {
+                    return Err(rt_err(format!(
+                        "{what}: opts.{key} has the wrong type ({})",
+                        value.type_name()
+                    )));
+                };
+                let kind = HANDLERS.iter().find(|(n, _)| *n == key).map(|h| h.1);
+                desc.handlers.extend(kind.map(|k| (k, f)));
             }
             (key, value) => {
                 if !extra(desc, key, value)? {
@@ -168,6 +221,32 @@ fn parse_opts(
         }
     }
     Ok(())
+}
+
+/// Parses `key_context`: names and `key = value` pairs, separated by spaces.
+/// Checked here because gpui 0.3's `KeyContext::parse` recurses forever on
+/// any other character.
+fn parse_key_context(source: &str) -> Result<KeyContext, String> {
+    let is_name = |s: &str| {
+        s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    };
+    let spaced = source.replace('=', " = ");
+    let mut words = spaced.split_whitespace().peekable();
+    let mut context = KeyContext::default();
+    while let Some(name) = words.next() {
+        let value = words.next_if_eq(&"=").map(|_| words.next().unwrap_or("="));
+        if !is_name(name) || !value.is_none_or(is_name) {
+            return Err(format!(
+                "invalid key_context '{source}' (expected names and key=value pairs)"
+            ));
+        }
+        match value {
+            Some(value) => context.set(name.to_string(), value.to_string()),
+            None => context.add(name.to_string()),
+        }
+    }
+    Ok(context)
 }
 
 /// `gpui.ui.div(opts?, children?)`.
