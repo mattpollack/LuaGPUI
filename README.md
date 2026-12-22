@@ -493,7 +493,7 @@ options, besides `style`:
 | `on_mouse_move(ev)` | `x, y, modifiers`, and `button` if one is held. While the mouse is over the element. |
 | `on_hover(ev)` | `x, y, modifiers, hovered`. `hovered` is `true` on entering and `false` on leaving. A key press also ends hover, until the mouse moves (gpui's rule). |
 | `on_scroll_wheel(ev)` | `x, y, modifiers, dx, dy, precise`. Pixels; a mouse wheel's lines are converted, and `precise` is then `false`. |
-| `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. |
+| `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. That element inherits no text styles from the window. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
 | `focusable` | `true`: the element can have keyboard focus. |
 | `tab_index`, `tab_stop` | The place in the [tab order](#events) (an integer, default 0), and `false` to leave the element out of it. `tab_index` makes the element `focusable`. |
@@ -1097,8 +1097,8 @@ gpui.api.create_autocmd("LuaReload", {
 ```
 
 **Errors.** If a file fails to load, the app keeps running its old code. The
-error is printed to stderr and shown at the bottom of every window until it is
-fixed. Files that failed are tried again on every reload, so fixing a broken
+error is printed to stderr and shown, without its traceback, at the bottom of every
+window until it is fixed. Files that failed are tried again on every reload, so fixing a broken
 dependency is enough. An error in `init.lua` when the app starts still ends
 `luagpui`, with or without `--watch`.
 
