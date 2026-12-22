@@ -1,0 +1,44 @@
+-- A two-pane file browser in plain Lua.
+--   luagpui examples/files/init.lua
+--   FILES_DIR=/usr/share luagpui examples/files/init.lua
+--
+-- j/k or up/down move, enter opens, backspace or - goes up, / filters,
+-- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents).
+--
+-- lua/files/state.lua   what is shown, and every action that changes it
+-- lua/files/fs.lua      paths, and reading directories without blocking the UI
+-- lua/files/app.lua     the window: top bar, panes, status bar
+-- lua/files/listing.lua, preview.lua   the panes, as components
+-- plugin/files.lua      the user commands
+
+local app = require("files.app")
+local state = require("files.state")
+
+-- Reloading this file reuses the window (and its handle).
+local win = gpui.api.open_window({ title = "Files", width = 1040, height = 680, render = app.render })
+
+if state.start(win, os.getenv("FILES_DIR") or os.getenv("HOME") or "/") then
+  gpui.api.focus(win, "root")   -- first start only: a reload leaves the focus alone
+end
+
+local function map(context, keys, fn, desc)
+  gpui.keymap.set(context, keys, fn, { desc = desc })
+end
+
+-- Everywhere in the window, the inputs included.
+map("Files", "down", function() state.move(1) end, "Next entry")
+map("Files", "up", function() state.move(-1) end, "Previous entry")
+map("Files", "escape", function() state.escape() end, "Clear the filter, back to the list")
+map("Files", "cmd-r", "Refresh", "Read the directory again")
+
+-- Plain keys, which must stay typable in the inputs.
+local LIST = "Files && !Input"
+map(LIST, "j", function() state.move(1) end, "Next entry")
+map(LIST, "k", function() state.move(-1) end, "Previous entry")
+map(LIST, "enter", function() state.open() end, "Open the directory")
+map(LIST, "backspace", function() state.parent() end, "Parent directory")
+map(LIST, "-", function() state.parent() end, "Parent directory")
+map(LIST, ".", function() state.toggle_hidden() end, "Show or hide dotfiles")
+map(LIST, "/", function() state.focus_filter() end, "Filter")
+map(LIST, ":", function() state.open_prompt() end, "Run a command")
+

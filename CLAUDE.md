@@ -57,7 +57,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `example_tests.rs`: the one test that runs every example (see Commands).
   - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
-- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
+- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), `examples/reload/` one for hot reload, and `examples/files/` a complete app (a file browser). The example test does not run `examples/files/`: run it by hand.
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 
 ## Conventions
