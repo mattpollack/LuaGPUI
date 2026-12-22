@@ -16,8 +16,9 @@
 //! * `font_family = "Menlo"` takes a string;
 //! * `cursor = "pointer"` and `text_align = "center"` are shorthands for the
 //!   `cursor_pointer` / `text_center` flags;
-//! * `hover = { ... }` and `active = { ... }` hold a nested style applied while
-//!   the element is hovered / pressed (gpui's `.hover(|s| ..)` / `.active(..)`).
+//! * `hover = { ... }`, `active = { ... }` and `focus = { ... }` hold a nested
+//!   style applied while the element is hovered / pressed / focused (gpui's
+//!   `.hover(|s| ..)` / `.active(..)` / `.focus(..)`).
 //!
 //! Lengths: a number is gpui's spacing scale, i.e. `p = 4` is the same as
 //! `.p_4()` (n × 0.25rem). Strings carry a unit: `"12px"`, `"1.5rem"`, `"50%"`,
@@ -26,7 +27,7 @@
 //! Colors: `0xRRGGBB` integers, or `"#RRGGBB"` / `"#RRGGBBAA"` strings.
 //!
 //! All setters operate on gpui's `StyleRefinement` (which is itself `Styled`),
-//! so the same tables serve `div`, `img`, `svg` and the hover/active styles.
+//! so the same tables serve `div`, `img`, `svg` and the nested styles.
 
 use gpui::{
     AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, SharedString,
@@ -132,6 +133,8 @@ pub enum StyleOp {
     Hover(Vec<StyleOp>),
     /// `active = { ... }`.
     Active(Vec<StyleOp>),
+    /// `focus = { ... }`. Only applies to focusable elements.
+    Focus(Vec<StyleOp>),
 }
 
 type S = StyleRefinement;
@@ -630,12 +633,13 @@ fn rank(op: &StyleOp) -> (u8, usize) {
         StyleOp::String(n, _) => (4, pos(STRINGS, n)),
         StyleOp::Hover(_) => (5, 0),
         StyleOp::Active(_) => (5, 1),
+        StyleOp::Focus(_) => (5, 2),
     }
 }
 
 fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Result<Option<StyleOp>> {
     let name = |key: &str| format!("{path}.{key}");
-    if matches!(key, "hover" | "active") {
+    if matches!(key, "hover" | "active" | "focus") {
         if nested {
             return Err(err(format!("{} is not allowed inside {path}", name(key))));
         }
@@ -643,10 +647,10 @@ fn parse_entry(key: &str, value: Value, path: &str, nested: bool) -> mlua::Resul
             Value::Nil | Value::Boolean(false) => Ok(None),
             Value::Table(t) => {
                 let inner = parse_style_in(&t, &name(key))?;
-                Ok(Some(if key == "hover" {
-                    StyleOp::Hover(inner)
-                } else {
-                    StyleOp::Active(inner)
+                Ok(Some(match key {
+                    "hover" => StyleOp::Hover(inner),
+                    "active" => StyleOp::Active(inner),
+                    _ => StyleOp::Focus(inner),
                 }))
             }
             other => Err(err(format!(
@@ -803,9 +807,17 @@ pub fn active_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
     })
 }
 
-/// Applies parsed ops to any gpui `Styled` element (its base style). `hover`
-/// and `active` ops are skipped: the caller applies them with
-/// [`refine`] inside gpui's `.hover(..)` / `.active(..)`.
+/// The `focus` sub-style, if any.
+pub fn focus_ops(ops: &[StyleOp]) -> Option<&[StyleOp]> {
+    ops.iter().find_map(|op| match op {
+        StyleOp::Focus(inner) => Some(inner.as_slice()),
+        _ => None,
+    })
+}
+
+/// Applies parsed ops to any gpui `Styled` element (its base style). `hover`,
+/// `active` and `focus` ops are skipped: the caller applies them with
+/// [`refine`] inside gpui's `.hover(..)` / `.active(..)` / `.focus(..)`.
 pub fn apply<E: Styled>(mut el: E, ops: &[StyleOp]) -> E {
     let base = std::mem::take(el.style());
     *el.style() = refine(base, ops);
@@ -838,7 +850,7 @@ pub fn refine(mut s: StyleRefinement, ops: &[StyleOp]) -> StyleRefinement {
                 Some((_, f)) => f(s, v.clone()),
                 None => s,
             },
-            StyleOp::Hover(_) | StyleOp::Active(_) => s,
+            StyleOp::Hover(_) | StyleOp::Active(_) | StyleOp::Focus(_) => s,
         };
     }
     s

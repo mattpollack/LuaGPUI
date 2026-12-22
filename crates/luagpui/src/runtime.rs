@@ -48,6 +48,10 @@ pub(crate) struct WindowSpec {
 pub(crate) enum Command {
     OpenWindow(WindowSpec),
     Notify(WindowId),
+    /// Focus the element with this id, or nothing.
+    Focus(WindowId, Option<String>),
+    /// The Lua key bindings changed (see [`crate::keymap`]).
+    SyncKeymap,
     Quit,
     Schedule(Function),
     Defer(Function, Duration),
@@ -60,6 +64,9 @@ pub(crate) struct Shared {
     next_window: WindowId,
     pub pending: Vec<Command>,
     windows: HashMap<WindowId, WeakEntity<LuaView>>,
+    /// `gpui.api.focus` requests, applied by the window's next render, once
+    /// the element is known to exist.
+    pub pending_focus: HashMap<WindowId, Option<String>>,
 }
 
 impl Shared {
@@ -146,6 +153,23 @@ impl Runtime {
         }
     }
 
+    /// The re-render rule of event handlers and key bindings: `false` means
+    /// "nothing changed, skip the automatic re-render". Errors are reported
+    /// (and re-render, since the handler may have changed state first).
+    pub(crate) fn wants_render(
+        &self,
+        what: &dyn Fn() -> String,
+        result: mlua::Result<Value>,
+    ) -> bool {
+        match result {
+            Ok(v) => !matches!(v, Value::Boolean(false)),
+            Err(e) => {
+                report_error(&what(), &e);
+                true
+            }
+        }
+    }
+
     /// Runs an async callback (timer, `gpui.schedule`, `gpui.system`,
     /// coroutine resume): calls `f` reporting errors, re-renders every Lua
     /// window, then executes what `f` queued. gpui coalesces the re-renders
@@ -168,6 +192,14 @@ impl Runtime {
         let views: Vec<_> = self.shared.borrow().windows.values().cloned().collect();
         for view in views {
             // Fails only if the window was closed.
+            let _ = view.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn notify(&self, id: WindowId, cx: &mut App) {
+        let view = self.shared.borrow().windows.get(&id).cloned();
+        if let Some(view) = view {
+            // Fails only if the window was closed; nothing to redraw then.
             let _ = view.update(cx, |_, cx| cx.notify());
         }
     }
@@ -195,13 +227,12 @@ impl Runtime {
     fn execute(&self, command: Command, cx: &mut App) {
         match command {
             Command::OpenWindow(spec) => self.open_window(spec, cx),
-            Command::Notify(id) => {
-                let view = self.shared.borrow().windows.get(&id).cloned();
-                if let Some(view) = view {
-                    // Fails only if the window was closed; nothing to redraw then.
-                    let _ = view.update(cx, |_, cx| cx.notify());
-                }
+            Command::Notify(id) => self.notify(id, cx),
+            Command::Focus(id, target) => {
+                self.shared.borrow_mut().pending_focus.insert(id, target);
+                self.notify(id, cx);
             }
+            Command::SyncKeymap => crate::keymap::sync(self, cx),
             Command::Quit => cx.quit(),
             Command::App(f) => f(cx),
             Command::Schedule(f) => {

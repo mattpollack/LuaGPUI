@@ -9,7 +9,9 @@ pub mod api;
 pub mod async_api;
 pub mod command;
 pub mod element;
+mod events;
 pub mod host;
+pub mod keymap;
 pub mod plugin;
 pub mod runtime;
 pub mod style;
@@ -19,6 +21,8 @@ pub mod view;
 
 #[cfg(test)]
 mod async_tests;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 mod example_tests;
 #[cfg(test)]
@@ -34,6 +38,7 @@ use std::path::PathBuf;
 
 pub use command::CommandInfo;
 pub use host::{Host, with_app};
+pub use keymap::{KeymapInfo, KeymapRhs};
 pub use runtime::{Runtime, report_error};
 // Re-exported so hosts use exactly the versions LuaGPUI is built against.
 pub use gpui;
