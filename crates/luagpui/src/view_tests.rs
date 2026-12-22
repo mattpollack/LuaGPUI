@@ -58,3 +58,88 @@ fn render_errors_do_not_panic() {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
 }
+
+#[test]
+fn renders_new_elements_and_interactive_styles() {
+    let dir = std::env::temp_dir().join(format!("luagpui-view-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("icon.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("pic.png"), b"not a png").unwrap();
+
+    let cx = TestAppContext::single();
+    let rt = Runtime::new(Some(&dir)).unwrap();
+    rt.lua()
+        .load(
+            r#"
+            text_clicks, icon_clicks = 0, 0
+            gpui.api.open_window({ width = 400, height = 300, render = function()
+              return gpui.ui.div({ style = { flex = true, flex_col = true, size_full = true } }, {
+                gpui.ui.text({ "click ", { "me", font_weight = "bold", color = 0xff0000 } }, {
+                  style = { h = "40px", w_full = true, text_lg = true,
+                            hover = { bg = 0x222222 }, active = { opacity = 0.5 } },
+                  on_click = function() text_clicks = text_clicks + 1 end,
+                }),
+                gpui.ui.svg({ path = "icon.svg", style = { size = "40px", text_color = 0xffffff,
+                  hover = { text_color = 0xff0000 } },
+                  on_click = function() icon_clicks = icon_clicks + 1 end }),
+                gpui.ui.img({ src = "pic.png", object_fit = "cover", style = { size = 10 } }),
+                gpui.ui.div({ style = { overflow_y_scroll = true, h = 10, rounded_tl_md = true,
+                                        border_t_2 = true, border_color = 0x00ff00 } },
+                  { "a", "b", "c" }),
+              })
+            end })
+            "#,
+        )
+        .exec()
+        .unwrap();
+    cx.update(|cx| rt.flush(cx));
+    cx.run_until_parked();
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 1);
+
+    let get = |name: &str| rt.lua().globals().get::<i64>(name).unwrap();
+    let mut vcx = VisualTestContext::from_window(windows[0], &cx);
+    vcx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::default());
+    vcx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(get("text_clicks"), 1, "text on_click ran");
+
+    vcx.simulate_click(point(px(20.), px(60.)), Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(get("icon_clicks"), 1, "svg on_click ran");
+    assert_eq!(get("text_clicks"), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn styles_example_renders_without_errors() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cx = TestAppContext::single();
+    let rt = Runtime::new(Some(&examples)).unwrap();
+    // Capture the window's render function so its errors fail the test
+    // (inside a real render they are only reported to stderr).
+    rt.lua()
+        .load(
+            r#"
+            local open = gpui.api.open_window
+            gpui.api.open_window = function(opts)
+              captured_render = opts.render
+              return open(opts)
+            end
+            "#,
+        )
+        .exec()
+        .unwrap();
+    rt.source(&examples.join("styles.lua")).unwrap();
+    rt.lua()
+        .load("assert(captured_render, 'no window opened')(1)")
+        .exec()
+        .unwrap();
+    cx.update(|cx| rt.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+}

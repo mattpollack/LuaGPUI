@@ -89,6 +89,7 @@ impl Runtime {
         let shared: SharedRef = Rc::default();
         lua.set_app_data(shared.clone());
         crate::api::install(&lua)?;
+        lua.set_app_data(crate::api::ScriptRoot(root.map(Path::to_path_buf)));
         if let Some(root) = root {
             crate::plugin::set_runtime_paths(&lua, vec![root.to_path_buf()]);
         }

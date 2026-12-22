@@ -116,7 +116,11 @@ impl Host {
         if let Some(dir) = self.init_path().as_deref().and_then(Path::parent) {
             paths.push(dir.to_path_buf());
         }
+        // img/svg resolve relative paths against the script root: the
+        // init.lua directory, else the first runtime path.
         paths.extend(self.runtime_paths.iter().map(|p| canonical(p)));
+        rt.lua
+            .set_app_data(crate::api::ScriptRoot(paths.first().cloned()));
         crate::plugin::set_runtime_paths(&rt.lua, paths);
         let api: Table = rt.lua.globals().get::<Table>("gpui")?.get("api")?;
         for setup in self.setup {
