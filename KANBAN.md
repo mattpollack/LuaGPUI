@@ -21,12 +21,15 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-- [ ] **T-014** Example Lua apps: counter, todo list, file browser
-- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
-  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
+- [ ] **T-014** Example Lua apps: file browser (counter, todo exist)
+  After T-006: a realistic app using components, input, list, gpui.system, keymaps, hot reload.
 
 ## In Progress
+- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
+  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
+  Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
+- [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
+  Worker luagpui-stateful-lua-com-af72: gpui.component with per-instance Entity, self:set re-renders only itself, props, mount/unmount, reload-safe.
 
 ## Review
 
