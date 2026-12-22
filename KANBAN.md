@@ -33,9 +33,6 @@ the block is lifted.
   Each app currently writes its own `:` prompt; add completion.
 
 ## In Progress
-- [ ] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
-  `luagpui init.lua /tmp` exits with usage; bad cwd reported as missing program.
-  Worker luagpui-script-args-and--1bdb (Sonnet).
 - [ ] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
   File browser needed ~60 lines of find/stat parsing. Later: directory watcher.
   Worker luagpui-gpui-fs-async-fi-70d5.
@@ -46,6 +43,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
+  luagpui [--watch] [--] file.lua args → arg/gpui.argv, Host::args; gpui.system checks cwd, distinct ENOENT/EACCES/ENOTDIR, opts.on_error error tables; async.system returns nil, err. Merged 2026-12-22.
 - [x] **T-014** Example Lua apps: file browser (counter, todo exist)
   examples/files/: two-pane browser, filter, previews, keymaps, :Cd/:Refresh, reload-safe; tested in a real window. 12 API rough edges → T-016..T-022; harness now auto-discovers examples/*/init.lua. Merged 2026-12-22.
 - [x] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
