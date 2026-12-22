@@ -24,15 +24,16 @@ the block is lifted.
 - [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
 - [ ] **T-009** Text input and virtualized lists (uniform_list) exposed to Lua
 - [ ] **T-011** Hot reload of Lua UI code without restarting the app
-- [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
 - [ ] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
 - [ ] **T-014** Example Lua apps: counter, todo list, file browser
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
+- [ ] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI
+  Worker luagpui-luals-type-annot-9c8a (Sonnet): types/gpui.lua meta file, .luarc.json, drift tests vs style.rs and gpui.api.
 - [ ] **T-007** Lua event handling: mouse, hover, keyboard, focus, actions and keybindings
-  Worker: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
+  Worker luagpui-mouse-keyboard-f-4da6: mouse/keyboard handlers, focus handles, gpui.keymap.set via gpui actions.
 
 ## Review
 
