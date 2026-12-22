@@ -6,16 +6,18 @@
 -- j/k or up/down move, enter opens, backspace or - goes up, / filters,
 -- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents, tab completes),
 -- cmd-shift-p lists the commands, among them CopyPath, Reveal (in Finder), OpenWith
--- and Appearance (light, dark or system).
+-- and Appearance (light, dark or system). The menu bar has most of this too.
 --
 -- lua/files/state.lua   what is shown, and every action that changes it
 -- lua/files/fs.lua      reading a directory, and how names, sizes and times are shown
 -- lua/files/app.lua     the window: top bar, panes, status bar
 -- lua/files/listing.lua, preview.lua   the panes, as components
 -- lua/files/theme.lua   measures, shared styles, and colors for light and dark
+-- lua/files/menu.lua    the menu bar
 -- plugin/files.lua      the user commands
 
 local app = require("files.app")
+local menu = require("files.menu")
 local state = require("files.state")
 
 -- Reloading this file reuses the window (and its handle).
@@ -47,4 +49,5 @@ map(LIST, "/", function() state.focus_filter() end, "Filter")
 
 gpui.cmdline.setup()   -- ":", except in the inputs
 gpui.palette.setup({ key = "cmd-shift-p" })
+gpui.menu.set(menu.menus())
 

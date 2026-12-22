@@ -18,7 +18,8 @@
 //!   gets a metatable that reads and writes the new table. So `ui.view()` is
 //!   the new `view`. See [`forward`].
 //! * **Windows whose `render` is a module's function** (`render = ui.view`)
-//!   are switched to the new module's function of the same name.
+//!   are switched to the new module's function of the same name. So are key
+//!   bindings and menu items.
 //! * **Windows are reused.** `open_window` in a reloaded file gets the window
 //!   that the same call opened before (the n-th `open_window` made while
 //!   loading a file), with the new `render` and title. `opts.id` names a
@@ -29,7 +30,7 @@
 //! * **Autocmds** created by the old version of a file are removed.
 //!
 //! A file that fails to load changes nothing: its old module, components, user
-//! commands, key bindings and theme are put back, what it queued is dropped, and the error is reported and shown over every window
+//! commands, key bindings, menus and theme are put back, what it queued is dropped, and the error is reported and shown over every window
 //! until a reload succeeds. Failed files are tried again on every reload.
 
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ use crate::command;
 use crate::component;
 use crate::element::rt_err;
 use crate::keymap;
+use crate::menu;
 use crate::overlay::without_traceback;
 use crate::runtime::{Command, Runtime, WindowId, print_err, report_error};
 use crate::theme::{self, Builtin, Palette};
@@ -522,7 +524,7 @@ impl Runtime {
         autocmd::settle(&self.lua, &file.path, mark, failed);
     }
 
-    /// Runs `load`. If it fails, undoes its user commands, key bindings, theme
+    /// Runs `load`. If it fails, undoes its user commands, key bindings, menus, theme
     /// changes and component definitions, and drops what it queued. The outer error is about undoing, not `load`'s.
     fn load_or_undo(
         &self,
@@ -538,12 +540,14 @@ impl Runtime {
         };
         let commands = command::snapshot(&self.lua)?;
         let keymaps = keymap::snapshot(&self.lua)?;
+        let menus = menu::snapshot(&self.lua)?;
         let components = component::snapshot(&self.lua);
         let theme = theme::snapshot(&self.lua);
         let result = load();
         if result.is_err() {
             command::restore(&self.lua, commands)?;
             keymap::restore(&self.lua, keymaps)?;
+            menu::restore(&self.lua, menus)?;
             component::restore(&self.lua, components);
             theme::restore(&self.lua, theme);
             let dropped = self.shared.borrow_mut().pending.split_off(queued);
@@ -637,6 +641,8 @@ impl Runtime {
                 }
             });
         }
+        keymap::repoint(&self.lua, &replacement);
+        menu::repoint(self, &replacement);
         crate::window::repoint(self, replacement);
     }
 }

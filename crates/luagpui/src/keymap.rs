@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{
     Action, App, KeyBinding, KeyBindingContextPredicate, KeyContext, Keystroke, OperatingSystem,
 };
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, IntoLuaMulti, Lua, Table, Value};
 
 use crate::api::{located, push};
 use crate::element::rt_err;
@@ -54,6 +54,20 @@ pub enum KeymapRhs {
     Function(Function),
     /// A user command, optionally followed by its arguments: `"Open a.txt"`.
     Command(String),
+}
+
+impl KeymapRhs {
+    /// Runs it. `args` are for a function; a command has its own.
+    pub(crate) fn call(&self, rt: &Runtime, args: impl IntoLuaMulti) -> mlua::Result<Value> {
+        match self {
+            Self::Function(f) => f.call(args),
+            Self::Command(line) => {
+                let line = line.trim();
+                let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+                rt.call_command(name, args.trim())
+            }
+        }
+    }
 }
 
 impl From<Function> for KeymapRhs {
@@ -211,15 +225,20 @@ fn parse_lhs(
                 .map_err(|e| rt_err(format!("{what}: invalid context '{context}': {e}")))?,
         ),
     };
+    let strokes = parse_strokes(keys).map_err(|e| rt_err(format!("{what}: {e}")))?;
+    Ok((predicate, strokes))
+}
+
+pub(crate) fn parse_strokes(keys: &str) -> Result<Vec<Keystroke>, String> {
     let strokes = keys
         .split_whitespace()
         .map(|k| Keystroke::parse_with_os(k, host_os()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| rt_err(format!("{what}: {e}")))?;
+        .map_err(|e| e.to_string())?;
     if strokes.is_empty() {
-        return Err(rt_err(format!("{what}: keys must not be empty")));
+        return Err("keys must not be empty".into());
     }
-    Ok((predicate, strokes))
+    Ok(strokes)
 }
 
 fn keymaps_mut(lua: &Lua) -> mlua::Result<mlua::AppDataRefMut<'_, Keymaps>> {
@@ -303,6 +322,39 @@ pub(crate) fn restore(lua: &Lua, entries: Vec<Entry>) -> mlua::Result<()> {
     Ok(())
 }
 
+/// The bindings of a single key that apply everywhere, for the menu bar.
+pub(crate) fn global_strokes(lua: &Lua) -> Vec<(KeymapRhs, Keystroke, String)> {
+    let Ok(keymaps) = keymaps_mut(lua) else {
+        return Vec::new();
+    };
+    let everywhere = keymaps.entries.iter();
+    let everywhere = everywhere.filter(|e| e.predicate.is_none() && e.input);
+    everywhere
+        .filter_map(|e| match &e.strokes[..] {
+            [stroke] => Some((e.info.rhs.clone(), stroke.clone(), e.info.keys.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// After a module was reloaded: replaces the bindings' functions that were its
+/// functions.
+pub(crate) fn repoint(lua: &Lua, replacement: &impl Fn(&Function) -> Option<Function>) {
+    // A copy: `replacement` may call Lua.
+    let Ok(mut entries) = snapshot(lua) else {
+        return;
+    };
+    for entry in &mut entries {
+        if let KeymapRhs::Function(f) = &mut entry.info.rhs
+            && let Some(new) = replacement(f)
+        {
+            *f = new;
+        }
+    }
+    // Fails only without the app data, which was just there.
+    let _ = restore(lua, entries);
+}
+
 /// Brings gpui's keymap in line with [`Keymaps`] (see the module docs).
 pub(crate) fn sync(rt: &Runtime, cx: &mut App) {
     let Ok(mut keymaps) = keymaps_mut(&rt.lua) else {
@@ -363,6 +415,8 @@ pub(crate) fn sync(rt: &Runtime, cx: &mut App) {
             }
         });
     }
+    // Its items show the keys of the bindings.
+    crate::menu::refresh(rt, cx);
 }
 
 /// Runs binding `id`. Returns `false` if the key should go on to the next
@@ -388,14 +442,7 @@ fn run(rt: &Runtime, id: u64, cx: &mut App) -> bool {
         }
         entry.info.clone()
     };
-    let result = match &info.rhs {
-        KeymapRhs::Function(f) => f.call::<Value>(()),
-        KeymapRhs::Command(line) => {
-            let line = line.trim();
-            let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            rt.call_command(name, args.trim())
-        }
-    };
+    let result = info.rhs.call(rt, ());
     let what = || format!("keymap '{}' ({})", info.keys, info.context);
     if rt.wants_render(&what, result) {
         rt.notify_all(cx);

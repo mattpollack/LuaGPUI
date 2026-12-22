@@ -27,14 +27,14 @@ the block is lifted.
 ## In Progress
 - [ ] **T-034** LuaGPUI widgets 1: button, checkbox, switch, radio group, slider, progress, tooltip
   Uses the theme colours; the simple examples get converted to them. Worker running.
-- [ ] **T-033** LuaGPUI: app menus from Lua (menu bar with shortcuts, running Lua functions or user commands)
-  Part of "desktop basics". Worker running.
-- [ ] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
-  Worker running.
 
 ## Review
 
 ## Done
+- [x] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
+  `gpui.http.request` (cancel, limits, streaming, save to file), `gpui.json`, web addresses in `gpui.ui.img`, `reload_image`. Client: ureq with rustls; the binary grows by 4.4 MB. No HTTP/2 or WebSockets. Merged 2026-12-22.
+- [x] **T-033** LuaGPUI: app menus from Lua (menu bar with shortcuts, running Lua functions or user commands)
+  `gpui.menu.set/update/get/default`; apps get a default menu bar with Quit, Edit and Window. Quit and Close ask `on_close_request`. macOS only. Nobody has pressed the real shortcuts yet. Merged 2026-12-22.
 - [x] **T-031** LuaGPUI: light and dark themes that follow the system appearance
   `"@accent"` and other named colours in any style, `gpui.theme`, `ThemeChanged`. Follows the system by default. The frame benchmark didn't change. Several older examples still have fixed dark colours. Not tried: switching the real macOS setting. Merged 2026-12-22.
 - [x] **T-029** LuaGPUI: window control from Lua (position, minimum size, close, resize, fullscreen, window events)

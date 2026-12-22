@@ -182,11 +182,22 @@ impl Host {
     ///
     /// The host keeps control of the app's lifetime: nothing quits when the
     /// last Lua window closes.
+    ///
+    /// The app's HTTP client stays what it is: see
+    /// [`Runtime::http_client`] for pictures from the web.
     pub fn attach(self, cx: &mut App) -> mlua::Result<Runtime> {
+        self.start(cx, false)
+    }
+
+    /// `own`: the app is LuaGPUI's, not a host's.
+    fn start(self, cx: &mut App, own: bool) -> mlua::Result<Runtime> {
         let init = self.init_path();
         let watch = self.watch;
         let rt = self.build()?;
         rt.read_system(cx);
+        if own {
+            cx.set_http_client(rt.http_client());
+        }
         if let Some(init) = init
             && let Err(e) = rt.source(&init)
         {
@@ -204,13 +215,14 @@ impl Host {
     /// and returns when the app quits. The app quits when its last window
     /// closes, on `gpui.api.quit()`, or right after startup if nothing opened
     /// a window. An error while starting up exits the process with status 1.
+    /// Unless Lua sets menus, the app gets the default ones (see README.md).
     pub fn run(self) {
         gpui_platform::application().run(move |cx| {
             let what = self
                 .init
                 .as_ref()
                 .map_or("startup".to_string(), |p| p.display().to_string());
-            let rt = match self.attach(cx) {
+            let rt = match self.start(cx, true) {
                 Ok(rt) => rt,
                 Err(e) => {
                     report_error(&what, &e);
@@ -221,6 +233,7 @@ impl Host {
                 cx.quit();
                 return;
             }
+            crate::menu::install_default(&rt, cx);
             cx.on_window_closed(move |cx, _| {
                 // A window on its way counts: a handler may replace the last one.
                 if cx.windows().is_empty() && !rt.shared.borrow().opens_window() {

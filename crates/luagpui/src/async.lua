@@ -9,7 +9,8 @@ local gpui, drive = ...
 
 -- The scope of each coroutine started here (weak keys: finished ones are
 -- collected). A scope has
---   processes     the set of running processes that gpui.async.system started
+--   processes     the set of what its coroutines wait for and can stop, each
+--                 with a method `kill`, such as gpui.async.system's processes
 --   dead          true once its coroutines must not be resumed anymore
 --   notify(scope) re-renders what the coroutines can change; without it, a
 --                 step re-renders the windows, like any async callback
@@ -53,7 +54,8 @@ M.running = in_async
 
 --- Calls `start(resume)` and yields until `resume(...)` is called; returns
 --- resume's arguments. `resume` may be called right away, or later from any
---- callback. Calling it twice is an error.
+--- callback. Calling it twice is an error. If `start` returns a function, that
+--- is called if the component goes away while its coroutine waits here.
 function M.await(start)
   if not in_async() then
     error("gpui.async.await: must be called inside gpui.async.run", 2)
@@ -63,13 +65,15 @@ function M.await(start)
   end
   local co = coroutine.running()
   local state, results = "starting", nil -- "starting" | "waiting" | "done"
-  start(function(...)
+  local processes, stop = threads[co].processes, nil
+  local cancel = start(function(...)
     if state == "done" then
       error("gpui.async.await: resume called twice", 2)
     elseif state == "starting" then -- completed before start returned
       state, results = "done", { n = select("#", ...), ... }
     else
       state = "done"
+      if stop then processes[stop] = nil end
       return step(co, ...)
     end
   end)
@@ -77,6 +81,16 @@ function M.await(start)
     return unpack(results, 1, results.n)
   end
   state = "waiting"
+  if type(cancel) == "function" then
+    -- Later: the component is still going away, and its error isn't ours.
+    stop = { kill = function()
+      gpui.schedule(function()
+        cancel()
+        return false
+      end)
+    end }
+    processes[stop] = true
+  end
   return coroutine.yield()
 end
 

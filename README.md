@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. Apps follow the system's light or dark appearance with [named colors](#themes). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests and JSON](#http) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -61,6 +61,7 @@ cargo run -p luagpui-cli -- examples/theme.lua      # light and dark, and all na
 cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur, a multi-line input
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
+cargo run -p luagpui-cli -- examples/http.lua       # an HTTP request and a picture from the web
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -77,7 +78,7 @@ and images, uses components for the panes and rows, and keeps its
 state in a [store](#shared-state) in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
 home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
 backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
-refreshes.
+refreshes. Its [menu bar](#menus) has the same actions.
 
 The binary is `target/debug/luagpui`:
 
@@ -118,6 +119,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.input_prompt(opts, on_confirm)` | Asks for a line of text, like `vim.ui.input`. |
 | `gpui.cmdline.setup(opts?)`, `.open(opts?)` | The `:` command line. |
 | `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
+| `gpui.menu.set(menus)`, `.get()`, `.update(id, changes)`, `.default(name?)` | The application's menu bar. See [Menus](#menus). |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.style(style) -> style` | A style that is checked and converted once, to share between elements. See [Shared styles](#shared-styles). |
 | `gpui.theme.*` | Light and dark, and colors with names. See [Themes](#themes). |
@@ -339,7 +341,7 @@ gpui.api.win_set_title(win, "Notes (edited)")
   and answers `nil`.
 
 **Refusing to close.** `on_close_request(win)` runs when the user clicks the
-close button. In event handlers `false` means "don't re-render"; here it means
+close button, or chooses Close or Quit in the [menu bar](#menus). In event handlers `false` means "don't re-render"; here it means
 **"keep the window open"**, and every window re-renders whatever it returns, so a
 question can be shown. Anything else closes the window. So does an error in
 the handler, which is reported: the user could not get rid of the window
@@ -704,9 +706,25 @@ when the element is built, and draws the new icon. The file is read by LuaGPUI
 and given to gpui as data, so the icon's old rasterisations stay in gpui's glyph
 atlas until the window closes; they are small, one per size and version.
 
-**URLs** need an HTTP client, which gpui doesn't include. `luagpui` has none, so
-there an image from a URL fails with an error. A host can set one with
-`cx.set_http_client`. An image from a URL is loaded once.
+**Pictures from the web.** `src` can be an `http://` or `https://` address. The
+picture is fetched with the client of [`gpui.http`](#http) (its `User-Agent` and
+proxies too), at most 32 MB in at most 60 seconds, eight at a time. A status other
+than 2xx is an error.
+
+It is loaded once: nothing asks the server whether it changed, and caching
+headers are ignored. It loads again only if it was freed to keep the memory limit,
+or when you say so, which is also how to retry one that failed:
+
+```lua
+fallback = gpui.ui.div({ on_click = function() gpui.api.reload_image(url) end }, { "Try again" })
+```
+
+`gpui.api.reload_image(url)` takes the `src` as you gave it. The old picture stays
+until the new one is there. It does nothing if the picture was never shown.
+
+In a Rust app that [embeds](#embedding) LuaGPUI with `attach`, pictures are fetched
+with the app's own HTTP client, and gpui has none by default. To use LuaGPUI's:
+`cx.set_http_client(rt.http_client())`.
 
 ## Shared state
 
@@ -1011,6 +1029,88 @@ move the focus.
 - Bindings work in every window of the app, including a Rust host's own. Every
   Lua window re-renders afterwards, unless `rhs` returns `false`.
 
+## Menus
+
+`gpui.menu` is the application's menu bar. An app that sets none gets a default
+one, with Hide and Quit, an Edit menu for the inputs, and a Window menu. To add
+to it:
+
+```lua
+gpui.menu.set({
+  gpui.menu.default("app"),
+  { label = "File", items = {
+    { label = "New Window", rhs = "NewWindow", keys = "cmd-n" },    -- a user command
+    { label = "Save", rhs = save },                                 -- shows the key bound to `save`
+    "-",                                                            -- a separator
+    { id = "recent", label = "Open Recent", items = {
+      { label = "a.txt", rhs = "Open a.txt" },
+    } },
+  } },
+  gpui.menu.default("edit"),
+  { label = "View", items = {
+    { id = "wrap", label = "Wrap Lines", checked = true, rhs = function(win) toggle_wrap(win) end },
+  } },
+  gpui.menu.default("window"),
+})
+gpui.menu.update("wrap", { checked = false })
+```
+
+| Function | |
+| --- | --- |
+| `gpui.menu.set(menus)` | Replaces the whole menu bar. |
+| `gpui.menu.update(id, changes)` | Changes fields of the item or menu with that `id`: `label`, `rhs`, `keys`, `items`, `checked`, `disabled`. |
+| `gpui.menu.get() -> menus?` | What is set, as new tables that you can change and `set` again. `nil` while `init.lua` runs: the default menus come after it. A plugin that adds a menu starts from `gpui.menu.get() or gpui.menu.default()`. |
+| `gpui.menu.default(name?)` | The default menus as new tables, or one of them: `"app"`, `"edit"` or `"window"`. |
+
+An item has a `label` and one of:
+
+- `rhs`: a function, or a user command with its arguments, as in
+  [key bindings](#key-bindings). A function gets the active window, or `nil`:
+  a menu can be used while no window is open, or all are minimized. Every
+  window re-renders afterwards, unless it returns `false`.
+- `items`: a submenu.
+- `role`: something built in, with a label and a key of its own that you can
+  replace. `"hide"`, `"hide_others"`, `"show_all"`, `"quit"`; `"undo"`, `"redo"`, `"cut"`,
+  `"copy"`, `"paste"`, `"select_all"`, which are greyed out unless an input has
+  the focus; `"minimize"`, `"zoom"`, `"close"` for the active window.
+
+`checked`, `disabled`, `id` and `keys` are optional. A disabled menu has all its
+items greyed out. `false` in a list is skipped, so `cond and { ... }` works.
+Mistakes are errors that name the item: `menus[2].items[3] ("Save")`.
+
+**Shortcuts.** An item shows its `keys`, or else the key of a `"global"` binding
+with the same `rhs` (the same function, or the same command and arguments). That
+follows later calls of `gpui.keymap.set` and `del`.
+
+- *The window comes first.* A key reaches the menu bar only if nothing in the
+  window handled it: no binding, no `on_key_down` that calls
+  `ev:stop_propagation()`, no input that edits with it. So a key never runs both a
+  binding and an item, and your own binding for `cmd-w` or `cmd-c` wins. But an
+  `on_key_down` that acts on `cmd-w` without stopping it also closes the window.
+- An item doesn't show a key that a global binding uses for something else.
+- A binding with a context or with `input = false` is not shown by itself, because
+  the menu would make the key work everywhere. If that is what you want, give the
+  item the same `keys`: the binding runs where it applies, the item elsewhere.
+- `keys` is a single key with `cmd` or `ctrl`, or a function key. Other bindings
+  work, but no menu shows them.
+
+**Close and Quit** ask `on_close_request`, like the window's close button. Quit
+(`cmd-q`) asks the windows one after the other. If one refuses, the app keeps
+running with all its windows, and that window comes to the front. If the user
+then agrees to close it, they have to choose Quit again for the other windows.
+`gpui.api.quit()` asks nobody, and neither do Quit in the Dock and logging out: gpui
+doesn't let an app refuse those.
+
+**Notes.**
+
+- macOS shows the app's name in place of the first menu's label, and adds some
+  items of its own to menus called "Edit" and "Window" (dictation, the open windows).
+- The check marks don't update themselves: call `gpui.menu.update` when the state
+  changes. A change rebuilds the menu bar, so don't do it many times a second.
+- In a Rust app that [embeds](#embedding) LuaGPUI with `attach`, the host's menus
+  stay unless Lua calls `gpui.menu.set`, which replaces all of them.
+- Only macOS shows the menu bar, and only there do its shortcuts work.
+
 ## Command line and pickers
 
 LuaGPUI can draw a command line, a command palette and pickers over any window.
@@ -1193,7 +1293,7 @@ thread when the work is done, so sequences read top to bottom:
 | --- | --- |
 | `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
 | `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. Returns `nil, err` if the process can't start. |
-| `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
+| `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. If `start` returns a function, it is called when the [component](#components) goes away during the wait: cancel the work there. |
 | `gpui.async.running() -> bool` | True inside a `gpui.async.run` or `self:async` coroutine. |
 
 ```lua
@@ -1303,6 +1403,124 @@ changes from just before the watch started, so look at the files again. Many
 editors replace a file when they save it, which can end the watch of a single
 file: watch its directory instead. In a component, close it with
 `self:on_cleanup(function() watch:close() end)`.
+
+## HTTP
+
+```lua
+gpui.async.run(function()
+  local res, err = gpui.http.request("https://api.example.com/items", {
+    headers = { Authorization = "Bearer " .. token, ["Content-Type"] = "application/json" },
+    body = gpui.json.encode({ name = "new" }),
+  })
+  if err then status = tostring(err) return end        -- no response
+  if not res.ok then status = "HTTP " .. res.status return end
+  local item, bad = gpui.json.decode(res.body)
+  status = bad and tostring(bad) or item.name
+end)
+```
+
+`gpui.http.request(url, opts?, cb?)` has the two forms of `gpui.fs`: with a callback
+it calls `cb(err, res)` and returns a handle; without one, inside `gpui.async.run`
+or a component's `self:async`, it yields and returns `res, err`.
+
+| `opts` key | |
+| --- | --- |
+| `method` | Default `"GET"`, or `"POST"` with a `body`. |
+| `headers` | `{ Name = "value" }`. A list of strings sends the header several times. |
+| `body` | A string, sent as it is. Set `Content-Type` yourself. |
+| `timeout` | Milliseconds for everything, the body included. Default 30,000. |
+| `redirects` | How many to follow, default 10. With 0, the redirect itself is the response. |
+| `max_bytes` | The largest body to accept, unpacked. Default 64 MiB. |
+| `path` | Saves the body to this file, instead of `res.body`. |
+| `on_data(chunk)` | Gets the body piece by piece as it arrives, instead of `res.body`. |
+| `on_progress(received, total)` | Called about ten times a second while the body arrives, and at its end. `total` is `nil` if the server didn't say, or compresses. |
+
+**The response** has `status`, `ok` (the status is 2xx), `body` (bytes), `headers`
+and `url` (where the redirects led). A status such as 404 is a response, not an
+error. Headers are found in any case (`res.headers["Content-Type"]`); in `pairs`
+their names are in lower case. Repeated ones are joined with `", "`, `set-cookie`
+with a line break.
+
+**Errors** are tables `{ code, message }`, which `tostring` makes readable. Wrong
+arguments, such as an address that isn't `http` or `https`, raise an error instead.
+
+| `err.code` | |
+| --- | --- |
+| `ENOTFOUND` | The host name is unknown. |
+| `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH` | No connection. |
+| `ECONNRESET` | The connection ended before the response was complete. |
+| `ETLS` | No secure connection, for example a bad certificate. |
+| `ETIMEDOUT` | It took too long. |
+| `EFBIG` | The body is larger than `max_bytes`. |
+| `EREDIRECT` | Too many redirects, or one to something else than HTTP. |
+| `EPROXY`, `EPROTO` | The proxy refused; the server didn't speak proper HTTP. |
+| `ECANCELED` | You cancelled it. |
+
+With `path`, also those of `gpui.fs`, with `err.path`. Anything else is `UNKNOWN`.
+
+**Cancelling.** `handle:cancel()` closes the connection, and the callback gets
+`ECANCELED`. After the end it does nothing. A request that a component's
+`self:async` waits for is cancelled when the component goes away; for the callback
+form, use `self:on_cleanup(function() handle:cancel() end)`. Requests don't hold up
+quitting. At most 32 run at a time, the others wait for their turn.
+
+**Large bodies.** With `path` or `on_data`, there is no size limit and no time limit
+by default. Instead, the request fails after 30 seconds of silence. (With `timeout`,
+only that counts.) They apply to 2xx responses only: the text that comes with a 404 is
+in `res.body`. A download goes to a hidden file next to `path` first, so a failed one
+leaves an existing file as it was. If `on_data` is slow, the download waits for it.
+Like any async callback, `on_data` and `on_progress` re-render all windows unless
+they return `false`; wrap them with `self:wrap` in a component.
+
+```lua
+local download = gpui.http.request(url, {
+  path = "/tmp/big.zip",
+  on_progress = function(received, total) percent = total and 100 * received / total end,
+}, function(err, res) status = err and tostring(err) or "Saved" end)
+```
+
+**What is sent.** Only what you pass, and `Host`, `Accept: */*`,
+`Accept-Encoding: gzip` and `User-Agent: luagpui/<version>`. Change the last with
+`gpui.http.set_user_agent("myapp/1.0")`, for pictures too (`""` sends none, no
+argument sets the default), or per request in `headers`. Cookies are not stored. A
+redirect to another host, port or scheme drops `Authorization` and `Cookie`, but not
+other headers that may be secret, such as `X-Api-Key`.
+
+**Certificates** are checked by the system, so those you trust in the keychain work.
+There is no way to turn that off. **Proxies** come from the usual variables:
+`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (or in lower case), with
+`http`, `https` and `socks5` proxies. This computer (`localhost`) is always reached
+directly. The system's proxy settings are not read. An HTTP proxy must allow
+`CONNECT`, also for `http://` addresses.
+
+It speaks HTTP/1.1 and opens a new connection for each request. There are no
+WebSockets, and a request body can't be streamed.
+
+### JSON
+
+| Lua | |
+| --- | --- |
+| `gpui.json.decode(text, opts?) -> value, err` | `err` is `{ code = "EJSON", message, line, column }`; the message ends with the position. |
+| `gpui.json.encode(value, opts?) -> text` | `opts.pretty = true` indents. Keys are sorted, so the same value gives the same text. |
+| `gpui.json.null` | JSON's `null`. |
+| `gpui.json.array(t?) -> t` | Marks a table (default: a new one) as an array. |
+
+- **null** becomes `gpui.json.null`, also at the top, so `nil` always means an error.
+  It counts as true in an `if`: compare with it, or decode with
+  `{ skip_null = true }`, which leaves out object fields that are null. In arrays it
+  stays, so that they have no holes.
+- **Arrays and objects.** A table with the keys 1 to n is an array, one with string
+  keys an object. An empty table is an object, `{}`; `gpui.json.array()` is `[]`.
+  Decoded arrays are marked, so an empty one stays an array. Other number keys, gaps,
+  and tables that are both are errors.
+- **Numbers** are doubles, as in JavaScript: whole numbers over 2^53 lose digits, so
+  ask an API for large ids as strings. `nan` and infinity can't be encoded.
+- **Strings** must be UTF-8, in both directions.
+- **Depth**: at most 127 tables in each other.
+
+`encode` raises an error for what JSON can't hold, and names the place:
+`a function has no JSON form (at items[2].on_click)`. Both run on the main thread; a
+few megabytes take a noticeable moment.
 
 ## Clipboard, dialogs and other apps
 
@@ -1421,7 +1639,8 @@ gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
   (`local ui = require("ui")`) don't have to be reloaded: the old table now
   reads and writes the new one, so `ui.view` is the new function.
 - *A window opened with a module's function* (`render = ui.view`) switches to
-  the new module's function of the same name. So does its `on_close_request`.
+  the new module's function of the same name. So do its `on_close_request`, key
+  bindings and menu items.
 - *A saved `init.lua` or plugin* is run again, and its `open_window` calls
   reuse the windows they opened before: the first call made while the file
   loads gets the first window, and so on. The new `render`, `title` and
@@ -1442,7 +1661,7 @@ scroll position. An input's text still changes if the new code passes another
 
 **Side effects.** A reloaded file repeats whatever it does while loading.
 Commands and key bindings (`gpui.keymap.set`) replace the ones of the same name
-or keys, and autocmds that the old version created while loading are removed. A
+or keys, `gpui.menu.set` replaces the menu bar, and autocmds that the old version created while loading are removed. A
 command, binding or theme color that you delete from the file stays until the app restarts. Timers and processes are not stopped, so stop the old ones
 yourself:
 
@@ -1559,7 +1778,8 @@ let host = Host::new()
 Then use it one of two ways:
 
 - **As the whole app.** `host.run()` starts gpui, runs `init.lua` and the
-  plugins, and quits when the last window closes. The `luagpui` binary is
+  plugins, and quits when the last window closes. It has the default
+  [menus](#menus) if Lua sets none. The `luagpui` binary is
   `Host::new().init(script).run()`.
 - **Inside a gpui app you already run.** `host.attach(cx)` builds the runtime
   in your `App`, runs `init.lua` and the plugins, and returns a
@@ -1590,7 +1810,7 @@ The `Host` methods:
 | `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
 | `.attach(cx)` | `build()`, then `init.lua`, then the plugins, then runs what they queued. An `init.lua` error is returned. |
-| `.run()` | Starts gpui and `attach`es: LuaGPUI as the whole app. |
+| `.run()` | Starts gpui and `attach`es: LuaGPUI as the whole app. Sets gpui's HTTP client, which `attach` leaves alone (see [Images](#images)). |
 
 **Reaching the App.** Lua never borrows gpui's `App`. A host function that
 needs it calls `luagpui::with_app(lua, |cx| ...)`. That queues the closure,
