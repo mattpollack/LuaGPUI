@@ -10,6 +10,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
+//! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
 //! ```
 //!
 //! Runtime path and user commands live in [`crate::plugin`] and
@@ -95,6 +96,8 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+
+    crate::async_api::install(lua, &gpui)?;
 
     // Always available as a global, and via require("gpui") for tooling.
     lua.globals().set("gpui", gpui.clone())?;
