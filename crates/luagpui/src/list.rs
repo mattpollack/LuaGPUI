@@ -24,7 +24,7 @@ use crate::api::{located, shared};
 use crate::element::{Content, Element as LuaElement, ElementDesc, Kind, parse_opts, rt_err};
 use crate::input::{check_window, push_app};
 use crate::runtime::{SharedRef, WindowId, report_error};
-use crate::style::{self, StyleOp, parse_style};
+use crate::style::{Style, parse_style};
 use crate::text::Id;
 use crate::view::LuaView;
 
@@ -53,7 +53,7 @@ pub struct ListOpts {
     pub count: usize,
     pub render_item: Function,
     /// `item_height`, as the `h` style of the rows.
-    pub item_style: Vec<StyleOp>,
+    pub item_style: Style,
 }
 
 pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
@@ -155,7 +155,7 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
 /// `gpui.ui.list({ count, render_item, item_height?, ... })`.
 fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::List);
-    let (mut count, mut render_item, mut item_style) = (None, None, Vec::new());
+    let (mut count, mut render_item, mut item_style) = (None, None, Style::default());
     parse_opts(&mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("count", Value::Integer(n)) if n >= 0 => count = Some(n as usize),
@@ -168,7 +168,7 @@ fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
             ("item_height", value @ (Value::Integer(_) | Value::Number(_) | Value::String(_))) => {
                 let style = lua.create_table()?;
                 style.set("h", value)?;
-                item_style = parse_style(&style)
+                item_style = parse_style(&Value::Table(style))
                     .map_err(|e| rt_err(format!("list: opts.item_height: {e}")))?;
             }
             (key @ ("count" | "render_item" | "item_height"), v) => {
@@ -194,7 +194,7 @@ fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
 pub(crate) struct Rows {
     pub id: ElementId,
     pub render_item: Function,
-    item_style: Vec<StyleOp>,
+    item_style: Style,
     /// See [`ElementDesc::creator`].
     pub creator: Option<WeakEntity<LuaView>>,
     /// An error was reported: don't repeat it for every row.
@@ -206,7 +206,7 @@ impl Rows {
     pub(crate) fn wrap(&self, ix: usize, content: Option<AnyElement>) -> AnyElement {
         let mut row = div();
         if !self.item_style.is_empty() {
-            row = style::apply(row.overflow_hidden(), &self.item_style);
+            row = self.item_style.apply(row.overflow_hidden());
         }
         // uniform_list would ask for all the rows if they had no height.
         row.w_full()

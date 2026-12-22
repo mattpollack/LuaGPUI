@@ -15,6 +15,7 @@
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
+//! gpui.style(style) -> style            a style parsed once, see crate::style
 //! gpui.store(initial) -> store          shared state, see crate::store
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
@@ -77,19 +78,21 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::reload::install(lua, &gpui, &api)?;
 
     let ui = lua.create_table()?;
-    ui.set(
-        "div",
-        lua.create_function(|lua, (opts, children): (Option<Table>, Value)| {
-            let desc = parse_div(opts, children).map_err(|e| located(lua, e))?;
-            Ok(Element::new(lua, desc))
-        })?,
+    let (div, text) = crate::style::wrap(
+        lua,
+        lua.create_function(
+            |lua, (opts, children, style): (Option<Table>, Value, Value)| {
+                element(lua, parse_div(opts, children, style))
+            },
+        )?,
+        lua.create_function(
+            |lua, (content, opts, style): (Value, Option<Table>, Value)| {
+                element(lua, parse_text(content, opts, style))
+            },
+        )?,
     )?;
-    ui.set(
-        "text",
-        lua.create_function(|lua, (content, opts): (Value, Option<Table>)| {
-            element(lua, parse_text(content, opts))
-        })?,
-    )?;
+    ui.set("div", div)?;
+    ui.set("text", text)?;
     ui.set(
         "img",
         lua.create_function(|lua, opts: Table| {
@@ -129,6 +132,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     let run_in = crate::async_api::install(lua, &gpui)?;
     crate::component::install(lua, &gpui, run_in)?;
     crate::store::install(lua, &gpui)?;
+    crate::style::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
     crate::keymap::install(lua, &gpui)?;
 

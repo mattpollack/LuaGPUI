@@ -22,6 +22,8 @@ futures = "0.3"
 notify = "8.2"
 # Cursor movement by character and word in text inputs (already a gpui dependency).
 unicode-segmentation.workspace = true
+# Short lists in element descriptions (already a gpui dependency).
+smallvec = "1"
 
 [target.'cfg(unix)'.dependencies]
 # errno numbers, for the error codes of `gpui.fs` (already a gpui dependency).

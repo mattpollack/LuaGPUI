@@ -52,11 +52,21 @@ gpui.argv = {}
 ---`{ pt = 0, p = 4 }` leaves the top padding at 0.
 ---@class gpui.Style: gpui.StyleBase
 ---Applies while the mouse is over the element. Can't be nested.
----@field hover gpui.StyleBase?
+---@field hover (gpui.NestedStyle|gpui.PreparedStyle)?
 ---Applies while the element is pressed (gives it an id automatically).
----@field active gpui.StyleBase?
+---@field active (gpui.NestedStyle|gpui.PreparedStyle)?
 ---Applies while the element has keyboard focus. Needs `focusable = true`.
----@field focus gpui.StyleBase?
+---@field focus (gpui.NestedStyle|gpui.PreparedStyle)?
+---Styles below this one, applied in order. `false` is skipped.
+---@field [integer] gpui.Style|gpui.PreparedStyle|false
+
+---The style of a state: no `hover`, `active` or `focus` in it.
+---@class gpui.NestedStyle: gpui.StyleBase
+---@field [integer] gpui.NestedStyle|gpui.PreparedStyle|false
+
+---What `gpui.style` returns: an immutable style, for use as `style`, as an item
+---of a style table, or as `hover`, `active` or `focus`.
+---@class gpui.PreparedStyle: userdata
 
 -- BEGIN GENERATED gpui.StyleBase (from crates/luagpui/src/style.rs; UPDATE_TYPES=1 cargo test -p luagpui types_)
 ---@alias gpui.Cursor "default"|"pointer"|"text"|"move"|"not_allowed"|"context_menu"|"crosshair"|"vertical_text"|"alias"|"copy"|"no_drop"|"grab"|"grabbing"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|"n_resize"|"e_resize"|"s_resize"|"w_resize"
@@ -3366,7 +3376,7 @@ gpui.argv = {}
 ---Options shared by every element. The window (or the component the element is
 ---in) re-renders after a handler runs, unless the handler returns `false`.
 ---@class gpui.ElementOpts
----@field style gpui.Style?
+---@field style (gpui.Style|gpui.PreparedStyle)?
 ---@field on_click (fun(ev: gpui.ClickEvent): boolean?)?
 ---@field on_mouse_down (fun(ev: gpui.MouseButtonEvent): boolean?)? Any button.
 ---@field on_mouse_up (fun(ev: gpui.MouseButtonEvent): boolean?)? Only over the element.
@@ -3678,6 +3688,14 @@ function ComponentSelf:on_cleanup(fn) end
 ---@param def gpui.ComponentDef
 ---@return fun(props: table<string, any>?): gpui.Element
 function gpui.component(def) end
+
+---Checks and converts a style once, to share between elements. Changing the
+---table later doesn't change the result. Make styles outside `render`:
+---`local card = gpui.style({ p = 4, bg = 0x1e1e2e })`, then `style = card` or
+---`style = { card, w = 64 }`.
+---@param style gpui.Style|gpui.PreparedStyle
+---@return gpui.PreparedStyle
+function gpui.style(style) end
 
 ---Creates a store: shared state that re-renders what shows it. A window or
 ---component whose latest render read `store.x` re-renders when `store.x` is set

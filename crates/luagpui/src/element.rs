@@ -12,12 +12,13 @@ use std::sync::Arc;
 use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, StrikethroughStyle};
 use gpui::{UnderlineStyle, WeakEntity, px, rgba};
 use mlua::{AnyUserData, Function, Lua, LuaString, Table, UserData, Value};
+use smallvec::SmallVec;
 
 use crate::api::shared;
 use crate::component::ComponentDesc;
 use crate::input::InputOpts;
 use crate::list::ListOpts;
-use crate::style::{StyleOp, parse_color, parse_style};
+use crate::style::{Style, parse_color, parse_style};
 use crate::text;
 use crate::view::LuaView;
 
@@ -74,6 +75,9 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_drop", Handler::Drop),
 ];
 
+/// Most elements have one or two children, which then need no allocation.
+pub type Children = SmallVec<[Node; 2]>;
+
 #[derive(Debug)]
 pub struct ElementDesc {
     pub kind: Kind,
@@ -81,8 +85,8 @@ pub struct ElementDesc {
     /// handlers, focus, `active` styles, scrolling) get a positional id at render
     /// time otherwise.
     pub id: Option<String>,
-    pub style: Vec<StyleOp>,
-    pub children: Vec<Node>,
+    pub style: Style,
+    pub children: Children,
     pub on_click: Option<Function>,
     /// The other handlers, at most one of each kind.
     pub handlers: Vec<(Handler, Function)>,
@@ -205,8 +209,8 @@ impl ElementDesc {
         Self {
             kind,
             id: None,
-            style: Vec::new(),
-            children: Vec::new(),
+            style: Style::default(),
+            children: Children::new(),
             on_click: None,
             handlers: Vec::new(),
             focusable: false,
@@ -214,6 +218,13 @@ impl ElementDesc {
             content: Content::None,
             creator: None,
         }
+    }
+
+    fn set_style(&mut self, style: &Value) -> mlua::Result<()> {
+        if !style.is_nil() {
+            self.style = parse_style(style)?;
+        }
+        Ok(())
     }
 }
 
@@ -235,12 +246,13 @@ pub(crate) fn parse_opts(
                 key.type_name()
             )));
         };
-        let key = key.to_string_lossy();
-        match (key.as_str(), value) {
+        let key = key.as_bytes();
+        match (&*text::lossy(&key), value) {
             (_, Value::Nil) => {}
+            ("style", _) if !desc.style.is_empty() => {} // passed separately
             ("id", Value::String(s)) => desc.id = Some(text::id(&s)),
             ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
-            ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
+            ("style", v @ (Value::Table(_) | Value::UserData(_))) => desc.style = parse_style(&v)?,
             ("on_click", Value::Function(f)) => desc.on_click = Some(f),
             ("focusable", Value::Boolean(b)) => desc.focusable = b,
             ("key_context", Value::String(s)) => {
@@ -306,8 +318,11 @@ fn parse_key_context(source: &str) -> Result<KeyContext, String> {
 /// * `opts`: `{ id = string?, style = table?, on_click = function? }`
 /// * `children`: a list of elements / strings (`false`/`nil` entries are
 ///   skipped so `cond and gpui.ui.div(...)` works), or a single element/string.
-pub fn parse_div(opts: Option<Table>, children: Value) -> mlua::Result<ElementDesc> {
+/// * `style`: what `gpui.style` returns, in place of `opts.style`, or nil. From
+///   `style.lua`.
+pub fn parse_div(opts: Option<Table>, children: Value, style: Value) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Div);
+    desc.set_style(&style)?;
     parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
     desc.children = parse_children(children)?;
     Ok(desc)
@@ -321,8 +336,10 @@ pub fn parse_div(opts: Option<Table>, children: Value) -> mlua::Result<ElementDe
 ///   `HighlightStyle` fields).
 /// * `opts`: `{ id?, style?, on_click? }`; the style applies to the whole text
 ///   and its text keys (`text_color`, `text_size`, ...) are the runs' defaults.
-pub fn parse_text(content: Value, opts: Option<Table>) -> mlua::Result<ElementDesc> {
+/// * `style`: as for [`parse_div`].
+pub fn parse_text(content: Value, opts: Option<Table>, style: Value) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Text);
+    desc.set_style(&style)?;
     parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
     let mut text = String::new();
     let mut highlights = Vec::new();
@@ -593,11 +610,11 @@ fn resolve(root: Option<&Path>, path: &LuaString) -> PathBuf {
     }
 }
 
-fn parse_children(children: Value) -> mlua::Result<Vec<Node>> {
+fn parse_children(children: Value) -> mlua::Result<Children> {
     match children {
         Value::Table(list) => {
             let len = list.raw_len();
-            let mut out = Vec::with_capacity(len);
+            let mut out = Children::with_capacity(len);
             // Walk 1..=#list so `false` holes from `cond and x` are skipped.
             for i in 1..=len {
                 if let Some(node) = to_node(list.raw_get(i)?)
@@ -619,7 +636,7 @@ fn parse_children(children: Value) -> mlua::Result<Vec<Node>> {
 pub fn to_node(value: Value) -> Result<Option<Node>, String> {
     match value {
         Value::Nil | Value::Boolean(false) => Ok(None),
-        Value::String(s) => Ok(Some(Node::Text(s.to_string_lossy().into()))),
+        Value::String(s) => Ok(Some(Node::Text(text::shared(&s)))),
         Value::Integer(n) => Ok(Some(Node::Text(n.to_string().into()))),
         Value::Number(n) => Ok(Some(Node::Text(n.to_string().into()))),
         Value::UserData(ud) => element_of(&ud).map(|e| Some(Node::Element(e))),

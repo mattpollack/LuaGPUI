@@ -49,6 +49,8 @@ mod reload_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
+mod style_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod text_tests;
