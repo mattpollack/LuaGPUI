@@ -1,0 +1,216 @@
+//! The Lua runtime and its bridge to gpui.
+//!
+//! Threading/ownership model:
+//!
+//! * There is exactly one [`mlua::Lua`] state. It is created on gpui's main
+//!   thread and never leaves it (mlua is built without its `send` feature, so
+//!   `Lua`, `Function`, ... are `!Send`; gpui's foreground closures and
+//!   entities are `!Send`-friendly, so this fits naturally).
+//! * Lua API functions never touch gpui's `App` directly: the `App` is only
+//!   reachable as a `&mut` borrow handed to *our* Rust code by gpui. Instead,
+//!   API calls that need the app (`open_window`, `notify`, `quit`, `schedule`,
+//!   `defer_fn`) push a [`Command`] onto a queue, and every place where gpui
+//!   calls into Lua drains the queue right after the Lua call returns
+//!   ([`Runtime::flush`]). This keeps the binding free of `unsafe` and of
+//!   re-entrancy hazards (Lua can't mutate the app while gpui is mid-update).
+//! * Each window's root view is a gpui `Entity<LuaView>` holding the window's
+//!   Lua `render` function. Lua refers to windows by integer handle (like
+//!   Neovim's window ids); the runtime maps handles to `WeakEntity<LuaView>`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext, Bounds, TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, px, size,
+};
+use mlua::{Function, IntoLuaMulti, Lua, Value};
+
+use crate::view::LuaView;
+
+/// Integer handle Lua uses for a window.
+pub type WindowId = u64;
+
+pub(crate) struct WindowSpec {
+    pub id: WindowId,
+    pub title: String,
+    pub width: f32,
+    pub height: f32,
+    pub render: Function,
+}
+
+pub(crate) enum Command {
+    OpenWindow(WindowSpec),
+    Notify(WindowId),
+    Quit,
+    Schedule(Function),
+    Defer(Function, Duration),
+}
+
+#[derive(Default)]
+pub(crate) struct Shared {
+    next_window: WindowId,
+    pub pending: Vec<Command>,
+    windows: HashMap<WindowId, WeakEntity<LuaView>>,
+}
+
+impl Shared {
+    pub fn alloc_window(&mut self) -> WindowId {
+        self.next_window += 1;
+        self.next_window
+    }
+
+    pub fn windows_requested(&self) -> u64 {
+        self.next_window
+    }
+}
+
+pub(crate) type SharedRef = Rc<RefCell<Shared>>;
+
+/// The single Lua state plus the command queue shared with the API functions.
+/// Cloning is cheap (both halves are reference counted).
+#[derive(Clone)]
+pub struct Runtime {
+    pub(crate) lua: Lua,
+    pub(crate) shared: SharedRef,
+}
+
+impl Runtime {
+    /// Creates the Lua state with the `gpui` global installed. If `root` is
+    /// given, `<root>/lua/?.lua;<root>/lua/?/init.lua` is prepended to
+    /// `package.path` (Neovim-style runtime path).
+    pub fn new(root: Option<&Path>) -> mlua::Result<Self> {
+        let lua = Lua::new();
+        let shared: SharedRef = Rc::default();
+        lua.set_app_data(shared.clone());
+        crate::api::install(&lua)?;
+        if let Some(root) = root {
+            let package: mlua::Table = lua.globals().get("package")?;
+            let old: String = package.get("path")?;
+            let lua_dir = root.join("lua");
+            let lua_dir = lua_dir.to_string_lossy();
+            package.set(
+                "path",
+                format!("{lua_dir}/?.lua;{lua_dir}/?/init.lua;{old}"),
+            )?;
+        }
+        Ok(Self { lua, shared })
+    }
+
+    pub fn lua(&self) -> &Lua {
+        &self.lua
+    }
+
+    /// Runs a Lua file as the main chunk.
+    pub fn exec_file(&self, path: &Path) -> mlua::Result<()> {
+        let src = std::fs::read(path).map_err(|e| {
+            mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display()))
+        })?;
+        self.lua
+            .load(&src[..])
+            .set_name(format!("@{}", path.display()))
+            .exec()
+    }
+
+    /// Calls a Lua callback, reporting (not propagating) any error.
+    pub(crate) fn call_reporting<A: IntoLuaMulti>(
+        &self,
+        what: &str,
+        f: &Function,
+        args: A,
+    ) -> Option<Value> {
+        match f.call::<Value>(args) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                report_error(what, &e);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.shared.borrow().pending.is_empty()
+    }
+
+    /// Executes queued commands. Must be called with the `App` after every
+    /// entry into Lua from gpui.
+    pub fn flush(&self, cx: &mut App) {
+        loop {
+            // Take the queue first: executing a command may run Lua, which may
+            // queue more commands.
+            let commands = std::mem::take(&mut self.shared.borrow_mut().pending);
+            if commands.is_empty() {
+                break;
+            }
+            for command in commands {
+                self.execute(command, cx);
+            }
+        }
+    }
+
+    fn execute(&self, command: Command, cx: &mut App) {
+        match command {
+            Command::OpenWindow(spec) => self.open_window(spec, cx),
+            Command::Notify(id) => {
+                let view = self.shared.borrow().windows.get(&id).cloned();
+                if let Some(view) = view {
+                    // Fails only if the window was closed; nothing to redraw then.
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                }
+            }
+            Command::Quit => cx.quit(),
+            Command::Schedule(f) => {
+                let rt = self.clone();
+                cx.defer(move |cx| {
+                    rt.call_reporting("gpui.schedule callback", &f, ());
+                    rt.flush(cx);
+                });
+            }
+            Command::Defer(f, delay) => {
+                let rt = self.clone();
+                let timer = cx.background_executor().timer(delay);
+                cx.spawn(async move |cx| {
+                    timer.await;
+                    cx.update(|cx| {
+                        rt.call_reporting("gpui.defer_fn callback", &f, ());
+                        rt.flush(cx);
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn open_window(&self, spec: WindowSpec, cx: &mut App) {
+        let bounds = Bounds::centered(None, size(px(spec.width), px(spec.height)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(spec.title.clone().into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let rt = self.clone();
+        let task = cx.open_window(options, move |_window, cx| {
+            let id = spec.id;
+            let view = cx.new(|_| LuaView::new(rt.clone(), id, spec.render));
+            rt.shared.borrow_mut().windows.insert(id, view.downgrade());
+            view
+        });
+        cx.spawn(async move |_| {
+            if let Err(e) = task.await {
+                eprintln!("luagpui: failed to open window: {e:#}");
+            }
+        })
+        .detach();
+        cx.activate(true);
+    }
+}
+
+/// Prints a Lua error (message + traceback, which mlua includes) to stderr.
+pub fn report_error(context: &str, err: &mlua::Error) {
+    eprintln!("luagpui: error in {context}:\n{err}\n");
+}

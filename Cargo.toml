@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/luagpui", "crates/luagpui-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# gpui is pre-1.0 and breaks between releases: keep it pinned to an exact version.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
+mlua = { version = "0.12.3", default-features = false, features = ["vendored"] }
+luagpui = { path = "crates/luagpui" }

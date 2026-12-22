@@ -1,0 +1,140 @@
+//! The `gpui` global: LuaGPUI's equivalent of Neovim's `vim` table.
+//!
+//! ```text
+//! gpui.api.open_window(opts) -> win     low-level functions implemented in Rust
+//! gpui.api.notify(win)                  (like vim.api.*)
+//! gpui.api.quit()
+//! gpui.ui.div(opts?, children?) -> el   element constructors
+//! gpui.schedule(fn)                     run fn on the next main-loop turn
+//! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
+//! ```
+//!
+//! Reserved for later cards: `gpui.keymap.set(...)` (T-007),
+//! `gpui.api.create_autocmd(...)` (event hooks), `plugin/*.lua` (T-010).
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use mlua::{Function, Lua, Table, Value};
+
+use crate::element::{Element, parse_div, rt_err};
+use crate::runtime::{Command, SharedRef, WindowId, WindowSpec};
+
+pub fn install(lua: &Lua) -> mlua::Result<()> {
+    let gpui = lua.create_table()?;
+
+    let api = lua.create_table()?;
+    api.set(
+        "open_window",
+        lua.create_function(|lua, opts| open_window(lua, opts).map_err(|e| located(lua, e)))?,
+    )?;
+    api.set(
+        "notify",
+        lua.create_function(|lua, win: WindowId| {
+            push(lua, Command::Notify(win));
+            Ok(())
+        })?,
+    )?;
+    api.set(
+        "quit",
+        lua.create_function(|lua, ()| {
+            push(lua, Command::Quit);
+            Ok(())
+        })?,
+    )?;
+    gpui.set("api", api)?;
+
+    let ui = lua.create_table()?;
+    ui.set(
+        "div",
+        lua.create_function(|lua, (opts, children): (Option<Table>, Value)| {
+            let desc = parse_div(opts, children).map_err(|e| located(lua, e))?;
+            Ok(Element(Rc::new(desc)))
+        })?,
+    )?;
+    gpui.set("ui", ui)?;
+
+    gpui.set(
+        "schedule",
+        lua.create_function(|lua, f: Function| {
+            push(lua, Command::Schedule(f));
+            Ok(())
+        })?,
+    )?;
+    gpui.set(
+        "defer_fn",
+        lua.create_function(|lua, (f, ms): (Function, u64)| {
+            push(lua, Command::Defer(f, Duration::from_millis(ms)));
+            Ok(())
+        })?,
+    )?;
+
+    // Always available as a global, and via require("gpui") for tooling.
+    lua.globals().set("gpui", gpui.clone())?;
+    let loaded: Table = lua.globals().get::<Table>("package")?.get("loaded")?;
+    loaded.set("gpui", gpui)?;
+    Ok(())
+}
+
+/// Prefixes an API error with the calling Lua code's `file:line:`, like
+/// `error(msg, 2)` does, so mistakes point at the user's script.
+fn located(lua: &Lua, err: mlua::Error) -> mlua::Error {
+    let mlua::Error::RuntimeError(msg) = &err else {
+        return err;
+    };
+    // Level 0 is this Rust function, level 1 is its Lua caller.
+    let location = lua.inspect_stack(1, |debug| {
+        let src = debug.source().short_src.map(|s| s.into_owned())?;
+        let line = debug.current_line()?;
+        Some(format!("{src}:{line}"))
+    });
+    match location.flatten() {
+        Some(location) => rt_err(format!("{location}: {msg}")),
+        None => err,
+    }
+}
+
+fn shared(lua: &Lua) -> SharedRef {
+    lua.app_data_ref::<SharedRef>()
+        .expect("luagpui runtime state missing")
+        .clone()
+}
+
+fn push(lua: &Lua, command: Command) {
+    shared(lua).borrow_mut().pending.push(command);
+}
+
+/// `gpui.api.open_window({ title?, width?, height?, render })` → window handle.
+///
+/// The window opens once control returns to gpui (right after the current Lua
+/// chunk or callback finishes). `render(win)` is called on every gpui render of
+/// the window and returns an element or a string.
+fn open_window(lua: &Lua, opts: Table) -> mlua::Result<WindowId> {
+    let mut title = "LuaGPUI".to_string();
+    let mut width = 800.0;
+    let mut height = 600.0;
+    let mut render = None;
+    for pair in opts.pairs::<String, Value>() {
+        let (key, value) = pair?;
+        match key.as_str() {
+            "title" => title = lua.unpack(value)?,
+            "width" => width = lua.unpack(value)?,
+            "height" => height = lua.unpack(value)?,
+            "render" => render = Some(lua.unpack::<Function>(value)?),
+            other => return Err(rt_err(format!("open_window: unknown option '{other}'"))),
+        }
+    }
+    let render =
+        render.ok_or_else(|| rt_err("open_window: opts.render (function) is required".into()))?;
+    let shared = shared(lua);
+    let mut shared = shared.borrow_mut();
+    let id = shared.alloc_window();
+    shared.pending.push(Command::OpenWindow(WindowSpec {
+        id,
+        title,
+        width,
+        height,
+        render,
+    }));
+    Ok(id)
+}
