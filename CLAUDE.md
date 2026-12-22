@@ -16,7 +16,7 @@ cargo run -p luagpui-cli -- examples/hello.lua
 ```
 
 Every example is covered by `cargo test` (`example_tests.rs`): it starts each
-`examples/*.lua`, `examples/app/init.lua`, `examples/reload/init.lua` and the Lua side of `examples/host-app`
+`examples/*.lua`, every app directory `examples/*/init.lua` and the Lua side of `examples/host-app`
 (with a stub `myapp` module) headless, renders, advances the clock 4 s, renders
 again, and fails on any reported Lua error, naming the example. New
 `examples/*.lua` files are found by glob. To opt one out, add
@@ -57,7 +57,7 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `example_tests.rs`: the one test that runs every example (see Commands).
   - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
-- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), `examples/reload/` one for hot reload, and `examples/files/` a complete app (a file browser). The example test does not run `examples/files/`: run it by hand.
+- `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), `examples/reload/` one for hot reload, and `examples/files/` a complete app (a file browser).
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 
 ## Conventions

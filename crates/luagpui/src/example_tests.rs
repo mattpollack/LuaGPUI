@@ -40,13 +40,18 @@ fn examples_dir() -> PathBuf {
 /// Every example to run: a display name and the host that starts it.
 fn discover() -> Vec<(String, Host)> {
     let dir = examples_dir();
+    // `examples/*.lua` plus every app directory `examples/*/init.lua`.
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "lua"))
+        .filter_map(|p| {
+            if p.extension().is_some_and(|e| e == "lua") {
+                Some(p)
+            } else {
+                Some(p.join("init.lua")).filter(|init| init.is_file())
+            }
+        })
         .collect();
-    files.push(dir.join("app/init.lua"));
-    files.push(dir.join("reload/init.lua"));
     files.sort();
     for (name, reason) in SKIP {
         assert!(!reason.is_empty(), "SKIP entry {name} needs a reason");
