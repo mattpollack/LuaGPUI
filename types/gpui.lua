@@ -18,6 +18,11 @@
 ---@field keymap gpui.keymap
 gpui = {}
 
+---The script's command-line arguments (the same as `arg[1..n]`), set by
+---`luagpui script.lua a b` or `Host::args`.
+---@type string[]
+gpui.argv = {}
+
 -- ===========================================================================
 -- Shared types
 -- ===========================================================================
@@ -3709,6 +3714,16 @@ function Timer:is_closing() end
 ---@field stderr (boolean|fun(err: string?, data: string?))?
 ---Milliseconds; then the process is killed and `code` is 124.
 ---@field timeout integer?
+---Called on the main thread, after the call returned, when the process can't
+---be started. Without it, `gpui.system` throws at the caller's line.
+---@field on_error fun(err: gpui.SystemError)?
+
+---Why a process could not be started.
+---@class gpui.SystemError
+---@field code "ENOENT"|"EACCES"|"ENOTDIR"|"EUNKNOWN"
+---@field message string
+---@field cmd string[]
+---@field cwd string? As passed in `opts.cwd`.
 
 ---A running process.
 ---@class gpui.SystemObj
@@ -3752,10 +3767,12 @@ function gpui.async.run(fn, ...) end
 ---@param ms integer
 function gpui.async.sleep(ms) end
 
----`gpui.system`, waiting for the exit.
+---`gpui.system`, waiting for the exit. A process that can't be started
+---returns `nil, err` instead of throwing.
 ---@param cmd string[]
 ---@param opts gpui.SystemOpts?
----@return gpui.SystemResult
+---@return gpui.SystemResult? result
+---@return gpui.SystemError? err
 function gpui.async.system(cmd, opts) end
 
 ---Calls `start(resume)` and waits until `resume(...)` is called, then returns

@@ -361,3 +361,23 @@ fn with_app_callback_can_call_back_into_lua() {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
 }
+
+#[test]
+fn host_args_become_arg_and_gpui_argv() {
+    let rt = Host::new()
+        .init("some/script.lua")
+        .args(["/tmp", "two words"])
+        .build()
+        .unwrap();
+    let (a0, a1, a2, n, v1, v2): (String, String, String, i64, String, String) = eval(
+        &rt,
+        "return arg[0], arg[1], arg[2], #arg, gpui.argv[1], gpui.argv[2]",
+    );
+    assert_eq!(a0, "some/script.lua");
+    assert_eq!((a1.as_str(), a2.as_str(), n), ("/tmp", "two words", 2));
+    assert_eq!((v1.as_str(), v2.as_str()), ("/tmp", "two words"));
+    // Without args: empty, and no arg[0] when there is no script.
+    let rt = Host::new().build().unwrap();
+    let (n, a0): (i64, Option<String>) = eval(&rt, "return #arg, arg[0]");
+    assert_eq!((n, a0), (0, None));
+}

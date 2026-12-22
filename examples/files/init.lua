@@ -1,5 +1,6 @@
 -- A two-pane file browser in plain Lua.
 --   luagpui examples/files/init.lua
+--   luagpui examples/files/init.lua /usr/share
 --   FILES_DIR=/usr/share luagpui examples/files/init.lua
 --
 -- j/k or up/down move, enter opens, backspace or - goes up, / filters,
@@ -17,7 +18,7 @@ local state = require("files.state")
 -- Reloading this file reuses the window (and its handle).
 local win = gpui.api.open_window({ title = "Files", width = 1040, height = 680, render = app.render })
 
-if state.start(win, os.getenv("FILES_DIR") or os.getenv("HOME") or "/") then
+if state.start(win, arg[1] or os.getenv("FILES_DIR") or os.getenv("HOME") or "/") then
   gpui.api.focus(win, "root")   -- first start only: a reload leaves the focus alone
 end
 
