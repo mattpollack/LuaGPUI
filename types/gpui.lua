@@ -3505,6 +3505,12 @@ function gpui.api.open_window(opts) end
 ---@param win gpui.WindowId
 function gpui.api.notify(win) end
 
+---Sets how much memory pictures of `gpui.ui.img` may keep, as decoded bytes (width × height × 4).
+---The default is 256 MB. Over the limit, the least recently used pictures that no window
+---drew in its last frame are freed (also on the GPU) and load again when shown again.
+---@param opts { max_bytes: integer? }
+function gpui.api.set_image_cache(opts) end
+
 ---Moves keyboard focus to the element with this id (it needs
 ---`focusable = true`), or away from any element without `id`. Takes effect
 ---before the next key, or if the element is new, with the next render.
@@ -3610,7 +3616,7 @@ function gpui.ui.text(content, opts) end
 ---@return gpui.Element
 function gpui.ui.img(opts) end
 
----An SVG icon.
+---An SVG icon. A changed file is read again when an element with it is built.
 ---@param opts gpui.SvgOpts
 ---@return gpui.Element
 function gpui.ui.svg(opts) end
