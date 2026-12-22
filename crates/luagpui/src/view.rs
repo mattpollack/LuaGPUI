@@ -530,7 +530,7 @@ impl Builder<'_> {
                 state.update(self.cx, |state, cx| {
                     state.configure(opts, focus, owners, cx)
                 });
-                let el = div().cursor_text().child(TextElement(state.clone()));
+                let el = input::container(opts, &state).child(TextElement(state.clone()));
                 let el = input::interactive(self.decorate(el, desc), &state);
                 self.finish_stateful(el, desc, id)
             }
