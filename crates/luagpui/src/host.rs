@@ -186,6 +186,7 @@ impl Host {
         let init = self.init_path();
         let watch = self.watch;
         let rt = self.build()?;
+        rt.read_system(cx);
         if let Some(init) = init
             && let Err(e) = rt.source(&init)
         {

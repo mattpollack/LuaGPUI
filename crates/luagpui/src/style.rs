@@ -24,7 +24,8 @@
 //! `.p_4()` (n × 0.25rem). Strings carry a unit: `"12px"`, `"1.5rem"`, `"50%"`,
 //! `"full"` (= 100%), `"auto"`.
 //!
-//! Colors: `0xRRGGBB` integers, or `"#RRGGBB"` / `"#RRGGBBAA"` strings.
+//! Colors: `0xRRGGBB` integers, `"#RRGGBB"` / `"#RRGGBBAA"` strings, or
+//! `"@name"`, a color of the theme. Those stay names here: see [`crate::theme`].
 //!
 //! All setters operate on gpui's `StyleRefinement`, so the same tables serve
 //! `div`, `img`, `svg` and the nested styles.
@@ -39,6 +40,7 @@
 //! `Prepared` styles. Tables can change, so it recognises them by their
 //! contents, compared in every frame, never by their identity.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -47,13 +49,14 @@ use std::sync::LazyLock;
 
 use gpui::{
     AbsoluteLength, DefiniteLength, FontWeight, Hsla, Length, Overflow, Refineable, SharedString,
-    StyleRefinement, Styled, px, relative, rems, rgba,
+    StyleRefinement, Styled, px, relative, rems,
 };
 use mlua::{Function, Lua, LuaString, Table, UserData, Value};
 use smallvec::SmallVec;
 
 use crate::api::located;
 use crate::text;
+use crate::theme::{self, Color, Palette};
 
 /// A parsed length, before it is converted to the gpui type a method wants.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,8 +165,7 @@ pub enum StyleOp {
     /// An index into [`FLAGS`], or after these into [`SCROLL_FLAGS`].
     Flag(u16),
     Length(u16, Len),
-    /// Color as 0xRRGGBBAA.
-    Color(u16, u32),
+    Color(u16, Color),
     Number(u16, f32),
     String(u16, SharedString),
     /// `hover = { ... }` and the like.
@@ -185,7 +187,8 @@ impl StyleOp {
     }
 
     pub fn color(name: &str, color: u32) -> Self {
-        Self::Color(position(COLORS.iter().map(|k| k.0), name), color)
+        let i = position(COLORS.iter().map(|k| k.0), name);
+        Self::Color(i, Color::Fixed(color))
     }
 
     pub fn number(name: &str, n: f32) -> Self {
@@ -242,12 +245,12 @@ impl StyleOp {
         }
     }
 
-    fn apply(&self, style: &mut StyleRefinement) {
+    fn apply(&self, style: &mut StyleRefinement, palette: &Palette) {
         let s = Target(style);
         let _ = match self {
             StyleOp::Flag(i) => flag(*i).1(s),
             StyleOp::Length(i, len) => LENGTHS[*i as usize].2(s, *len),
-            StyleOp::Color(i, color) => COLORS[*i as usize].1(s, rgba(*color).into()),
+            StyleOp::Color(i, color) => COLORS[*i as usize].1(s, color.resolve(palette)),
             StyleOp::Number(i, n) => NUMBERS[*i as usize].2(s, *n),
             StyleOp::String(i, text) => STRINGS[*i as usize].1(s, text.clone()),
             StyleOp::Nested(..) => s,
@@ -260,7 +263,7 @@ impl fmt::Debug for StyleOp {
         match self {
             StyleOp::Flag(i) => write!(f, "{}", flag(*i).0),
             StyleOp::Length(i, len) => write!(f, "{} = {len:?}", LENGTHS[*i as usize].0),
-            StyleOp::Color(i, color) => write!(f, "{} = {color:#010x}", COLORS[*i as usize].0),
+            StyleOp::Color(i, color) => write!(f, "{} = {color:x?}", COLORS[*i as usize].0),
             StyleOp::Number(i, n) => write!(f, "{} = {n}", NUMBERS[*i as usize].0),
             StyleOp::String(i, text) => write!(f, "{} = {text:?}", STRINGS[*i as usize].0),
             StyleOp::Nested(state, style) => write!(f, "{state:?} = {style:?}"),
@@ -269,12 +272,59 @@ impl fmt::Debug for StyleOp {
 }
 
 /// A style that `gpui.style` made: finished refinements instead of ops.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Prepared {
+    refinements: Refinements,
+    /// Whether there is a style for each [`State`].
+    states: [bool; 3],
+    scrolls: bool,
+}
+
+#[derive(Debug)]
+enum Refinements {
+    Fixed(Refined),
+    /// With colors of the theme: made again for each palette.
+    Themed {
+        style: Style,
+        /// With the [`Palette::version`] they are for.
+        latest: RefCell<Option<(u64, Refined)>>,
+    },
+}
+
+#[derive(Debug)]
+struct Refined {
     normal: StyleRefinement,
     /// By [`State`].
     states: [Option<Box<StyleRefinement>>; 3],
-    scrolls: bool,
+}
+
+impl Prepared {
+    fn refine(&self, state: Option<State>, style: &mut StyleRefinement, palette: &Palette) {
+        let apply = |refined: &Refined, style: &mut StyleRefinement| match state {
+            None => style.refine(&refined.normal),
+            Some(state) => {
+                if let Some(refinement) = &refined.states[state as usize] {
+                    style.refine(refinement);
+                }
+            }
+        };
+        match &self.refinements {
+            Refinements::Fixed(refined) => apply(refined, style),
+            Refinements::Themed {
+                style: source,
+                latest,
+            } => {
+                if let Some((version, refined)) = &*latest.borrow()
+                    && *version == palette.version
+                {
+                    return apply(refined, style);
+                }
+                let refined = source.refinements(palette);
+                apply(&refined, style);
+                *latest.borrow_mut() = Some((palette.version, refined));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -323,58 +373,84 @@ impl Style {
     pub fn has(&self, state: State) -> bool {
         self.0.iter().any(|layer| match layer {
             Layer::Ops(ops) => nested(ops, state).is_some(),
-            Layer::Prepared(style) => style.states[state as usize].is_some(),
+            Layer::Prepared(style) => style.states[state as usize],
         })
     }
 
     /// Applies the style, without those of the [`State`]s, to a gpui element.
-    pub fn apply<E: Styled>(&self, mut el: E) -> E {
+    pub fn apply<E: Styled>(&self, mut el: E, palette: &Palette) -> E {
         if !self.is_empty() {
-            self.refine(el.style());
+            self.refine(el.style(), palette);
         }
         el
     }
 
     /// Applies the style, without those of the [`State`]s.
-    pub fn refine(&self, style: &mut StyleRefinement) {
+    pub fn refine(&self, style: &mut StyleRefinement, palette: &Palette) {
         for layer in &self.0 {
             match layer {
-                Layer::Ops(ops) => ops.iter().for_each(|op| op.apply(style)),
-                Layer::Prepared(prepared) => style.refine(&prepared.normal),
+                Layer::Ops(ops) => ops.iter().for_each(|op| op.apply(style, palette)),
+                Layer::Prepared(prepared) => prepared.refine(None, style, palette),
             }
         }
     }
 
     /// `style` with the style for `state` applied. For gpui's `.hover(..)`,
     /// `.active(..)` and `.focus(..)`.
-    pub fn refined(&self, state: State, mut style: StyleRefinement) -> StyleRefinement {
+    pub fn refined(
+        &self,
+        state: State,
+        mut style: StyleRefinement,
+        palette: &Palette,
+    ) -> StyleRefinement {
         for layer in &self.0 {
             match layer {
                 Layer::Ops(ops) => {
                     if let Some(nested) = nested(ops, state) {
-                        nested.refine(&mut style);
+                        nested.refine(&mut style, palette);
                     }
                 }
-                Layer::Prepared(prepared) => {
-                    if let Some(refinement) = &prepared.states[state as usize] {
-                        style.refine(refinement);
-                    }
-                }
+                Layer::Prepared(prepared) => prepared.refine(Some(state), &mut style, palette),
             }
         }
         style
     }
 
-    fn prepare(&self) -> Prepared {
-        let mut normal = StyleRefinement::default();
-        self.refine(&mut normal);
-        Prepared {
-            normal,
-            states: STATES.map(|(_, state)| {
-                self.has(state)
-                    .then(|| Box::new(self.refined(state, StyleRefinement::default())))
+    /// Whether there is a color of the theme in it.
+    fn is_themed(&self) -> bool {
+        self.0.iter().any(|layer| match layer {
+            Layer::Ops(ops) => ops.iter().any(|op| match op {
+                StyleOp::Color(_, color) => matches!(color, Color::Theme(_)),
+                StyleOp::Nested(_, style) => style.is_themed(),
+                _ => false,
             }),
+            Layer::Prepared(style) => matches!(style.refinements, Refinements::Themed { .. }),
+        })
+    }
+
+    fn refinements(&self, palette: &Palette) -> Refined {
+        let mut normal = StyleRefinement::default();
+        self.refine(&mut normal, palette);
+        let states = STATES.map(|(_, state)| {
+            self.has(state)
+                .then(|| Box::new(self.refined(state, StyleRefinement::default(), palette)))
+        });
+        Refined { normal, states }
+    }
+
+    fn prepare(self) -> Prepared {
+        Prepared {
+            states: STATES.map(|(_, state)| self.has(state)),
             scrolls: self.scrolls(),
+            refinements: if self.is_themed() {
+                Refinements::Themed {
+                    style: self,
+                    latest: RefCell::default(),
+                }
+            } else {
+                // Without colors of the theme, any palette will do.
+                Refinements::Fixed(self.refinements(&Palette::default()))
+            },
         }
     }
 }
@@ -400,8 +476,8 @@ impl UserData for PreparedStyle {
 /// passes them the parsed style as a third argument, if it has it.
 pub(crate) fn wrap(lua: &Lua, div: Function, text: Function) -> mlua::Result<(Function, Function)> {
     // An error is not reported here: the element's constructor parses again.
-    let parse = lua.create_function(|_, style: Table| {
-        let style = parse_style(&Value::Table(style)).ok();
+    let parse = lua.create_function(|lua, style: Table| {
+        let style = parse_style(lua, &Value::Table(style)).ok();
         Ok(style.map(|style| PreparedStyle(Rc::new(style.prepare()))))
     })?;
     lua.load(include_str!("style.lua"))
@@ -414,7 +490,7 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
     gpui.set(
         "style",
         lua.create_function(|lua, style: Value| {
-            let style = parse_style(&style).map_err(|e| located(lua, e))?;
+            let style = parse_style(lua, &style).map_err(|e| located(lua, e))?;
             // Nothing to add to a finished style.
             if let [Layer::Prepared(prepared)] = &style.0[..] {
                 return Ok(PreparedStyle(prepared.clone()));
@@ -956,14 +1032,14 @@ static KEYS: LazyLock<HashMap<Box<[u8]>, Key, BuildHasherDefault<KeyHasher>>> =
 /// Parses a `style` option: a table, or what `gpui.style` returned. Checks
 /// every key and value, so mistakes are reported where the element is built,
 /// not at render time.
-pub fn parse_style(value: &Value) -> mlua::Result<Style> {
+pub fn parse_style(lua: &Lua, value: &Value) -> mlua::Result<Style> {
     let mut style = Style::default();
     let place = Place {
         path: "style",
         nested: false,
         depth: 0,
     };
-    if !add_layers(&mut style, value, place)? {
+    if !add_layers(lua, &mut style, value, place)? {
         return Err(err(format!(
             "style must be a table or a gpui.style, got {}",
             value.type_name()
@@ -987,7 +1063,7 @@ struct Place {
 const MAX_DEPTH: u32 = 32;
 
 /// Adds the layers of `value` to `style`; `false` if it isn't a style.
-fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bool> {
+fn add_layers(lua: &Lua, style: &mut Style, value: &Value, place: Place) -> mlua::Result<bool> {
     let Place { path, nested, .. } = place;
     match value {
         Value::Table(_) if place.depth > MAX_DEPTH => {
@@ -997,7 +1073,7 @@ fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bo
         }
         Value::Table(table) => {
             let mut items = SmallVec::<[(i64, Value); 2]>::new();
-            let ops = parse_ops(table, place, &mut items)?;
+            let ops = parse_ops(lua, table, place, &mut items)?;
             // The order of a table's traversal is unspecified.
             items.sort_by_key(|(i, _)| *i);
             let inner = Place {
@@ -1008,7 +1084,7 @@ fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bo
                 if matches!(item, Value::Boolean(false)) {
                     continue; // `cond and style`
                 }
-                if !add_layers(style, &item, inner)? {
+                if !add_layers(lua, style, &item, inner)? {
                     return Err(err(format!(
                         "{path}[{i}] must be a style table or a gpui.style, got {}",
                         item.type_name()
@@ -1023,7 +1099,7 @@ fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bo
             let Ok(prepared) = ud.borrow::<PreparedStyle>() else {
                 return Ok(false);
             };
-            if nested && let Some(i) = prepared.0.states.iter().position(Option::is_some) {
+            if nested && let Some(i) = prepared.0.states.iter().position(|has| *has) {
                 return Err(err(format!(
                     "a style with '{}' is not allowed inside {path}",
                     STATES[i].0
@@ -1038,6 +1114,7 @@ fn add_layers(style: &mut Style, value: &Value, place: Place) -> mlua::Result<bo
 
 /// Parses the keys of a style table. Its positional items go to `items`.
 fn parse_ops(
+    lua: &Lua,
     table: &Table,
     place: Place,
     items: &mut SmallVec<[(i64, Value); 2]>,
@@ -1048,7 +1125,7 @@ fn parse_ops(
         match key {
             Value::String(key) => {
                 let key = key.as_bytes();
-                ops.extend(parse_entry(&key, value, place)?);
+                ops.extend(parse_entry(lua, &key, value, place)?);
             }
             Value::Integer(i) => items.push((i, value)),
             key => {
@@ -1071,7 +1148,7 @@ fn parse_ops(
     Ok(ops)
 }
 
-fn parse_entry(key: &[u8], value: Value, place: Place) -> mlua::Result<Option<StyleOp>> {
+fn parse_entry(lua: &Lua, key: &[u8], value: Value, place: Place) -> mlua::Result<Option<StyleOp>> {
     let path = place.path;
     let name = || format!("{path}.{}", text::lossy(key));
     let Some(known) = KEYS.get(key) else {
@@ -1102,7 +1179,7 @@ fn parse_entry(key: &[u8], value: Value, place: Place) -> mlua::Result<Option<St
             StyleOp::Length(i, len)
         }
         Key::Color(i) => {
-            let color = parse_color(&value).map_err(|m| err(format!("{}: {m}", name())))?;
+            let color = parse_color(lua, &value).map_err(|m| err(format!("{}: {m}", name())))?;
             StyleOp::Color(i, color)
         }
         Key::Number(i) => {
@@ -1143,7 +1220,7 @@ fn parse_entry(key: &[u8], value: Value, place: Place) -> mlua::Result<Option<St
                 depth: place.depth + 1,
             };
             let mut inner = Style::default();
-            if !add_layers(&mut inner, &value, inside)? {
+            if !add_layers(lua, &mut inner, &value, inside)? {
                 return Err(err(format!(
                     "{} must be a style table, got {}",
                     inside.path,
@@ -1242,8 +1319,18 @@ pub fn parse_len(value: &Value) -> Result<Len, String> {
     }
 }
 
-/// Returns 0xRRGGBBAA.
-pub fn parse_color(value: &Value) -> Result<u32, String> {
+/// A color: `0xRRGGBB`, `"#RRGGBB[AA]"`, or `"@name"`, one of the theme.
+pub fn parse_color(lua: &Lua, value: &Value) -> Result<Color, String> {
+    if let Value::String(s) = value
+        && let Some(name) = s.as_bytes().strip_prefix(b"@")
+    {
+        return theme::lookup(lua, name);
+    }
+    parse_hex(value).map(Color::Fixed)
+}
+
+/// A color that isn't one of the theme. Returns 0xRRGGBBAA.
+pub(crate) fn parse_hex(value: &Value) -> Result<u32, String> {
     match value {
         Value::Integer(n) if (0..=0xFF_FF_FF).contains(n) => Ok(((*n as u32) << 8) | 0xFF),
         Value::Number(n) if n.fract() == 0.0 && (0.0..=16_777_215.0).contains(n) => {
@@ -1263,7 +1350,7 @@ pub fn parse_color(value: &Value) -> Result<u32, String> {
             }
         }
         other => Err(format!(
-            "expected a color (0xRRGGBB or \"#RRGGBB[AA]\"), got {}",
+            "expected a color (0xRRGGBB, \"#RRGGBB[AA]\" or \"@name\"), got {}",
             other.type_name()
         )),
     }

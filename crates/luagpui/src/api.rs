@@ -19,6 +19,7 @@
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
 //! gpui.style(style) -> style            a style parsed once, see crate::style
 //! gpui.store(initial) -> store          shared state, see crate::store
+//! gpui.theme.*                          light and dark, named colors, see crate::theme
 //! gpui.schedule(fn)                     run fn on the next main-loop turn
 //! gpui.defer_fn(fn, ms)                 run fn after ms milliseconds
 //! gpui.uv.new_timer(), gpui.system(...), gpui.async.*   see crate::async_api
@@ -95,12 +96,12 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         lua,
         lua.create_function(
             |lua, (opts, children, style): (Option<Table>, Value, Value)| {
-                element(lua, parse_div(opts, children, style))
+                element(lua, parse_div(lua, opts, children, style))
             },
         )?,
         lua.create_function(
             |lua, (content, opts, style): (Value, Option<Table>, Value)| {
-                element(lua, parse_text(content, opts, style))
+                element(lua, parse_text(lua, content, opts, style))
             },
         )?,
     )?;
@@ -109,7 +110,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     ui.set(
         "img",
         lua.create_function(|lua, opts: Table| {
-            let el = element(lua, parse_img(opts, script_root(lua).as_deref()))?;
+            let el = element(lua, parse_img(lua, opts, script_root(lua).as_deref()))?;
             if let Content::Img(img) = &el.0.content {
                 shared(lua).borrow_mut().images.note(&img.source);
             }
@@ -119,7 +120,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     ui.set(
         "svg",
         lua.create_function(|lua, opts: Table| {
-            element(lua, parse_svg(opts, script_root(lua).as_deref()))
+            element(lua, parse_svg(lua, opts, script_root(lua).as_deref()))
         })?,
     )?;
     crate::input::install(lua, &api, &ui)?;
@@ -146,6 +147,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     crate::component::install(lua, &gpui, run_in)?;
     crate::store::install(lua, &gpui)?;
     crate::style::install(lua, &gpui)?;
+    crate::theme::install(lua, &gpui)?;
     crate::fs::install(lua, &gpui)?;
     crate::clipboard::install(lua, &gpui)?;
     crate::dialog::install(lua, &gpui)?;

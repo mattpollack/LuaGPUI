@@ -7,14 +7,14 @@ local theme = require("files.theme")
 local M = {}
 
 local ICONS = {
-  directory = { "assets/folder.svg", "folder" },
-  image = { "assets/image.svg", "image" },
+  directory = { "assets/folder.svg", "@folder" },
+  image = { "assets/image.svg", "@image" },
 }
-local FILE_ICON = { "assets/file.svg", "file" }
+local FILE_ICON = { "assets/file.svg", "@file" }
 
 function M.icon(entry, size)
   local icon = ICONS[entry.kind] or FILE_ICON
-  return gpui.ui.svg({ path = icon[1], style = { size = size, flex_none = true, text_color = theme[icon[2]] } })
+  return gpui.ui.svg({ path = icon[1], style = { size = size, flex_none = true, text_color = icon[2] } })
 end
 
 --- The columns of a row, shared by the header and the entries.
@@ -34,7 +34,7 @@ local Row = gpui.component({
     local entry = props.entry
     local children = columns({
       M.icon(entry, "16px"),
-      gpui.ui.text(entry.label, { style = { truncate = true, text_color = theme.text } }),
+      gpui.ui.text(entry.label, { style = { truncate = true, text_color = "@text" } }),
       entry.link and gpui.ui.text("↗", { style = { flex_none = true } }),
     }, entry.kind == "directory" and "–" or fs.format_size(entry.size), fs.format_time(entry.mtime))
     return gpui.ui.div({
@@ -57,7 +57,7 @@ M.Listing = gpui.component({
       style = { size_full = true, flex = true, flex_col = true, relative = true },
     }, {
       gpui.ui.div({
-        style = { theme.header, px = 5, text_color = theme.muted },
+        style = { theme.header, px = 5, text_color = "@muted" },
       }, columns({ "Name" }, "Size", "Modified")),
       -- Always there, even when empty: state.lua scrolls it.
       gpui.ui.list({
@@ -68,7 +68,7 @@ M.Listing = gpui.component({
         end,
       }),
       #entries == 0 and gpui.ui.div({
-        style = { absolute = true, top = 16, left = 0, right = 0, text_center = true, text_color = theme.muted },
+        style = { absolute = true, top = 16, left = 0, right = 0, text_center = true, text_color = "@muted" },
       }, { props.message }),
     })
   end,

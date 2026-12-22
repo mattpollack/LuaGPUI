@@ -371,7 +371,7 @@ fn style_ops_set_the_gpui_style() {
              font_family = "Menlo", p_4 = true, rounded_tl_md = true }"#,
     );
     let mut s = StyleRefinement::default();
-    ops.refine(&mut s);
+    ops.refine(&mut s, &Default::default());
     assert_eq!(s.overflow.y, Some(Overflow::Scroll));
     assert_eq!(s.overflow.x, None);
     assert_eq!(s.opacity, Some(0.25));
@@ -453,7 +453,7 @@ fn hover_and_active_hold_nested_styles() {
     assert!(style_of("{ overflow_x_scroll = true }").needs_id());
     // hover/active ops never leak into the base style.
     let mut base = gpui::StyleRefinement::default();
-    ops.refine(&mut base);
+    ops.refine(&mut base, &Default::default());
     assert_eq!(base.opacity, None);
 
     let cases = [
@@ -495,7 +495,8 @@ fn text_element_from_string_and_runs() {
         el.0.content,
         Content::Text {
             text: "plain".into(),
-            highlights: vec![]
+            highlights: vec![],
+            themed: vec![],
         }
     );
 
@@ -510,7 +511,10 @@ fn text_element_from_string_and_runs() {
           { "plain" },
         })"##,
     );
-    let Content::Text { text, highlights } = &el.0.content else {
+    let Content::Text {
+        text, highlights, ..
+    } = &el.0.content
+    else {
         panic!("expected text content")
     };
     assert_eq!(text.as_ref(), "Hello, bold and slantedplain");

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
-    Styled, UniformList, UniformListScrollHandle, WeakEntity, div, px, rgb, uniform_list,
+    Styled, UniformList, UniformListScrollHandle, WeakEntity, div, px, uniform_list,
 };
 use mlua::{Function, Lua, Table, Value};
 
@@ -26,6 +26,7 @@ use crate::input::{check_window, push_app};
 use crate::runtime::{SharedRef, WindowId, report_error};
 use crate::style::{Style, parse_style};
 use crate::text::Id;
+use crate::theme::{Builtin, Palette};
 use crate::view::LuaView;
 
 type Key = (WindowId, String);
@@ -163,7 +164,7 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
 fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::List);
     let (mut count, mut render_item, mut item_style) = (None, None, Style::default());
-    parse_opts(&mut desc, Some(opts), |_, key, value| {
+    parse_opts(lua, &mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("count", Value::Integer(n)) if n >= 0 => count = Some(n as usize),
             // LuaJIT numbers are doubles, so a computed count may arrive as one.
@@ -175,7 +176,7 @@ fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
             ("item_height", value @ (Value::Integer(_) | Value::Number(_) | Value::String(_))) => {
                 let style = lua.create_table()?;
                 style.set("h", value)?;
-                item_style = parse_style(&Value::Table(style))
+                item_style = parse_style(lua, &Value::Table(style))
                     .map_err(|e| rt_err(format!("list: opts.item_height: {e}")))?;
             }
             (key @ ("count" | "render_item" | "item_height"), v) => {
@@ -210,10 +211,15 @@ pub(crate) struct Rows {
 
 impl Rows {
     /// Wraps the content of row `ix`, so that it fills the list's width.
-    pub(crate) fn wrap(&self, ix: usize, content: Option<AnyElement>) -> AnyElement {
+    pub(crate) fn wrap(
+        &self,
+        ix: usize,
+        content: Option<AnyElement>,
+        palette: &Palette,
+    ) -> AnyElement {
         let mut row = div();
         if !self.item_style.is_empty() {
-            row = self.item_style.apply(row.overflow_hidden());
+            row = self.item_style.apply(row.overflow_hidden(), palette);
         }
         // uniform_list would ask for all the rows if they had no height.
         row.w_full()
@@ -223,12 +229,12 @@ impl Rows {
             .into_any_element()
     }
 
-    pub(crate) fn error(&self, ix: usize, err: &mlua::Error) -> AnyElement {
+    pub(crate) fn error(&self, ix: usize, err: &mlua::Error, palette: &Palette) -> AnyElement {
         if !self.failed.replace(true) {
             report_error(&format!("render_item({}) of list {}", ix + 1, self.id), err);
         }
         div()
-            .text_color(rgb(0xff8080))
+            .text_color(palette.get(Builtin::Error))
             .child("Lua error (see stderr)")
             .into_any_element()
     }

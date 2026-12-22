@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. Apps follow the system's light or dark appearance with [named colors](#themes). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -57,6 +57,7 @@ cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on
 cargo run -p luagpui-cli -- examples/store.lua      # components that share a store
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
+cargo run -p luagpui-cli -- examples/theme.lua      # light and dark, and all named colors
 cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur, a multi-line input
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
@@ -69,7 +70,7 @@ cargo bench -p luagpui-bench                       # what Lua costs: see docs/pe
 
 **A complete app.** `examples/files/` is a file browser in plain Lua, laid out
 like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
-and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
+and `plugin/files.lua` (commands such as `:Cd`, `:Refresh` and `:Appearance`; press `:` to type
 one in the built-in [command line](#command-line-and-pickers), or `cmd-shift-p` for
 the palette). It lists directories with `gpui.fs` in a virtualized list, previews text
 and images, uses components for the panes and rows, and keeps its
@@ -119,6 +120,7 @@ straight away if the script and its plugins open no window.
 | `gpui.palette.setup(opts?)`, `.open(opts?)` | The command palette. |
 | `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.style(style) -> style` | A style that is checked and converted once, to share between elements. See [Shared styles](#shared-styles). |
+| `gpui.theme.*` | Light and dark, and colors with names. See [Themes](#themes). |
 | `gpui.store(initial?) -> store` | Shared state that re-renders what reads it. See [Shared state](#shared-state). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, `complete` (see [Command line and pickers](#command-line-and-pickers)), and `force` (default `true`; `false` makes redefining an error). |
@@ -126,7 +128,7 @@ straight away if the script and its plugins open no window.
 | `gpui.api.del_user_command(name)` | Removes a command. |
 | `gpui.api.get_commands() -> { [name] = { name, desc, complete } }` | The registered commands. |
 | `gpui.api.reload(module?)` | Reloads one module, or every loaded Lua file. See [Hot reload](#hot-reload). |
-| `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. Events: [`LuaReload`](#hot-reload) and the [window events](#windows) (`WinNew`, `WinClosed`, ...). |
+| `gpui.api.create_autocmd(event, opts) -> id` | Calls `opts.callback(ev)` on an event, with `ev = { id, event, data }`. `opts` also takes `desc`. A callback that returns `true` is removed. Events: [`LuaReload`](#hot-reload), [`ThemeChanged`](#themes) and the [window events](#windows) (`WinNew`, `WinClosed`, ...). |
 | `gpui.api.del_autocmd(id)` | Removes an autocmd. |
 | `gpui.g` | A table for your state, like `vim.g`. Hot reload never resets it. |
 | `gpui.keymap.set(context, keys, rhs, opts?)` | Binds keys. Also `gpui.keymap.del(context, keys)` and `gpui.keymap.list()`. See [Key bindings](#key-bindings). |
@@ -169,6 +171,7 @@ or tables `{ "text", ...highlight }`. The highlight keys are the fields of
 gpui's `HighlightStyle`: `color`, `background_color`, `font_weight`,
 `font_style` (`"normal"`, `"italic"`, `"oblique"`), `italic = true`,
 `underline` and `strikethrough` (`true`, or a color), `fade_out` (0 to 1).
+Colors are written as in styles.
 Text keys in the element's `style` (`text_color`, `text_size`, `font_family`,
 ...) are the defaults for every run.
 
@@ -226,7 +229,8 @@ documentation applies. `style` works the same on every element.
   `scrollbar_width` take only px or rem. `line_height = "150%"` is 1.5 times
   the font size.
 - Colors: `bg text_color border_color text_bg text_decoration_color` take
-  `0xRRGGBB`, `"#RRGGBB"` or `"#RRGGBBAA"`.
+  `0xRRGGBB`, `"#RRGGBB"` or `"#RRGGBBAA"`, or `"@name"` for a color of the
+  [theme](#themes).
 - Numbers: `opacity` (0 to 1), `flex_grow`, `flex_shrink`, `aspect_ratio`,
   `font_weight` (100 to 900, or `"thin"`, `"extra_light"`, `"light"`,
   `"normal"`, `"medium"`, `"semibold"`, `"bold"`, `"extra_bold"`, `"black"`),
@@ -397,10 +401,105 @@ of style tables, so a table in `render` that has the same keys and values as
 before isn't parsed again. A table that changed always gives the changed style.
 See [docs/perf.md](docs/perf.md).
 
-With [hot reload](#hot-reload), make styles in the file that has their colors
-(`examples/files/lua/files/theme.lua` does), and read them from that module in
-`render`. A style made in another file keeps the old colors until that file is
-loaded again too.
+With [hot reload](#hot-reload), a style made in another file keeps the old values
+until that file is loaded again too. So keep shared styles in the file that has
+their measures and colors, and read them from that module in `render`. Colors with
+names (see below) don't have this problem.
+
+## Themes
+
+Every color can be the name of a theme color, written `"@name"`:
+
+```lua
+gpui.ui.div({ style = { bg = "@surface", border_1 = true, border_color = "@border",
+                        hover = { bg = "@hover" } } }, {
+  gpui.ui.text({ "Status: ", { "ok", color = "@success" } }),
+})
+```
+
+The names have a light and a dark value. By default the app follows the system, also
+when it changes while the app runs. Whenever the appearance, the theme or a color
+changes, everything on screen changes with it: elements and styles made earlier, list
+rows, components with the same props and cached ones. You don't have to do anything.
+LuaGPUI's own [command line and pickers](#command-line-and-pickers) and its error
+messages use the same colors. An unknown name is an error at the line that uses it.
+
+| Name | For |
+| --- | --- |
+| `background` | The window. |
+| `surface` | What lies on it: panels, cards, menus. |
+| `border` | Lines around and between them. |
+| `text`, `muted` | Text, and less important text. |
+| `hover`, `selected` | A row or tab under the mouse, and the selected one. |
+| `control`, `control_hover`, `control_active` | Buttons and the like: at rest, under the mouse, pressed. |
+| `accent`, `accent_hover` | The main action, links, what is switched on. |
+| `on_accent` | Text on `accent`, `accent_hover`, `error`, `warning` or `success`. |
+| `focus` | The border of the element that has the focus. |
+| `text_selection` | Selected text. Half transparent. |
+| `error`, `warning`, `success` | Text and icons, or fills under `on_accent`. |
+| `error_surface` | Behind a longer `error` text. |
+
+*What goes on what:* `text` is readable on every surface, row and control. `muted` is
+on `background`, `surface`, `hover`, `selected` and `control`, and `accent`, `error`,
+`warning` and `success` on the same ones except `selected`. These pairs have the
+contrast of WCAG AA (4.5 to 1) in both appearances, and a test checks that. Your own
+values are not checked.
+
+**A window** has the `background` color, and `text` is the default color of text in it.
+An app that brings its own fixed colors should set both on its root element, and
+the appearance they are made for, so that the title bar and the pickers match:
+`gpui.theme.set_appearance("dark")`.
+
+| Function | |
+| --- | --- |
+| `gpui.theme.set_appearance(mode)` | `"light"`, `"dark"`, or `"system"` to follow the system (the default). On macOS the title bars and dialogs follow, too. |
+| `gpui.theme.get_appearance() -> shown, mode` | `shown` is `"light"` or `"dark"`. |
+| `gpui.theme.set_colors(colors)` | Changes colors of the default theme, or adds your own. |
+| `gpui.theme.get_color(name) -> string` | The value now: `"#rrggbb"`, or `"#rrggbbaa"` if it is transparent. |
+| `gpui.theme.get_colors() -> { [name] = value }` | All of them. |
+| `gpui.theme.define(name, { light = colors, dark = colors })` | Defines a theme, or replaces it. |
+| `gpui.theme.use(name)` | Shows it, like Neovim's `:colorscheme`. `"default"` goes back. |
+| `gpui.theme.current() -> name`, `gpui.theme.list() -> names` | |
+
+```lua
+gpui.theme.set_colors({
+  accent = 0x7c3aed,                               -- in light and dark
+  border = { dark = "#ffffff20" },                 -- only in dark
+  brand = { light = 0x005f87, dark = 0x87d7ff },   -- new: use it as "@brand"
+})
+gpui.theme.define("forest", {
+  light = { background = 0xeef4ec, accent = 0x2f6b34 },
+  dark = { background = 0x121a14, accent = 0x9ad6a0 },
+})
+gpui.theme.use("forest")
+```
+
+- *Names* consist of letters, digits, `_`, `-` and `.`, and are written without the
+  `@` here. A new color needs a value for both appearances. `false` gives a built-in color its old value back.
+- *A named theme builds on the default one*, with your changes: it only has
+  what differs, and goes first. So `set_colors` has no visible effect on a color that the
+  current theme sets. It can only set colors that exist, which catches misspelled
+  names: call `set_colors` for new ones first.
+- *Changes count at once*: `get_color` right after a change returns the new value.
+  The theme can't be changed while rendering.
+- *`get_color` in `render`* is never out of date, because every window and component
+  renders again after a change. A value stored outside of `render` stays what
+  it was. Prefer names.
+
+`ThemeChanged` fires after any of these changes, once if there were several in one callback:
+
+```lua
+gpui.api.create_autocmd("ThemeChanged", {
+  callback = function(ev) print(ev.data.appearance, ev.data.theme) end,   -- "dark"  "forest"
+})
+```
+
+After a [hot reload](#hot-reload), the calls in the reloaded file apply again. A color or
+theme that you delete from the file stays until the app restarts. To keep an
+appearance that the user chose, store it: `gpui.theme.set_appearance(gpui.g.appearance or "system")`.
+
+All Lua windows share one theme. In a Rust host, `set_appearance` also applies to the
+host's own windows, because gpui has one appearance per app.
 
 ## Components
 
@@ -777,7 +876,7 @@ takes the [element options](#events), and:
 | Option | |
 | --- | --- |
 | `value` | The text (a string or number), see below. |
-| `placeholder` | Shown, dimmed, while the input is empty. |
+| `placeholder` | Shown while the input is empty, in the theme's `muted` color, or if the text has a color of its own, in that one, dimmed. |
 | `on_change(ev)` | The user edited the text. `ev.value` is the new text. |
 | `on_submit(ev)` | Enter was pressed. `ev.value` is the text. Without this handler, enter goes to the ancestors' `on_key_down`. With `multiline`, it is cmd-enter (ctrl-enter outside macOS). |
 | `multiline` | `true`: the text can have more than one line, see below. |
@@ -992,7 +1091,7 @@ In a [coroutine](#async), wait for either one with `gpui.async.await`:
 local item = gpui.async.await(function(resume) gpui.ui.select(items, {}, resume) end)
 ```
 
-**All of them.** `win` defaults to the active window. A window shows one at a
+**All of them.** They have the colors of the [theme](#themes). `win` defaults to the active window. A window shows one at a
 time: opening another one cancels the first, as does closing the window. While
 one is open, it gets the mouse, and the keys it uses don't reach your bindings.
 When it closes, the focus goes back to the element that had it, unless the
@@ -1344,7 +1443,7 @@ scroll position. An input's text still changes if the new code passes another
 **Side effects.** A reloaded file repeats whatever it does while loading.
 Commands and key bindings (`gpui.keymap.set`) replace the ones of the same name
 or keys, and autocmds that the old version created while loading are removed. A
-command or binding that you delete from the file stays until the app restarts. Timers and processes are not stopped, so stop the old ones
+command, binding or theme color that you delete from the file stays until the app restarts. Timers and processes are not stopped, so stop the old ones
 yourself:
 
 ```lua
@@ -1510,6 +1609,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

@@ -29,7 +29,7 @@
 //! * **Autocmds** created by the old version of a file are removed.
 //!
 //! A file that fails to load changes nothing: its old module, components, user
-//! commands and key bindings are put back, what it queued is dropped, and the error is reported and shown over every window
+//! commands, key bindings and theme are put back, what it queued is dropped, and the error is reported and shown over every window
 //! until a reload succeeds. Failed files are tried again on every reload.
 
 use std::collections::HashMap;
@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
-    relative, rgb,
+    relative,
 };
 use mlua::{Function, Lua, Table, Value};
 
@@ -50,6 +50,7 @@ use crate::element::rt_err;
 use crate::keymap;
 use crate::overlay::without_traceback;
 use crate::runtime::{Command, Runtime, WindowId, print_err, report_error};
+use crate::theme::{self, Builtin, Palette};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -261,7 +262,7 @@ pub(crate) fn window_handle(lua: &Lua, id: Option<String>) -> WindowId {
 /// Puts the last reload's error, if any, over a window's content. The old
 /// code still runs underneath, and most of it stays visible: a long message
 /// loses its end, not its start.
-pub(crate) fn with_error(lua: &Lua, content: AnyElement) -> AnyElement {
+pub(crate) fn with_error(lua: &Lua, content: AnyElement, palette: &Palette) -> AnyElement {
     let Some(error) = state(lua, |s| s.error.clone()) else {
         return content;
     };
@@ -280,8 +281,8 @@ pub(crate) fn with_error(lua: &Lua, content: AnyElement) -> AnyElement {
                 .p_3()
                 .text_sm()
                 .debug_selector(|| "reload-error".into())
-                .bg(rgb(0x2b0d0d))
-                .text_color(rgb(0xff8080))
+                .bg(palette.get(Builtin::ErrorSurface))
+                .text_color(palette.get(Builtin::Error))
                 .child("Lua reload error, still running the old code (see stderr):")
                 .child(error),
         )
@@ -521,8 +522,8 @@ impl Runtime {
         autocmd::settle(&self.lua, &file.path, mark, failed);
     }
 
-    /// Runs `load`. If it fails, undoes its user commands, key bindings and
-    /// component definitions, and drops what it queued. The outer error is about undoing, not `load`'s.
+    /// Runs `load`. If it fails, undoes its user commands, key bindings, theme
+    /// changes and component definitions, and drops what it queued. The outer error is about undoing, not `load`'s.
     fn load_or_undo(
         &self,
         load: impl FnOnce() -> mlua::Result<()>,
@@ -538,11 +539,13 @@ impl Runtime {
         let commands = command::snapshot(&self.lua)?;
         let keymaps = keymap::snapshot(&self.lua)?;
         let components = component::snapshot(&self.lua);
+        let theme = theme::snapshot(&self.lua);
         let result = load();
         if result.is_err() {
             command::restore(&self.lua, commands)?;
             keymap::restore(&self.lua, keymaps)?;
             component::restore(&self.lua, components);
+            theme::restore(&self.lua, theme);
             let dropped = self.shared.borrow_mut().pending.split_off(queued);
             // The keymap queues this once until it runs, so losing it would
             // stop every later sync.

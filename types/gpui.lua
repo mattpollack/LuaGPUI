@@ -5,8 +5,8 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.keymap,
--- gpui.cmdline and gpui.palette are checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.theme,
+-- gpui.keymap, gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -17,6 +17,7 @@
 ---@field fs gpui.fs
 ---@field clipboard gpui.clipboard
 ---@field dialog gpui.dialog
+---@field theme gpui.theme
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
@@ -39,8 +40,12 @@ gpui.argv = {}
 ---borders, `text_size` and `scrollbar_width` take only px or rem.
 ---@alias gpui.Length number|string
 
----A color: `0xRRGGBB`, `"#RRGGBB"` or `"#RRGGBBAA"`.
----@alias gpui.Color integer|string
+---The built-in colors of the theme. `gpui.theme.set_colors` can add more.
+---@alias gpui.ThemeColor "@background"|"@surface"|"@border"|"@text"|"@muted"|"@hover"|"@selected"|"@control"|"@control_hover"|"@control_active"|"@accent"|"@accent_hover"|"@on_accent"|"@focus"|"@text_selection"|"@error"|"@error_surface"|"@warning"|"@success"
+
+---A color: `0xRRGGBB`, `"#RRGGBB"`, `"#RRGGBBAA"`, or `"@name"`, a color of the
+---theme (`"@accent"`), which follows the theme when it changes.
+---@alias gpui.Color integer|string|gpui.ThemeColor
 
 ---100 to 900, or a name.
 ---@alias gpui.FontWeight number|"thin"|"extra_light"|"light"|"normal"|"medium"|"semibold"|"bold"|"extra_bold"|"black"
@@ -3375,7 +3380,7 @@ function BubblingEvent:stop_propagation() end
 ---@class gpui.AutocmdEvent
 ---@field id integer The autocmd's id.
 ---@field event string
----@field data table What it has depends on the event: `gpui.LuaReloadData` or `gpui.WinEventData`.
+---@field data table What it has depends on the event: `gpui.LuaReloadData`, `gpui.ThemeChangedData` or `gpui.WinEventData`.
 
 ---`ev.data` of the `LuaReload` event: what was reloaded.
 ---@class gpui.LuaReloadData
@@ -3397,6 +3402,15 @@ function BubblingEvent:stop_propagation() end
 ---Passed to the callback of a `Win...` autocmd.
 ---@class gpui.WinEvent: gpui.AutocmdEvent
 ---@field data gpui.WinEventData
+
+---`ev.data` of the `ThemeChanged` event: what is shown now.
+---@class gpui.ThemeChangedData
+---@field appearance "light"|"dark"
+---@field theme string The theme's name.
+
+---Passed to the callback of a `ThemeChanged` autocmd.
+---@class gpui.ThemeChangedEvent: gpui.AutocmdEvent
+---@field data gpui.ThemeChangedData
 
 -- ===========================================================================
 -- Elements
@@ -3692,10 +3706,11 @@ function gpui.api.reload(module) end
 
 ---Runs a callback on an event. An autocmd created while a file loads is
 ---removed when that file is reloaded.
----@param event "LuaReload"|"WinNew"|"WinClosed"|"WinEnter"|"WinLeave"|"WinMoved"|"WinResized"
+---@param event "LuaReload"|"ThemeChanged"|"WinNew"|"WinClosed"|"WinEnter"|"WinLeave"|"WinMoved"|"WinResized"
 ---@param opts gpui.AutocmdOpts
 ---@return integer id
 ---@overload fun(event: "LuaReload", opts: { callback: (fun(ev: gpui.LuaReloadEvent): boolean?), desc: string? }): integer
+---@overload fun(event: "ThemeChanged", opts: { callback: (fun(ev: gpui.ThemeChangedEvent): boolean?), desc: string? }): integer
 ---@overload fun(event: "WinNew"|"WinClosed"|"WinEnter"|"WinLeave"|"WinMoved"|"WinResized", opts: { callback: (fun(ev: gpui.WinEvent): boolean?), desc: string? }): integer
 function gpui.api.create_autocmd(event, opts) end
 
@@ -4370,6 +4385,70 @@ function gpui.api.open_path(path) end
 ---@return true? ok
 ---@return gpui.fs.Error? err If the path doesn't exist.
 function gpui.api.reveal_path(path) end
+
+-- ===========================================================================
+-- gpui.theme
+-- ===========================================================================
+
+---A color with a value: not the name of another one.
+---@alias gpui.ColorValue integer|string
+
+---One value for both appearances, or one for each. `false` resets a built-in color.
+---@alias gpui.ColorPair gpui.ColorValue|{ light: gpui.ColorValue?, dark: gpui.ColorValue? }|false
+
+---@class gpui.ThemeSpec
+---@field light table<string, gpui.ColorValue>? By name, without the `@`.
+---@field dark table<string, gpui.ColorValue>?
+
+---Light and dark, and the colors that styles call by name (`"@accent"`). After a
+---change everything on screen shows the new colors, and `ThemeChanged` fires. The
+---theme can't be changed while rendering.
+---@class gpui.theme
+gpui.theme = {}
+
+---Forces an appearance, or follows the system's again (`"system"`, the default).
+---On macOS the title bars follow, too.
+---@param mode "light"|"dark"|"system"
+function gpui.theme.set_appearance(mode) end
+
+---What is shown now, and what `set_appearance` was called with.
+---@return "light"|"dark" shown
+---@return "light"|"dark"|"system" mode
+function gpui.theme.get_appearance() end
+
+---Changes colors of the default theme, or adds new ones, which need a value for
+---both appearances: `set_colors({ accent = 0x7c3aed, brand = { light = 0x005f87,
+---dark = 0x87d7ff } })`. A named theme that sets the same color goes first.
+---@param colors table<string, gpui.ColorPair> By name, without the `@`.
+function gpui.theme.set_colors(colors) end
+
+---The value of a color now, as `"#rrggbb"` or `"#rrggbbaa"`. In `render`, it is
+---never out of date.
+---@param name string With or without the `@`.
+---@return string
+function gpui.theme.get_color(name) end
+
+---Every color and its value now.
+---@return table<string, string>
+function gpui.theme.get_colors() end
+
+---Defines a theme, or replaces it. Colors it leaves out are those of the default
+---theme. An unknown one is an error: add it with `set_colors` first.
+---@param name string
+---@param spec gpui.ThemeSpec
+function gpui.theme.define(name, spec) end
+
+---Shows a theme: one that was defined, or `"default"`.
+---@param name string
+function gpui.theme.use(name) end
+
+---The name of the theme that is shown.
+---@return string
+function gpui.theme.current() end
+
+---The names of all themes, `"default"` first.
+---@return string[]
+function gpui.theme.list() end
 
 -- ===========================================================================
 -- gpui.keymap

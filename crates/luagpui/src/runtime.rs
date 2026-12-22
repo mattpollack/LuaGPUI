@@ -95,6 +95,8 @@ pub(crate) struct Shared {
     pub overlays: crate::overlay::Overlays,
     /// What Lua can ask about the open windows.
     pub wins: crate::window::Wins,
+    /// The colors that have names.
+    pub theme: crate::theme::Theme,
 }
 
 impl Shared {
@@ -184,6 +186,7 @@ impl Runtime {
     /// Runs a Lua file, then executes what it queued. The commands queued
     /// before an error still run.
     pub fn exec_file(&self, path: &Path, cx: &mut App) -> mlua::Result<()> {
+        self.read_system(cx);
         let result = self.source(path);
         self.flush(cx);
         result
@@ -191,6 +194,7 @@ impl Runtime {
 
     /// Runs a chunk of Lua source, then executes what it queued.
     pub fn exec_lua(&self, chunk: &str, cx: &mut App) -> mlua::Result<()> {
+        self.read_system(cx);
         let result = self.lua.load(chunk).set_name("=exec_lua").exec();
         self.flush(cx);
         result
@@ -402,6 +406,7 @@ impl Runtime {
             let spec = rt.shared.borrow_mut().opening.remove(&id);
             let spec = spec.expect("the spec of an opening window");
             window.set_window_title(&spec.title);
+            crate::theme::follow(&rt, window);
             let view = cx.new(|cx| {
                 crate::focus::tab_navigation(window, cx);
                 crate::window::opened(&rt, id, spec.title, spec.options, window, cx);

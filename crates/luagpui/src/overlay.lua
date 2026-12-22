@@ -14,10 +14,6 @@
 
 local gpui, host = ...
 
-local THEME = {
-  bg = 0x1e1e2e, border = 0x45475a, selected = 0x3b4261, hover = 0x313244,
-  text = 0xcdd6f4, muted = 0x9399b2, error = 0xf38ba8,
-}
 local ROW = 28            -- px
 local MAX_MENU, MAX_ROWS = 8, 10
 local MAX_HISTORY = 200
@@ -73,8 +69,8 @@ end
 --- A click outside of the panel cancels; one inside must not get there.
 local function backdrop(style, cancel, panel_style, children)
   style.size_full, style.flex, style.flex_col = true, true, true
-  style.text_sm, style.text_color = true, THEME.text
-  panel_style.flex, panel_style.flex_col, panel_style.bg = true, true, THEME.bg
+  style.text_sm, style.text_color = true, "@text"
+  panel_style.flex, panel_style.flex_col, panel_style.bg = true, true, "@surface"
   return gpui.ui.div({ style = style, on_mouse_down = cancel }, {
     gpui.ui.div({
       style = panel_style,
@@ -92,7 +88,7 @@ end
 
 local function error_line(message)
   return message and gpui.ui.div({
-    style = { flex_none = true, px = 3, py = 1.5, text_color = THEME.error },
+    style = { flex_none = true, px = 3, py = 1.5, text_color = "@error" },
   }, { message })
 end
 
@@ -106,18 +102,18 @@ local Line = gpui.component({
     local s = props.store
     local menu, index = s.menu, s.index
     return backdrop({ justify_end = true }, props.cancel,
-      { w_full = true, max_h = "80%", border_t_1 = true, border_color = THEME.border }, {
+      { w_full = true, max_h = "80%", border_t_1 = true, border_color = "@border" }, {
       menu and rows(MENU, #menu, MAX_MENU, function(i)
         return gpui.ui.div({
           style = { size_full = true, flex = true, items_center = true, px = 3, cursor_pointer = true,
-                    bg = i == index and THEME.selected or nil,
-                    hover = i ~= index and { bg = THEME.hover } or nil },
+                    bg = i == index and "@selected" or nil,
+                    hover = i ~= index and { bg = "@hover" } or nil },
           on_click = function() props.pick(i) end,
         }, { gpui.ui.text(menu[i], { style = { truncate = true } }) })
       end),
       error_line(s.error),
       gpui.ui.div({ style = { flex_none = true, flex = true, items_center = true, gap = 1, px = 3, py = 1.5 } }, {
-        gpui.ui.text(props.prefix, { style = { flex_none = true, text_color = THEME.muted } }),
+        gpui.ui.text(props.prefix, { style = { flex_none = true, text_color = "@muted" } }),
         gpui.ui.input({ id = LINE, value = s.text, on_change = props.on_change,
                         style = { flex_1 = true, min_w = 0 } }),
       }),
@@ -407,8 +403,8 @@ local Select = gpui.component({
     local found, index = s.found, s.index
     return backdrop({ items_center = true, pt = 16 }, props.cancel,
       { w = 140, max_w = "90%", max_h = "80%", rounded_lg = true, border_1 = true,
-        border_color = THEME.border, shadow_lg = true, overflow_hidden = true }, {
-      gpui.ui.div({ style = { flex_none = true, px = 3, py = 2, border_b_1 = true, border_color = THEME.border } }, {
+        border_color = "@border", shadow_lg = true, overflow_hidden = true }, {
+      gpui.ui.div({ style = { flex_none = true, px = 3, py = 2, border_b_1 = true, border_color = "@border" } }, {
         gpui.ui.input({ id = FILTER, placeholder = props.prompt, on_change = props.on_change,
                         style = { w_full = true } }),
       }),
@@ -416,17 +412,17 @@ local Select = gpui.component({
         local label = labels[found[i]]
         return gpui.ui.div({
           style = { size_full = true, flex = true, items_center = true, gap = 3, px = 3, cursor_pointer = true,
-                    bg = i == index and THEME.selected or nil,
-                    hover = i ~= index and { bg = THEME.hover } or nil },
+                    bg = i == index and "@selected" or nil,
+                    hover = i ~= index and { bg = "@hover" } or nil },
           on_click = function() props.choose(i) end,
         }, {
           gpui.ui.text(label.text, { style = { truncate = true } }),
-          gpui.ui.text(label.desc, { style = { flex_1 = true, min_w = 0, truncate = true, text_color = THEME.muted } }),
-          label.hint and gpui.ui.text(label.hint, { style = { flex_none = true, text_xs = true, text_color = THEME.muted } }),
+          gpui.ui.text(label.desc, { style = { flex_1 = true, min_w = 0, truncate = true, text_color = "@muted" } }),
+          label.hint and gpui.ui.text(label.hint, { style = { flex_none = true, text_xs = true, text_color = "@muted" } }),
         })
       -- Keeps the last row, which may be selected, off the rounded corners.
       end, #found > 0 and 1 or nil),
-      #found == 0 and gpui.ui.div({ style = { flex_none = true, px = 3, py = 1.5, text_color = THEME.muted } },
+      #found == 0 and gpui.ui.div({ style = { flex_none = true, px = 3, py = 1.5, text_color = "@muted" } },
         { "No matches" }),
     })
   end,

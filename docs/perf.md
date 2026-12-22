@@ -141,6 +141,29 @@ the pane.
   17,352k instructions, against 17,152k in the table above, about the 1% that runs
   differ by.
 
+### Theme colors (T-031)
+
+A color like `"@accent"` stays a name in the element and becomes a value when the
+view is converted to gpui elements. Thousands of instructions, one run each on a
+busy machine; "before" is bdb0c50, measured in the same session. "Theme colors"
+is the same tree with every color replaced by a name (`lua_themed`,
+`lua_themed_prestyled`):
+
+| | before | after | after, theme colors |
+| --- | ---: | ---: | ---: |
+| `frame/lua/1000` | 17,414 | 17,375 | 17,458 |
+| `frame/lua_prestyled/1000` | 15,566 | 15,551 | 15,567 |
+| `frame/lua_kept/1000` | 8,786 | 8,826 | |
+| `lua_tree/1000` | 8,457 | 8,538 | 8,561 |
+| `list/lua` | 4,972 | 4,736 | |
+| `div` with 7 style keys (x1,000) | 8,119 | 8,275 | |
+
+The 1,000-node frames differ by less than the 1% that runs differ by, with names or
+without. (The list came out 5% cheaper, which nothing in the change explains.) Building a `div` with a plain style table may have become up to 2% more
+expensive. The number of allocations is the same. A remembered style with names
+keeps its finished `StyleRefinement`s until the theme changes, so only the first
+frame after a change makes them again.
+
 ## Top costs
 
 From `sample` on `frame/lua/1000` (shares of the main thread's time):

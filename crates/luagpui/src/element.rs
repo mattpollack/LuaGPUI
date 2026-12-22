@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{FontStyle, FontWeight, HighlightStyle, KeyContext, SharedString, StrikethroughStyle};
+use gpui::{
+    FontStyle, FontWeight, HighlightStyle, Hsla, KeyContext, SharedString, StrikethroughStyle,
+};
 use gpui::{UnderlineStyle, WeakEntity, px, rgba};
 use mlua::{AnyUserData, Function, Lua, LuaString, Table, UserData, Value};
 use smallvec::SmallVec;
@@ -20,6 +22,7 @@ use crate::input::InputOpts;
 use crate::list::ListOpts;
 use crate::style::{Style, parse_color, parse_style};
 use crate::text;
+use crate::theme::{Color, ColorId, Slot, ThemedRun};
 use crate::view::LuaView;
 
 /// What kind of gpui element a description stands for.
@@ -117,6 +120,8 @@ pub enum Content {
     Text {
         text: SharedString,
         highlights: Vec<(Range<usize>, HighlightStyle)>,
+        /// The colors of the theme in `highlights`.
+        themed: Vec<ThemedRun>,
     },
     Img(ImgOpts),
     Svg {
@@ -230,9 +235,9 @@ impl ElementDesc {
         }
     }
 
-    fn set_style(&mut self, style: &Value) -> mlua::Result<()> {
+    fn set_style(&mut self, lua: &Lua, style: &Value) -> mlua::Result<()> {
         if !style.is_nil() {
-            self.style = parse_style(style)?;
+            self.style = parse_style(lua, style)?;
         }
         Ok(())
     }
@@ -242,6 +247,7 @@ impl ElementDesc {
 /// `tab_index`, `tab_stop`, `key_context` and the event handlers) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
 pub(crate) fn parse_opts(
+    lua: &Lua,
     desc: &mut ElementDesc,
     opts: Option<Table>,
     mut extra: impl FnMut(&mut ElementDesc, &str, Value) -> mlua::Result<bool>,
@@ -263,7 +269,9 @@ pub(crate) fn parse_opts(
             ("style", _) if !desc.style.is_empty() => {} // passed separately
             ("id", Value::String(s)) => desc.id = Some(text::id(&s)),
             ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
-            ("style", v @ (Value::Table(_) | Value::UserData(_))) => desc.style = parse_style(&v)?,
+            ("style", v @ (Value::Table(_) | Value::UserData(_))) => {
+                desc.style = parse_style(lua, &v)?;
+            }
             ("on_click", Value::Function(f)) => desc.on_click = Some(f),
             ("focusable", Value::Boolean(b)) => focusable = Some(b),
             ("tab_index", Value::Integer(n)) => tab_index = Some(n as isize),
@@ -340,10 +348,15 @@ fn parse_key_context(source: &str) -> Result<KeyContext, String> {
 ///   skipped so `cond and gpui.ui.div(...)` works), or a single element/string.
 /// * `style`: what `gpui.style` returns, in place of `opts.style`, or nil. From
 ///   `style.lua`.
-pub fn parse_div(opts: Option<Table>, children: Value, style: Value) -> mlua::Result<ElementDesc> {
+pub fn parse_div(
+    lua: &Lua,
+    opts: Option<Table>,
+    children: Value,
+    style: Value,
+) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Div);
-    desc.set_style(&style)?;
-    parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
+    desc.set_style(lua, &style)?;
+    parse_opts(lua, &mut desc, opts, |_, _, _| Ok(false))?;
     desc.children = parse_children(children)?;
     Ok(desc)
 }
@@ -357,12 +370,17 @@ pub fn parse_div(opts: Option<Table>, children: Value, style: Value) -> mlua::Re
 /// * `opts`: `{ id?, style?, on_click? }`; the style applies to the whole text
 ///   and its text keys (`text_color`, `text_size`, ...) are the runs' defaults.
 /// * `style`: as for [`parse_div`].
-pub fn parse_text(content: Value, opts: Option<Table>, style: Value) -> mlua::Result<ElementDesc> {
+pub fn parse_text(
+    lua: &Lua,
+    content: Value,
+    opts: Option<Table>,
+    style: Value,
+) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Text);
-    desc.set_style(&style)?;
-    parse_opts(&mut desc, opts, |_, _, _| Ok(false))?;
+    desc.set_style(lua, &style)?;
+    parse_opts(lua, &mut desc, opts, |_, _, _| Ok(false))?;
     let mut text = String::new();
-    let mut highlights = Vec::new();
+    let (mut highlights, mut themed) = (Vec::new(), Vec::new());
     match content {
         Value::String(s) => text.push_str(&s.to_string_lossy()),
         Value::Integer(n) => text.push_str(&n.to_string()),
@@ -371,11 +389,14 @@ pub fn parse_text(content: Value, opts: Option<Table>, style: Value) -> mlua::Re
             for i in 1..=runs.raw_len() {
                 let run: Value = runs.raw_get(i)?;
                 let start = text.len();
-                let style = parse_run(run, &mut text)
+                let mut colors = SmallVec::new();
+                let style = parse_run(lua, run, &mut text, &mut colors)
                     .map_err(|m| rt_err(format!("text: run #{i}: {m}")))?;
                 if let Some(style) = style
                     && text.len() > start
                 {
+                    let i = highlights.len();
+                    themed.extend(colors.into_iter().map(|(slot, id)| (i, slot, id)));
                     highlights.push((start..text.len(), style));
                 }
             }
@@ -390,12 +411,19 @@ pub fn parse_text(content: Value, opts: Option<Table>, style: Value) -> mlua::Re
     desc.content = Content::Text {
         text: text.into(),
         highlights,
+        themed,
     };
     Ok(desc)
 }
 
-/// Appends one run's text; returns its highlight, if it has any styling.
-fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, String> {
+/// Appends one run's text; returns its highlight, if it has any styling. Its
+/// colors of the theme go to `themed`.
+fn parse_run(
+    lua: &Lua,
+    run: Value,
+    text: &mut String,
+    themed: &mut SmallVec<[(Slot, ColorId); 4]>,
+) -> Result<Option<HighlightStyle>, String> {
     let table = match run {
         Value::Nil | Value::Boolean(false) => return Ok(None),
         Value::String(s) => {
@@ -437,15 +465,22 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
             Value::String(s) => s.to_string_lossy(),
             other => return Err(format!("unexpected run key {other:?}")),
         };
-        let color = |v: &Value| {
-            parse_color(v)
-                .map(|c| rgba(c).into())
-                .map_err(|m| format!("{key}: {m}"))
+        let mut color = |slot, v: &Value| {
+            let color = parse_color(lua, v).map_err(|m| format!("{key}: {m}"))?;
+            Ok::<Hsla, String>(match color {
+                Color::Fixed(color) => rgba(color).into(),
+                Color::Theme(id) => {
+                    themed.push((slot, id));
+                    Hsla::default() // until it is drawn
+                }
+            })
         };
         match (key.as_str(), &value) {
             (_, Value::Nil) => {}
-            ("color", v) => style.color = Some(color(v)?),
-            ("background_color", v) => style.background_color = Some(color(v)?),
+            ("color", v) => style.color = Some(color(Slot::Text, v)?),
+            ("background_color", v) => {
+                style.background_color = Some(color(Slot::Background, v)?);
+            }
             ("font_weight", v) => {
                 let w = crate::style::parse_font_weight(v).map_err(|m| format!("{key}: {m}"))?;
                 style.font_weight = Some(FontWeight(w));
@@ -475,7 +510,7 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
                     thickness: px(1.),
                     color: match v {
                         Value::Boolean(true) => None,
-                        v => Some(color(v)?),
+                        v => Some(color(Slot::Underline, v)?),
                     },
                     wavy: false,
                 })
@@ -485,7 +520,7 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
                     thickness: px(1.),
                     color: match v {
                         Value::Boolean(true) => None,
-                        v => Some(color(v)?),
+                        v => Some(color(Slot::Strikethrough, v)?),
                     },
                 })
             }
@@ -523,13 +558,13 @@ fn parse_run(run: Value, text: &mut String) -> Result<Option<HighlightStyle>, St
 /// resolved against `root` (the script's directory). A file that is missing or
 /// can't be decoded is not an error here: the view finds out when it loads the
 /// image (see [`crate::image`]).
-pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
+pub fn parse_img(lua: &Lua, opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Img);
     let mut src = None;
     let mut object_fit = None;
     let mut grayscale = false;
     let (mut fallback, mut loading, mut on_error) = (None, None, None);
-    parse_opts(&mut desc, Some(opts), |_, key, value| {
+    parse_opts(lua, &mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("src", Value::String(s)) => src = Some(s),
             ("object_fit", Value::String(s)) => {
@@ -587,10 +622,10 @@ pub fn parse_img(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> 
 /// `gpui.ui.svg({ path, style?, id?, on_click? })`. A relative `path` is
 /// resolved against `root` (the script's directory). The icon is drawn in
 /// the element's `text_color` and needs a size (`size`, `w`/`h`).
-pub fn parse_svg(opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
+pub fn parse_svg(lua: &Lua, opts: Table, root: Option<&Path>) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Svg);
     let mut path = None;
-    parse_opts(&mut desc, Some(opts), |_, key, value| {
+    parse_opts(lua, &mut desc, Some(opts), |_, key, value| {
         match (key, value) {
             ("path", Value::String(s)) => {
                 let p = resolve(root, &s);

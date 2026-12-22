@@ -24,11 +24,11 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, Styled, Task,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px, relative,
-    rgba, size,
+    size,
 };
 use mlua::{Function, Lua, Table, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -39,10 +39,10 @@ use crate::history::{self, Change, History};
 use crate::runtime::{Command, Runtime, SharedRef, WindowId, report_error};
 use crate::text::{self, Id};
 use crate::text_layout::TextLayout;
+use crate::theme::{Builtin, Palette};
 use crate::view::{Owners, handle_event};
 
 const CURSOR_WIDTH: Pixels = px(2.);
-const SELECTION: u32 = 0x3b82f666;
 /// How wide a selected line break is drawn.
 const LINE_BREAK: Pixels = px(5.);
 /// The cursor is on, then off, for this long.
@@ -86,7 +86,7 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
     ui.set(
         "input",
         lua.create_function(|lua, opts: Option<Table>| {
-            let desc = parse_input(opts).map_err(|e| located(lua, e))?;
+            let desc = parse_input(lua, opts).map_err(|e| located(lua, e))?;
             Ok(LuaElement::new(lua, desc))
         })?,
     )?;
@@ -191,10 +191,10 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
 }
 
 /// `gpui.ui.input({ value?, placeholder?, on_change?, on_submit?, multiline?, rows?, ... })`.
-fn parse_input(opts: Option<Table>) -> mlua::Result<ElementDesc> {
+fn parse_input(lua: &Lua, opts: Option<Table>) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::Input);
     let mut input = InputOpts::default();
-    parse_opts(&mut desc, opts, |_, key, value| {
+    parse_opts(lua, &mut desc, opts, |_, key, value| {
         match (key, value) {
             ("value", Value::String(s)) => input.value = Some(s.to_string_lossy().into()),
             ("value", Value::Integer(n)) => input.value = Some(n.to_string().into()),
@@ -1046,8 +1046,10 @@ impl Element for TextElement {
     ) -> Prepaint {
         let input = self.0.read(cx);
         let style = window.text_style();
+        let palette = input.rt.palette();
         let (text, color) = if input.content.is_empty() {
-            (input.opts.placeholder.clone(), style.color.opacity(0.5))
+            let color = placeholder_color(style.color, &palette);
+            (input.opts.placeholder.clone(), color)
         } else {
             (input.content.clone(), style.color)
         };
@@ -1119,7 +1121,7 @@ impl Element for TextElement {
                 .spans(input.selected.clone(), LINE_BREAK)
                 .map(|(row, left, right)| {
                     let at = point(left, line_height * row);
-                    quad(at, right - left, rgba(SELECTION).into())
+                    quad(at, right - left, palette.get(Builtin::TextSelection))
                 })
                 .collect(),
         };
@@ -1193,6 +1195,17 @@ impl Element for TextElement {
         if replaced {
             window.notify_text_input_changed(&focus);
         }
+    }
+}
+
+/// The color of the placeholder in an input whose text has the color `text`. An app
+/// with a text color of its own also has a background of its own, on which the
+/// theme's color may not be readable.
+pub(crate) fn placeholder_color(text: Hsla, palette: &Palette) -> Hsla {
+    if text == palette.get(Builtin::Text) {
+        palette.get(Builtin::Muted)
+    } else {
+        text.opacity(0.5)
     }
 }
 

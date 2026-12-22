@@ -166,6 +166,7 @@ fn lua_tree(c: &mut C) {
     for (group, function) in [
         ("lua_tree", "tree"),
         ("lua_tree_prestyled", "prestyled_tree"),
+        ("lua_tree_themed", "themed_tree"),
         ("lua_tables_only", "tables_only"),
     ] {
         for n in SIZES {
@@ -214,11 +215,15 @@ fn frame(c: &mut C) {
         });
         let fresh = format!("function() return tree({n}) end");
         let prestyled = format!("function() return prestyled_tree({n}) end");
+        let themed = format!("function() return themed_tree({n}) end");
+        let themed_prestyled = format!("function() return themed_prestyled_tree({n}) end");
         // Lua returns one description every time: a frame without `lua_tree`.
         let kept = format!("(function(t) return function() return t end end)(tree({n}))");
         for (name, render) in [
             ("lua", fresh),
             ("lua_prestyled", prestyled),
+            ("lua_themed", themed),
+            ("lua_themed_prestyled", themed_prestyled),
             ("lua_kept", kept),
         ] {
             bench(c, &format!("frame/{name}/{n}"), |cx| {

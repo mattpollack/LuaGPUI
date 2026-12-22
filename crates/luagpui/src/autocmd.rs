@@ -26,6 +26,10 @@ use crate::runtime::{Runtime, report_error};
 /// Fired after files were reloaded. `data`: `{ files, modules }`.
 pub(crate) const LUA_RELOAD: &str = "LuaReload";
 
+/// Fired after the appearance, the theme or a color changed. `data`:
+/// `{ appearance, theme }`.
+pub(crate) const THEME_CHANGED: &str = "ThemeChanged";
+
 /// The window events, fired by [`crate::window`]. `data`: `{ win }`, and the new
 /// `x, y` or `width, height`.
 pub(crate) const WIN_NEW: &str = "WinNew";
@@ -37,6 +41,7 @@ pub(crate) const WIN_RESIZED: &str = "WinResized";
 
 const EVENTS: &[&str] = &[
     LUA_RELOAD,
+    THEME_CHANGED,
     WIN_NEW,
     WIN_CLOSED,
     WIN_ENTER,
