@@ -43,6 +43,7 @@ pub struct Host {
     runtime_paths: Vec<PathBuf>,
     setup: Vec<Setup>,
     watch: bool,
+    args: Vec<String>,
 }
 
 impl Host {
@@ -108,6 +109,18 @@ impl Host {
         self
     }
 
+    /// The script's command-line arguments. They become Lua's standard global
+    /// `arg` (`arg[0]` is the [`init`](Self::init) path as given, `arg[1..n]`
+    /// the arguments, as in `lua script.lua a b`) and the list `gpui.argv`.
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.args = args.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Whether to watch the runtime path and hot-reload Lua files when they
     /// change (off by default). For development. See [`crate::reload`].
     pub fn watch(mut self, watch: bool) -> Self {
@@ -131,6 +144,17 @@ impl Host {
             .set_app_data(crate::api::ScriptRoot(paths.first().cloned()));
         crate::plugin::set_runtime_paths(&rt.lua, paths);
         crate::reload::install_command(&rt.lua)?;
+        let lua = &rt.lua;
+        let arg = lua.create_sequence_from(self.args.iter().map(String::as_str))?;
+        if let Some(init) = &self.init {
+            arg.set(0, init.display().to_string())?;
+        }
+        lua.globals().set("arg", arg)?;
+        let gpui: Table = lua.globals().get("gpui")?;
+        gpui.set(
+            "argv",
+            lua.create_sequence_from(self.args.iter().map(String::as_str))?,
+        )?;
         let api: Table = rt.lua.globals().get::<Table>("gpui")?.get("api")?;
         for setup in self.setup {
             setup(&rt.lua, &api)?;

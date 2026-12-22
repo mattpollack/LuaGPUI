@@ -272,7 +272,10 @@ fn system_errors() {
     let rt = Runtime::new(None).unwrap();
     let err = |src: &str| rt.lua().load(src).exec().unwrap_err().to_string();
     let e = err("gpui.system({ 'luagpui-no-such-program' })");
-    assert!(e.contains("cannot run 'luagpui-no-such-program'"), "{e}");
+    assert!(
+        e.contains("program not found: 'luagpui-no-such-program'"),
+        "{e}"
+    );
     assert!(e.contains("exec_lua") || e.contains(":1:"), "located: {e}");
     let e = err("gpui.system({ 'true' }, { bogus = 1 })");
     assert!(e.contains("unknown option 'bogus'"), "{e}");
@@ -280,6 +283,98 @@ fn system_errors() {
     assert!(e.contains("non-empty list"), "{e}");
     let e = err("gpui.system({ 'sleep', '5' }):wait()");
     assert!(e.contains("only works inside gpui.async.run"), "{e}");
+}
+
+#[test]
+fn system_start_errors_are_specific() {
+    let dir = std::env::temp_dir().join(format!("luagpui-sys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain = dir.join("plain.txt");
+    std::fs::write(&plain, "x").unwrap(); // exists, but is not executable
+    let rt = Runtime::new(None).unwrap();
+    let err = |src: String| rt.lua().load(src).exec().unwrap_err().to_string();
+    let missing = dir.join("nope");
+    let e = err(format!(
+        "gpui.system({{ 'true' }}, {{ cwd = {:?} }})",
+        missing.to_str().unwrap()
+    ));
+    assert!(
+        e.contains(&format!("cwd does not exist: {}", missing.display())),
+        "{e}"
+    );
+    assert!(!e.contains("cannot run"), "{e}");
+    let e = err(format!(
+        "gpui.system({{ 'true' }}, {{ cwd = {:?} }})",
+        plain.to_str().unwrap()
+    ));
+    assert!(e.contains("cwd is not a directory"), "{e}");
+    let e = err(format!("gpui.system({{ {:?} }})", plain.to_str().unwrap()));
+    assert!(e.contains("permission denied"), "{e}");
+    assert!(e.contains(":1:"), "located: {e}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn system_on_error_gets_a_table_after_the_call() {
+    let dir = std::env::temp_dir().join(format!("luagpui-sys2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain = dir.join("plain.txt");
+    std::fs::write(&plain, "x").unwrap();
+    let (cx, rt) = start(&format!(
+        r#"
+        errs = {{}}
+        local function on_error(e) errs[#errs + 1] = e end
+        a = gpui.system({{ "luagpui-no-such-program", "x" }}, {{ on_error = on_error }})
+        b = gpui.system({{ "true" }}, {{ on_error = on_error, cwd = "{d}/nope" }})
+        c = gpui.system({{ "{p}" }}, {{ on_error = on_error }})
+        d = gpui.system({{ "true" }}, {{ on_error = on_error, cwd = "{p}" }})
+        sync = #errs
+        a:kill()
+        "#,
+        d = dir.display(),
+        p = plain.display()
+    ));
+    cx.run_until_parked();
+    assert_eq!(eval::<i64>(&rt, "sync"), 0, "on_error runs after the call");
+    assert_eq!(eval::<i64>(&rt, "#errs"), 4);
+    let field = |i: i32, f: &str| eval::<String>(&rt, &format!("errs[{i}].{f}"));
+    assert_eq!(field(1, "code"), "ENOENT");
+    assert_eq!(
+        field(1, "message"),
+        "program not found: 'luagpui-no-such-program'"
+    );
+    assert_eq!(eval::<String>(&rt, "errs[1].cmd[2]"), "x");
+    assert!(eval::<bool>(&rt, "errs[1].cwd == nil"));
+    assert_eq!(field(2, "code"), "ENOENT");
+    assert_eq!(
+        field(2, "message"),
+        format!("cwd does not exist: {}/nope", dir.display())
+    );
+    assert_eq!(field(2, "cwd"), format!("{}/nope", dir.display()));
+    assert_eq!(field(3, "code"), "EACCES");
+    assert!(field(3, "message").starts_with("permission denied"));
+    assert_eq!(field(4, "code"), "ENOTDIR");
+    assert!(eval::<bool>(&rt, "b:wait() == nil"));
+    assert!(take_reported().is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn async_system_returns_nil_and_error_table() {
+    let (cx, rt) = start(
+        r#"
+        gpui.async.run(function()
+          r, err = gpui.async.system({ "luagpui-no-such-program" })
+          ok = gpui.async.system({ "true" })
+          done = true
+        end)
+        "#,
+    );
+    wait_for(&cx, &rt, "done");
+    assert!(eval::<bool>(&rt, "r == nil"));
+    assert_eq!(eval::<String>(&rt, "err.code"), "ENOENT");
+    assert_eq!(eval::<i64>(&rt, "ok.code"), 0);
+    assert!(take_reported().is_empty());
 }
 
 #[test]

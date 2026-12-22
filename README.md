@@ -77,8 +77,9 @@ refreshes.
 The binary is `target/debug/luagpui`:
 
 ```
-luagpui [file.lua]           run file.lua, or ./init.lua when no file is given
-luagpui --watch [file.lua]   the same, and reload Lua files when they change
+luagpui [file.lua [args...]]           run file.lua, or ./init.lua when no file is given
+luagpui --watch [file.lua [args...]]   the same, and reload Lua files when they change
+luagpui [options] -- file.lua args...  `--` ends the options
 luagpui --types-path         print the directory of the LuaLS annotations
 ```
 
@@ -580,6 +581,7 @@ exit status (0 if a signal killed it), `signal` the signal number (0 if none).
 | `stdin` | A string written to the process's stdin (else stdin is empty). |
 | `stdout`, `stderr` | `true` (default): collect into the result. `false`: discard. A function `fn(err, data)`: called on the main thread for every chunk as it arrives, and with `data = nil` at the end. `err` is `nil` unless reading failed. |
 | `timeout` | Milliseconds; then the process is killed and `code` is 124. |
+| `on_error` | `fn(err)`: receives a start failure instead of a throw. See below. |
 
 The returned object has `obj.pid`, `obj:kill()` (SIGKILL, the only signal
 supported) and `obj:wait(timeout_ms?)`. `wait` returns the result. If the
@@ -587,8 +589,20 @@ process is still running, `wait` works only inside `gpui.async.run` (it yields
 instead of blocking), and is an error elsewhere: blocking gpui's main thread
 would freeze every window, and the result could never arrive since it is
 delivered on that thread. After `timeout_ms`, `wait` kills the process (code
-124). A program that can't be started is an error at the call. Processes still
-running when the app quits are killed.
+124). Processes still running when the app quits are killed.
+
+**Start errors.** A process that can't be started (bad `cwd`, program not
+found, not executable) throws at the caller's line with a specific message:
+`cwd does not exist: <path>`, `cwd is not a directory: <path>`,
+`program not found: '<cmd>'`, `permission denied (not executable?): '<cmd>'`.
+Wrong arguments (unknown option, bad `cmd`) always throw. To handle a start
+failure as data, pass `opts.on_error(err)`: nothing is thrown, `on_error` runs
+on the main thread right after the call returns, and `gpui.system` returns a
+dead object (no `pid`; `kill` does nothing; `wait()` returns `nil, err`).
+`err` is `{ code, message, cmd, cwd }`: `code` is `"ENOENT"` (program or
+`cwd` missing), `"EACCES"` (permission denied), `"ENOTDIR"` (`cwd` is a file)
+or `"EUNKNOWN"`; `cmd` is the argument list and `cwd` is `opts.cwd` or `nil`.
+`gpui.async.system` never throws for this: it returns `nil, err`.
 
 ```lua
 gpui.system({ "uname", "-a" }, { text = true }, function(r)
@@ -607,7 +621,7 @@ thread when the work is done, so sequences read top to bottom:
 | Lua | |
 | --- | --- |
 | `gpui.async.sleep(ms)` | Waits `ms` milliseconds. |
-| `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. |
+| `gpui.async.system(cmd, opts?) -> result` | `gpui.system`, waiting for the exit. Returns `nil, err` if the process can't start. |
 | `gpui.async.await(start) -> ...` | Calls `start(resume)` and waits until `resume(...)` is called, then returns its arguments. Wraps any callback API. |
 | `gpui.async.running() -> bool` | True inside a `gpui.async.run` coroutine. |
 
@@ -823,6 +837,7 @@ The `Host` methods:
 | `.runtime_path(dir)` | Appends a directory to the runtime path. |
 | `.module(name, \|lua\| -> Result<Table>)` | A Rust module for `require(name)`. It is built once, and it shadows a Lua module of the same name. |
 | `.function(name, \|lua, args\| -> Result<R>)` | A Rust function at `gpui.api.<name>`. Its errors point at the calling Lua line. A name `gpui.api` already has is an error. |
+| `.args(["a", "b"])` | The script's arguments: Lua's `arg` table (`arg[0]` is the `init` path, `arg[1..n]` the arguments, as in `lua script.lua a b`) and `gpui.argv` (`{ "a", "b" }`). |
 | `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
 | `.attach(cx)` | `build()`, then `init.lua`, then the plugins, then runs what they queued. An `init.lua` error is returned. |
