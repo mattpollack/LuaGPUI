@@ -12,6 +12,7 @@ pub mod command;
 pub mod component;
 pub mod element;
 mod events;
+mod focus;
 pub mod fs;
 mod fs_path;
 mod history;
@@ -39,6 +40,8 @@ mod component_tests;
 mod event_tests;
 #[cfg(test)]
 mod example_tests;
+#[cfg(test)]
+mod focus_tests;
 #[cfg(test)]
 mod fs_tests;
 #[cfg(test)]

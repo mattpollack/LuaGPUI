@@ -3286,6 +3286,15 @@ gpui.argv = {}
 
 ---@alias gpui.MouseButton "left"|"right"|"middle"|"back"|"forward"
 
+---An event that bubbles: it goes to the innermost element's handler, then to
+---those of the elements around it.
+---@class gpui.BubblingEvent
+local BubblingEvent = {}
+
+---Keeps the event from the elements around this one. In an input's
+---`on_key_down`, it also keeps the key from the input.
+function BubblingEvent:stop_propagation() end
+
 ---What every mouse event has. `x` and `y` are pixels from the window's top
 ---left corner.
 ---@class gpui.PointerEvent
@@ -3294,17 +3303,17 @@ gpui.argv = {}
 ---@field modifiers gpui.Modifiers
 
 ---Passed to `on_click`.
----@class gpui.ClickEvent: gpui.PointerEvent
+---@class gpui.ClickEvent: gpui.PointerEvent, gpui.BubblingEvent
 ---@field button gpui.MouseButton? `nil` when enter or space clicked a focused element.
 ---@field click_count integer
 
 ---Passed to `on_mouse_down` and `on_mouse_up`.
----@class gpui.MouseButtonEvent: gpui.PointerEvent
+---@class gpui.MouseButtonEvent: gpui.PointerEvent, gpui.BubblingEvent
 ---@field button gpui.MouseButton
 ---@field click_count integer
 
 ---Passed to `on_mouse_move`.
----@class gpui.MouseMoveEvent: gpui.PointerEvent
+---@class gpui.MouseMoveEvent: gpui.PointerEvent, gpui.BubblingEvent
 ---@field button gpui.MouseButton? The button held down, if any.
 
 ---Passed to `on_hover`.
@@ -3312,7 +3321,7 @@ gpui.argv = {}
 ---@field hovered boolean `true` when the mouse enters, `false` when it leaves.
 
 ---Passed to `on_scroll_wheel`.
----@class gpui.ScrollWheelEvent: gpui.PointerEvent
+---@class gpui.ScrollWheelEvent: gpui.PointerEvent, gpui.BubblingEvent
 ---@field dx number Pixels.
 ---@field dy number Pixels.
 ---@field precise boolean `true` for a trackpad, `false` for wheel notches (converted from lines).
@@ -3322,11 +3331,15 @@ gpui.argv = {}
 ---@field value any What the drag's `on_drag` returned.
 
 ---Passed to `on_key_down` and `on_key_up`.
----@class gpui.KeyEvent
+---@class gpui.KeyEvent: gpui.BubblingEvent
 ---@field key string The key, as in key bindings: `"a"`, `"enter"`, `"f1"`.
 ---@field key_char string? The text the key types, if any.
 ---@field modifiers gpui.Modifiers
 ---@field is_held boolean A key repeat. Always `false` in `on_key_up`.
+
+---Passed to `on_focus` and `on_blur`.
+---@class gpui.FocusEvent
+---@field value string? The text, if the element is an input.
 
 ---Passed to an input's `on_change` and `on_submit`.
 ---@class gpui.InputEvent
@@ -3380,8 +3393,17 @@ gpui.argv = {}
 ---an element to draw under the mouse. Always re-renders.
 ---@field on_drag (fun(ev: gpui.PointerEvent): any, gpui.Child)?
 ---@field on_drop (fun(ev: gpui.DropEvent): boolean?)?
----Can receive keyboard focus: by a click, or with `gpui.api.focus`.
+---Can receive keyboard focus: by a click, with tab, or with `gpui.api.focus`.
 ---@field focusable boolean?
+---The place in the tab order: lower numbers first, then the order in the tree.
+---Default 0. Makes the element focusable, unless `focusable = false`.
+---@field tab_index integer?
+---`false`: tab skips the element. Default `true`.
+---@field tab_stop boolean?
+---The element got keyboard focus, or its window became active again.
+---@field on_focus (fun(ev: gpui.FocusEvent): boolean?)?
+---The element lost keyboard focus, or its window is not active any more.
+---@field on_blur (fun(ev: gpui.FocusEvent): boolean?)?
 ---Names and `key=value` pairs for `gpui.keymap.set`: `"Editor mode=insert"`.
 ---@field key_context string?
 ---An id (string or integer). Elements that need one get a positional one; pass
@@ -3413,7 +3435,13 @@ gpui.argv = {}
 ---@field placeholder string? Shown while the input is empty.
 ---Called after each edit by the user, not after `gpui.api.set_value`.
 ---@field on_change (fun(ev: gpui.InputEvent): boolean?)?
----@field on_submit (fun(ev: gpui.InputEvent): boolean?)? Enter was pressed.
+---Enter was pressed, or with `multiline`, cmd-enter (ctrl-enter outside macOS).
+---@field on_submit (fun(ev: gpui.InputEvent): boolean?)?
+---More than one line: enter adds one, long lines wrap, and it scrolls.
+---@field multiline boolean?
+---The height of a `multiline` input, in lines of text. Default 3. A height in
+---`style` wins.
+---@field rows integer?
 
 ---@class gpui.ListOpts: gpui.ElementOpts
 ---@field count integer The number of rows.
@@ -3479,7 +3507,7 @@ function gpui.api.notify(win) end
 
 ---Moves keyboard focus to the element with this id (it needs
 ---`focusable = true`), or away from any element without `id`. Takes effect
----with the window's next render.
+---before the next key, or if the element is new, with the next render.
 ---@param win gpui.WindowId
 ---@param id (string|integer)?
 function gpui.api.focus(win, id) end
@@ -3491,8 +3519,8 @@ function gpui.api.focus(win, id) end
 ---@return string?
 function gpui.api.get_value(win, id) end
 
----Replaces the text of an input and moves its cursor to the end. Doesn't call
----`on_change`. The input may be one that the next render adds.
+---Replaces the text of an input and moves its cursor to the end. Ends its undo
+---history, and doesn't call `on_change`. The input may be one that the next render adds.
 ---@param win gpui.WindowId
 ---@param id string|integer
 ---@param text string
@@ -3587,7 +3615,7 @@ function gpui.ui.img(opts) end
 ---@return gpui.Element
 function gpui.ui.svg(opts) end
 
----A single-line text field. Pass an `id` to keep its text when the tree
+---A text field, of one line unless `multiline = true`. Pass an `id` to keep its text when the tree
 ---changes shape, and to use it with `gpui.api`.
 ---@param opts gpui.InputOpts?
 ---@return gpui.Element

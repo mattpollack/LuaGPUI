@@ -3,12 +3,44 @@
 //! Positions (`x`, `y`) are pixels from the window's top left corner. Every
 //! table has `modifiers = { shift, ctrl, alt, cmd, platform, fn }` (booleans;
 //! `platform` is gpui's name for `cmd`).
+//!
+//! Mouse, scroll and key events bubble; `ev:stop_propagation()` stops that. It
+//! sets a flag that [`crate::view::handle_event`] looks at after the handler
+//! returned, since Lua can't reach the `App`.
 
 use gpui::{
     ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, Window,
 };
 use mlua::{Lua, LuaString, Table};
+
+use crate::api::shared;
+
+/// The metatable of the events that bubble (Lua app data). It has
+/// `ev:stop_propagation()`, so that `pairs(ev)` lists only the event's fields.
+struct Bubbling(Table);
+
+pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    let methods = lua.create_table()?;
+    methods.raw_set(
+        "stop_propagation",
+        lua.create_function(|lua, ()| {
+            shared(lua).borrow_mut().stopped = true;
+            Ok(())
+        })?,
+    )?;
+    let metatable = lua.create_table()?;
+    metatable.raw_set("__index", methods)?;
+    lua.set_app_data(Bubbling(metatable));
+    Ok(())
+}
+
+/// Gives an event table `stop_propagation`.
+fn bubbling(lua: &Lua, ev: Table) -> mlua::Result<Table> {
+    let metatable = lua.app_data_ref::<Bubbling>().map(|b| b.0.clone());
+    ev.set_metatable(metatable)?;
+    Ok(ev)
+}
 
 /// Builds the Lua table for a gpui event `E`.
 pub(crate) type ToTable<E> = fn(&Lua, &E, &Window) -> mlua::Result<Table>;
@@ -55,27 +87,27 @@ pub(crate) fn click(lua: &Lua, e: &ClickEvent, _: &Window) -> mlua::Result<Table
     if let ClickEvent::Mouse(e) = e {
         t.raw_set("button", button_name(e.up.button))?;
     }
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn mouse_down(lua: &Lua, e: &MouseDownEvent, _: &Window) -> mlua::Result<Table> {
     let t = pointer(lua, e.position, &e.modifiers)?;
     t.raw_set("button", button_name(e.button))?;
     t.raw_set("click_count", e.click_count)?;
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn mouse_up(lua: &Lua, e: &MouseUpEvent, _: &Window) -> mlua::Result<Table> {
     let t = pointer(lua, e.position, &e.modifiers)?;
     t.raw_set("button", button_name(e.button))?;
     t.raw_set("click_count", e.click_count)?;
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn mouse_move(lua: &Lua, e: &MouseMoveEvent, _: &Window) -> mlua::Result<Table> {
     let t = pointer(lua, e.position, &e.modifiers)?;
     t.raw_set("button", e.pressed_button.map(button_name))?;
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn scroll(lua: &Lua, e: &ScrollEvent, window: &Window) -> mlua::Result<Table> {
@@ -84,7 +116,7 @@ pub(crate) fn scroll(lua: &Lua, e: &ScrollEvent, window: &Window) -> mlua::Resul
     t.raw_set("dx", f32::from(delta.x))?;
     t.raw_set("dy", f32::from(delta.y))?;
     t.raw_set("precise", e.delta.precise())?;
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn hover(lua: &Lua, hovered: &bool, window: &Window) -> mlua::Result<Table> {
@@ -99,7 +131,7 @@ fn key(lua: &Lua, k: &Keystroke, is_held: bool) -> mlua::Result<Table> {
     t.raw_set("key_char", k.key_char.as_deref())?;
     t.raw_set("modifiers", modifiers(lua, &k.modifiers)?)?;
     t.raw_set("is_held", is_held)?;
-    Ok(t)
+    bubbling(lua, t)
 }
 
 pub(crate) fn key_down(lua: &Lua, e: &KeyDownEvent, _: &Window) -> mlua::Result<Table> {

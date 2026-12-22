@@ -242,8 +242,8 @@ pub(crate) fn element(
         creator,
         failed: Cell::new(false),
     };
-    uniform_list(id, opts.count, move |range, _, cx| {
-        view.update(cx, |view, cx| view.build_rows(&rows, range, cx))
+    uniform_list(id, opts.count, move |range, window, cx| {
+        view.update(cx, |view, cx| view.build_rows(&rows, range, window, cx))
             .unwrap_or_default()
     })
     .track_scroll(handle)

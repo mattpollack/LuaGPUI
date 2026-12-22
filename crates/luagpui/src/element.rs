@@ -59,6 +59,8 @@ pub enum Handler {
     KeyUp,
     Drag,
     Drop,
+    Focus,
+    Blur,
 }
 
 /// Option names of the [`Handler`]s.
@@ -72,6 +74,8 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_key_up", Handler::KeyUp),
     ("on_drag", Handler::Drag),
     ("on_drop", Handler::Drop),
+    ("on_focus", Handler::Focus),
+    ("on_blur", Handler::Blur),
 ];
 
 #[derive(Debug)]
@@ -88,6 +92,10 @@ pub struct ElementDesc {
     pub handlers: Vec<(Handler, Function)>,
     /// Can receive keyboard focus.
     pub focusable: bool,
+    /// The position in the tab order: lower numbers first, then tree order.
+    pub tab_index: isize,
+    /// Whether tab stops at this element, if it is focusable.
+    pub tab_stop: bool,
     /// Context name(s) for key bindings.
     pub key_context: Option<KeyContext>,
     /// Kind-specific content (everything but `div`).
@@ -210,6 +218,8 @@ impl ElementDesc {
             on_click: None,
             handlers: Vec::new(),
             focusable: false,
+            tab_index: 0,
+            tab_stop: true,
             key_context: None,
             content: Content::None,
             creator: None,
@@ -218,7 +228,7 @@ impl ElementDesc {
 }
 
 /// Parses the options every element takes (`id`, `style`, `focusable`,
-/// `key_context` and the event handlers) into
+/// `tab_index`, `tab_stop`, `key_context` and the event handlers) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
 pub(crate) fn parse_opts(
     desc: &mut ElementDesc,
@@ -227,6 +237,7 @@ pub(crate) fn parse_opts(
 ) -> mlua::Result<()> {
     let what = desc.kind.name();
     let Some(opts) = opts else { return Ok(()) };
+    let (mut focusable, mut tab_index) = (None, None);
     for pair in opts.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let Value::String(key) = key else {
@@ -242,14 +253,20 @@ pub(crate) fn parse_opts(
             ("id", Value::Integer(n)) => desc.id = Some(n.to_string()),
             ("style", Value::Table(t)) => desc.style = parse_style(&t)?,
             ("on_click", Value::Function(f)) => desc.on_click = Some(f),
-            ("focusable", Value::Boolean(b)) => desc.focusable = b,
+            ("focusable", Value::Boolean(b)) => focusable = Some(b),
+            ("tab_index", Value::Integer(n)) => tab_index = Some(n as isize),
+            ("tab_stop", Value::Boolean(b)) => desc.tab_stop = b,
             ("key_context", Value::String(s)) => {
                 desc.key_context = Some(
                     parse_key_context(&s.to_string_lossy())
                         .map_err(|m| rt_err(format!("{what}: {m}")))?,
                 );
             }
-            (key @ ("id" | "style" | "on_click" | "focusable" | "key_context"), v) => {
+            (
+                key @ ("id" | "style" | "on_click" | "focusable" | "tab_index" | "tab_stop"
+                | "key_context"),
+                v,
+            ) => {
                 return Err(rt_err(format!(
                     "{what}: opts.{key} has the wrong type ({})",
                     v.type_name()
@@ -272,6 +289,9 @@ pub(crate) fn parse_opts(
             }
         }
     }
+    // Like HTML's `tabindex`, `tab_index` makes an element focusable.
+    desc.focusable = focusable.unwrap_or(tab_index.is_some());
+    desc.tab_index = tab_index.unwrap_or(0);
     Ok(())
 }
 

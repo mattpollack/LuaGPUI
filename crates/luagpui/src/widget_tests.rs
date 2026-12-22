@@ -504,6 +504,14 @@ fn bad_options_are_errors() {
             "input({ on_change = 1 })",
             "opts.on_change has the wrong type",
         ),
+        (
+            "input({ tab_index = 'x' })",
+            "opts.tab_index has the wrong type",
+        ),
+        (
+            "input({ tab_stop = 1 })",
+            "opts.tab_stop has the wrong type",
+        ),
         ("input({ valeu = 'x' })", "input: unknown option 'valeu'"),
         (
             "list({ count = 1 })",

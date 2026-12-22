@@ -76,9 +76,10 @@ pub(crate) struct Shared {
     handles: HashMap<WindowId, AnyWindowHandle>,
     /// Windows gpui is still opening.
     opening: HashMap<WindowId, WindowSpec>,
-    /// `gpui.api.focus` requests, applied by the window's next render, once
-    /// the element is known to exist.
-    pub pending_focus: HashMap<WindowId, Option<String>>,
+    /// `gpui.api.focus` requests for the window's next frame to finish.
+    pub pending_focus: HashMap<WindowId, crate::focus::PendingFocus>,
+    /// The running event handler called `ev:stop_propagation()`.
+    pub stopped: bool,
     /// The text of inputs, and pending `gpui.api.set_value` calls.
     pub input_values: crate::input::Values,
     /// Pending `gpui.api.scroll_to` calls.
@@ -95,6 +96,12 @@ impl Shared {
 
     pub fn windows_requested(&self) -> u64 {
         self.next_window
+    }
+
+    /// A window that gpui has opened, and its root view.
+    pub fn window(&self, id: WindowId) -> Option<(AnyWindowHandle, WeakEntity<LuaView>)> {
+        let view = self.windows.get(&id)?.clone();
+        Some((*self.handles.get(&id)?, view))
     }
 }
 
@@ -253,20 +260,6 @@ impl Runtime {
         }
     }
 
-    /// Moves the focus in a window: see [`Shared::pending_focus`].
-    fn focus(&self, id: WindowId, target: Option<String>, cx: &mut App) {
-        let mut shared = self.shared.borrow_mut();
-        shared.pending_focus.insert(id, target.clone());
-        let view = shared.windows.get(&id).cloned();
-        drop(shared);
-        if let Some(view) = view {
-            let _ = view.update(cx, |view, cx| match target {
-                Some(target) => drop(view.reach(|v| v.focusable(&target), cx)),
-                None => view.invalidate(cx),
-            });
-        }
-    }
-
     pub(crate) fn has_pending(&self) -> bool {
         !self.shared.borrow().pending.is_empty()
     }
@@ -291,7 +284,7 @@ impl Runtime {
         match command {
             Command::OpenWindow(spec) => self.open_window(spec, cx),
             Command::Notify(id) => self.notify(id, cx),
-            Command::Focus(id, target) => self.focus(id, target, cx),
+            Command::Focus(id, target) => crate::focus::request(self, id, target, cx),
             Command::SyncKeymap => crate::keymap::sync(self, cx),
             Command::Quit => cx.quit(),
             Command::App(f) => f(cx),
@@ -351,7 +344,10 @@ impl Runtime {
             let spec = rt.shared.borrow_mut().opening.remove(&id);
             let spec = spec.expect("the spec of an opening window");
             window.set_window_title(&spec.title);
-            let view = cx.new(|cx| LuaView::window(rt.clone(), id, spec.render, cx));
+            let view = cx.new(|cx| {
+                crate::focus::tab_navigation(window, cx);
+                LuaView::window(rt.clone(), id, spec.render, cx)
+            });
             let mut shared = rt.shared.borrow_mut();
             shared.windows.insert(id, view.downgrade());
             shared.handles.insert(id, window.window_handle());
