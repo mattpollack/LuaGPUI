@@ -32,7 +32,7 @@ win = gpui.api.open_window({
     }, {
       gpui.ui.div({ style = { text_xl = true } }, { "Plugin window in host-app v" .. myapp.version() }),
       gpui.ui.div({
-        style = { px = 4, py = 2, rounded_md = true, bg = "#89b4fa", text_color = "#1e1e2e",
+        style = { self_start = true, px = 4, py = 2, rounded_md = true, bg = "#89b4fa", text_color = "#1e1e2e",
                   cursor_pointer = true },
         on_click = function()
           gpui.api.exec_command("Hello", "plugin button")

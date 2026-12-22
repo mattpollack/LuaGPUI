@@ -17,7 +17,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::async_api;
 use crate::reload::Target;
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, print_err};
 
 /// A burst of changes ends when nothing changed for this long.
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(80);
@@ -45,7 +45,7 @@ impl Dirs {
                 } else if self.watched.insert(dir.clone())
                     && let Err(e) = self.watcher.watch(&dir, mode)
                 {
-                    eprintln!("luagpui: cannot watch {}: {e}", dir.display());
+                    print_err!("luagpui: cannot watch {}: {e}", dir.display());
                 }
             }
         }
@@ -111,7 +111,7 @@ pub(crate) fn changes(
                 }
             }
             Ok(_) => {}
-            Err(e) => eprintln!("luagpui: watching files: {e}"),
+            Err(e) => print_err!("luagpui: watching files: {e}"),
         }
     })?;
     Ok((watcher, rx))
@@ -133,7 +133,7 @@ impl Runtime {
                 rx,
             ),
             Err(e) => {
-                eprintln!("luagpui: cannot watch files: {e}");
+                print_err!("luagpui: cannot watch files: {e}");
                 return;
             }
         };

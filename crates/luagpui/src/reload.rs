@@ -49,7 +49,7 @@ use crate::component;
 use crate::element::rt_err;
 use crate::keymap;
 use crate::overlay::without_traceback;
-use crate::runtime::{Command, Runtime, WindowId, report_error};
+use crate::runtime::{Command, Runtime, WindowId, print_err, report_error};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -409,7 +409,7 @@ impl Runtime {
                 if is_live(&old) {
                     modules.push((file, name, old));
                 } else if log {
-                    eprintln!("luagpui: changed {}", file.path.display());
+                    print_err!("luagpui: changed {}", file.path.display());
                 }
             }
         }
@@ -442,7 +442,7 @@ impl Runtime {
         state(lua, |s| s.error = error);
         if log {
             for file in &done {
-                eprintln!("luagpui: reloaded {}", file.path.display());
+                print_err!("luagpui: reloaded {}", file.path.display());
             }
         }
         if !done.is_empty() {

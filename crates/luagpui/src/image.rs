@@ -126,6 +126,34 @@ fn decoded_bytes(image: &RenderImage) -> u64 {
         .sum()
 }
 
+/// Why an image failed to load, for `on_error` and stderr.
+fn explain(source: &ImgSource, stamp: Option<Stamp>, error: &ImageCacheError) -> String {
+    match error {
+        _ if stamp.is_some_and(|s| s.len == 0) => "the file is empty".into(),
+        // gpui takes whatever isn't a bitmap format it knows for an svg, so
+        // this is also the error for a broken png.
+        ImageCacheError::Usvg(_) if !is_svg_name(source) => {
+            "unknown image format: neither a bitmap (png, jpeg, ...) nor an svg".into()
+        }
+        // With the causes: the first message is just "decoding image".
+        ImageCacheError::Other(e) => format!("{e:#}"),
+        e => e.to_string(),
+    }
+}
+
+/// Whether the name of a file or the path of a URL says that it is an svg.
+fn is_svg_name(source: &ImgSource) -> bool {
+    let extension = match source {
+        ImgSource::Path(path) => path.extension(),
+        ImgSource::Uri(uri) => {
+            let uri: &str = uri.as_ref();
+            let end = uri.find(['?', '#']).unwrap_or(uri.len());
+            Path::new(&uri[..end]).extension()
+        }
+    };
+    extension.is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
+}
+
 impl Images {
     /// Sets the limit of decoded bytes. Takes effect at the end of the next frame.
     pub(crate) fn set_max_bytes(&mut self, bytes: u64) {
@@ -213,7 +241,7 @@ impl Images {
         let current = entry.load.as_ref().filter(|l| l.stamp == entry.stamp);
         match current.and_then(|load| Some((load.id, load.item.get()?))) {
             Some((_, Ok(_))) => Status::Ready,
-            Some((id, Err(e))) => Status::Failed(id, e.to_string()),
+            Some((id, Err(e))) => Status::Failed(id, explain(source, entry.stamp, &e)),
             // The old picture stays until the new one is there.
             None if entry.picture().is_some() => Status::Ready,
             None => Status::Loading,
