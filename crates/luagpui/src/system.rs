@@ -13,8 +13,9 @@
 //! output reaches Lua before `on_exit`. It polls `try_wait` (with backoff)
 //! rather than blocking in `wait`, so `kill` can lock the shared `Child`.
 
+use std::io::ErrorKind;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -92,6 +93,75 @@ struct Opts {
     stdout: Sink,
     stderr: Sink,
     timeout: Option<u64>,
+    /// `opts.on_error`: gets a start failure as a table instead of a throw.
+    on_error: Option<Function>,
+}
+
+/// Why a process could not be started. Becomes the `{code, message, cmd, cwd}`
+/// table of `on_error`, or the text of the error thrown at the call.
+struct StartError {
+    code: &'static str,
+    message: String,
+}
+
+fn check_cwd(cwd: &Path) -> Result<(), StartError> {
+    let fail = |code, what: &str| StartError {
+        code,
+        message: format!("{what}: {}", cwd.display()),
+    };
+    match std::fs::metadata(cwd) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(fail("ENOTDIR", "cwd is not a directory")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(fail("ENOENT", "cwd does not exist")),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            Err(fail("EACCES", "cwd: permission denied"))
+        }
+        Err(e) => Err(fail("EUNKNOWN", &format!("cwd: {e}"))),
+    }
+}
+
+fn spawn_error(program: &str, e: &std::io::Error) -> StartError {
+    let (code, message) = match e.kind() {
+        ErrorKind::NotFound => ("ENOENT", format!("program not found: '{program}'")),
+        ErrorKind::PermissionDenied => (
+            "EACCES",
+            format!("permission denied (not executable?): '{program}'"),
+        ),
+        _ => ("EUNKNOWN", format!("cannot run '{program}': {e}")),
+    };
+    StartError { code, message }
+}
+
+fn error_table(
+    lua: &Lua,
+    e: &StartError,
+    argv: &[String],
+    cwd: Option<&Path>,
+) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("code", e.code)?;
+    t.set("message", e.message.as_str())?;
+    t.set(
+        "cmd",
+        lua.create_sequence_from(argv.iter().map(String::as_str))?,
+    )?;
+    t.set("cwd", cwd.map(|c| c.display().to_string()))?;
+    Ok(t)
+}
+
+/// What `gpui.system` returns when the start failed and `on_error` took the
+/// error: a dead process. `wait` returns `nil, err`.
+fn failed_obj(lua: &Lua, err: Table) -> mlua::Result<Table> {
+    let obj = lua.create_table()?;
+    obj.set(
+        "kill",
+        lua.create_function(|_, _: mlua::MultiValue| Ok(()))?,
+    )?;
+    obj.set(
+        "wait",
+        lua.create_function(move |_, _: mlua::MultiValue| Ok((Value::Nil, err.clone())))?,
+    )?;
+    Ok(obj)
 }
 
 fn parse_opts(lua: &Lua, opts: Option<Table>) -> mlua::Result<Opts> {
@@ -104,6 +174,7 @@ fn parse_opts(lua: &Lua, opts: Option<Table>) -> mlua::Result<Opts> {
         stdout: Sink::Collect(Vec::new()),
         stderr: Sink::Collect(Vec::new()),
         timeout: None,
+        on_error: None,
     };
     let Some(opts) = opts else { return Ok(o) };
     for pair in opts.pairs::<String, Value>() {
@@ -139,6 +210,12 @@ fn parse_opts(lua: &Lua, opts: Option<Table>) -> mlua::Result<Opts> {
             "stdout" => o.stdout = Sink::from_lua("stdout", value)?,
             "stderr" => o.stderr = Sink::from_lua("stderr", value)?,
             "timeout" => o.timeout = Some(lua.unpack(value)?),
+            "on_error" => {
+                o.on_error =
+                    Some(lua.unpack(value).map_err(|_| {
+                        rt_err("gpui.system: opts.on_error must be a function".into())
+                    })?)
+            }
             other => return Err(rt_err(format!("gpui.system: unknown option '{other}'"))),
         }
     }
@@ -184,25 +261,50 @@ fn system(
     let argv = parse_cmd(cmd)?;
     let mut opts = parse_opts(lua, opts)?;
 
-    let mut command = std::process::Command::new(&argv[0]);
-    command.args(&argv[1..]);
-    if let Some(cwd) = &opts.cwd {
-        command.current_dir(cwd);
+    let started = match &opts.cwd {
+        Some(cwd) => check_cwd(cwd),
+        None => Ok(()),
     }
-    if opts.clear_env {
-        command.env_clear();
-    }
-    command.envs(opts.env.iter().map(|(k, v)| (k, v)));
-    command.stdin(if opts.stdin.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
+    .and_then(|()| {
+        let mut command = std::process::Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        if let Some(cwd) = &opts.cwd {
+            command.current_dir(cwd);
+        }
+        if opts.clear_env {
+            command.env_clear();
+        }
+        command.envs(opts.env.iter().map(|(k, v)| (k, v)));
+        command.stdin(if opts.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        command.stdout(opts.stdout.stdio());
+        command.stderr(opts.stderr.stdio());
+        command.spawn().map_err(|e| spawn_error(&argv[0], &e))
     });
-    command.stdout(opts.stdout.stdio());
-    command.stderr(opts.stderr.stdio());
-    let mut child = command
-        .spawn()
-        .map_err(|e| rt_err(format!("gpui.system: cannot run '{}': {e}", argv[0])))?;
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => {
+            let Some(on_error) = opts.on_error.take() else {
+                return Err(rt_err(format!("gpui.system: {}", e.message)));
+            };
+            let err = error_table(lua, &e, &argv, opts.cwd.as_deref())?;
+            let rt = Runtime::from_lua(lua).ok_or_else(|| rt_err("not a LuaGPUI state".into()))?;
+            let arg = err.clone();
+            // Never inside the call: like a process that failed a moment later.
+            push(
+                lua,
+                Command::App(Box::new(move |cx| {
+                    cx.defer(move |cx| {
+                        rt.call_async("gpui.system on_error", &on_error, arg, cx);
+                    })
+                })),
+            );
+            return failed_obj(lua, err);
+        }
+    };
     let pid = child.id();
 
     let (tx, rx) = unbounded::<Event>();

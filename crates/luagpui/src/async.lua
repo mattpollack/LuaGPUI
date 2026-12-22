@@ -69,11 +69,22 @@ function M.sleep(ms)
 end
 
 --- Runs a process and yields until it exits; returns the gpui.system result.
+--- A process that can't be started returns `nil, err` (see opts.on_error of
+--- gpui.system) instead of throwing.
 function M.system(cmd, opts)
   if not in_async() then
     error("gpui.async.system: must be called inside gpui.async.run", 2)
   end
-  return M.await(function(resume) gpui.system(cmd, opts, resume) end)
+  local o = {}
+  for k, v in pairs(opts or {}) do o[k] = v end
+  local user_on_error = o.on_error
+  return M.await(function(resume)
+    o.on_error = function(err)
+      if user_on_error then user_on_error(err) end
+      resume(nil, err)
+    end
+    gpui.system(cmd, o, resume)
+  end)
 end
 
 -- The object gpui.system returns. `handle` is the Rust process handle
