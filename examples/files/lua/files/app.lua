@@ -13,7 +13,7 @@ local MAX_CRUMBS = 6
 local function crumb(label, path)
   return gpui.ui.div({
     style = { px = 1.5, py = 0.5, rounded_md = true, flex_none = true, cursor_pointer = true,
-              hover = { bg = theme.raised } },
+              hover = { bg = "@hover" } },
     on_click = function() state.cd(path) end,
   }, { label })
 end
@@ -26,7 +26,7 @@ local function breadcrumb(dir)
   for i = first, 1, -1 do
     if i < #paths - 1 then
       children[#children + 1] = gpui.ui.text(i == first and "… ›" or "›",
-        { style = { flex_none = true, text_color = theme.muted } })
+        { style = { flex_none = true, text_color = "@muted" } })
     end
     children[#children + 1] = crumb(gpui.fs.basename(paths[i]), paths[i])
   end
@@ -52,7 +52,7 @@ end
 local function status_bar(s)
   local left
   if s.error then
-    left = gpui.ui.text(s.error, { style = { theme.line, text_color = theme.error } })
+    left = gpui.ui.text(s.error, { style = { theme.line, text_color = "@error" } })
   else
     local text = ("%d of %d entries"):format(#s.shown, #s.entries)
     if s.loading then text = "Reading " .. s.loading .. " …" end
@@ -60,7 +60,7 @@ local function status_bar(s)
   end
   return gpui.ui.div({
     style = { flex = true, flex_none = true, items_center = true, gap = 4, px = 4, h = 9,
-              text_xs = true, text_color = theme.muted },
+              text_xs = true, text_color = "@muted" },
   }, {
     left,
     gpui.ui.text("j k move   ⏎ open   - up   / filter   . hidden   : command", { style = { flex_none = true } }),
@@ -80,8 +80,7 @@ function M.render()
   return gpui.ui.div({
     -- Focusable, so that keys work when no input has the focus.
     id = "root", focusable = true, key_context = "Files",
-    style = { size_full = true, flex = true, flex_col = true, bg = theme.bg,
-              text_color = theme.text, text_sm = true },
+    style = { size_full = true, flex = true, flex_col = true, text_sm = true },
   }, {
     top_bar(s),
     gpui.ui.div({ style = { flex_1 = true, min_h = 0, flex = true, gap = 2, px = 2 } }, {

@@ -7,7 +7,6 @@ local listing = require("files.listing")
 local theme = require("files.theme")
 
 local MAX_LINES, MAX_BYTES, MAX_COLUMNS = 200, 64 * 1024, 500
-local BACKING = 0x9399a8   -- behind images: both black and white drawings show on it
 local DELAY = 60   -- ms, so that holding "j" doesn't read a file per row
 
 --- The first lines of `data`, ready to show, and whether there is more.
@@ -45,7 +44,7 @@ local function text_body(self, props)
               whitespace_nowrap = true },
   }, {
     gpui.ui.text(table.concat(numbers, "\n"),
-      { style = { flex_none = true, text_right = true, text_color = theme.muted, opacity = 0.6 } }),
+      { style = { flex_none = true, text_right = true, text_color = "@muted", opacity = 0.6 } }),
     gpui.ui.text(table.concat(self.lines, "\n") .. (self.cut and "\n…" or ""), { style = { flex_none = true } }),
   })
 end
@@ -53,14 +52,14 @@ end
 local function image_body(self, props)
   return gpui.ui.div({ style = { flex_1 = true, min_h = 0, p = 4 } }, {
     gpui.ui.img({
-      src = props.path, object_fit = "scale_down", style = { size_full = true, bg = BACKING },
+      src = props.path, object_fit = "scale_down", style = { size_full = true, bg = "@backing" },
       on_error = function(ev) self.problem = ev.message end,
       -- Not an image, whatever its name says, or gone since the last refresh.
       fallback = gpui.ui.div({
-        style = { theme.centered, size_full = true, text_center = true, bg = theme.panel },
+        style = { theme.centered, size_full = true, text_center = true, bg = "@surface" },
       }, {
         listing.icon(props.entry, "72px"),
-        gpui.ui.text("This image can't be shown", { style = { text_color = theme.text } }),
+        gpui.ui.text("This image can't be shown", { style = { text_color = "@text" } }),
         self.problem and gpui.ui.text(self.problem, { style = { w_full = true, text_xs = true } }),
       }),
     }),
@@ -72,8 +71,8 @@ local function info_body(self, props)
   local rows = {}
   local function row(label, value)
     rows[#rows + 1] = gpui.ui.div({ style = { flex = true, gap = 3 } }, {
-      gpui.ui.div({ style = { w = 20, flex_none = true, text_right = true, text_color = theme.muted } }, { label }),
-      gpui.ui.div({ style = { flex_1 = true, min_w = 0, text_color = theme.text } }, { value }),
+      gpui.ui.div({ style = { w = 20, flex_none = true, text_right = true, text_color = "@muted" } }, { label }),
+      gpui.ui.div({ style = { flex_1 = true, min_w = 0, text_color = "@text" } }, { value }),
     })
   end
   row("Kind", self.description or entry.kind)
@@ -129,7 +128,7 @@ return gpui.component({
       }, {
         gpui.ui.text(entry.label, { style = theme.line }),
         entry.kind ~= "directory" and gpui.ui.text(fs.format_size(entry.size),
-          { style = { flex_none = true, text_color = theme.muted } }),
+          { style = { flex_none = true, text_color = "@muted" } }),
       }),
       body,
     })

@@ -5,12 +5,14 @@
 --
 -- j/k or up/down move, enter opens, backspace or - goes up, / filters,
 -- . shows hidden files, cmd-r refreshes, : runs a command (:Cd ~/Documents, tab completes),
--- cmd-shift-p lists the commands, among them CopyPath, Reveal (in Finder) and OpenWith.
+-- cmd-shift-p lists the commands, among them CopyPath, Reveal (in Finder), OpenWith
+-- and Appearance (light, dark or system).
 --
 -- lua/files/state.lua   what is shown, and every action that changes it
 -- lua/files/fs.lua      reading a directory, and how names, sizes and times are shown
 -- lua/files/app.lua     the window: top bar, panes, status bar
 -- lua/files/listing.lua, preview.lua   the panes, as components
+-- lua/files/theme.lua   measures, shared styles, and colors for light and dark
 -- plugin/files.lua      the user commands
 
 local app = require("files.app")

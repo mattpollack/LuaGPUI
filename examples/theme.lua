@@ -52,9 +52,9 @@ end
 
 -- What each color is for. `on`: the color of text that goes on it.
 local COLORS = {
-  { "Surfaces", { "background", "surface", "error_surface", "border" } },
+  { "Surfaces", { "background", "surface", "error_surface", "border", "text_selection", "on_accent" } },
   { "Rows and controls", { "hover", "selected", "control", "control_hover", "control_active" } },
-  { "Fills", { "accent", "accent_hover", "error", "warning", "success" }, on = "@on_accent" },
+  { "Fills", { "accent", "accent_hover", "focus", "error", "warning", "success" }, on = "@on_accent" },
   { "Text", { "text", "muted", "accent", "error", "warning", "success", "brand" }, text = true },
 }
 

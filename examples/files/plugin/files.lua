@@ -49,3 +49,16 @@ end, { desc = "Show the selected entry in Finder" })
 gpui.api.create_user_command("OpenWith", function()
   state.open_with()
 end, { desc = "Open the selected entry in its default app" })
+
+gpui.api.create_user_command("Appearance", function(ev)
+  gpui.theme.set_appearance(ev.args)
+end, {
+  desc = "light, dark, or system to follow the system",
+  complete = function(arglead)
+    local found = {}
+    for _, mode in ipairs({ "light", "dark", "system" }) do
+      if mode:sub(1, #arglead) == arglead then found[#found + 1] = mode end
+    end
+    return found
+  end,
+})
