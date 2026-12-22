@@ -8,7 +8,7 @@ in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
 > trees with most of gpui's styles (including hover/active styles), handle
-> clicks, and run timers, processes and coroutines. See `KANBAN.md` for the
+> mouse, keyboard and drag events, bind keys, and run timers, processes and coroutines. See `KANBAN.md` for the
 > roadmap.
 
 ```lua
@@ -50,6 +50,7 @@ cargo build --workspace                            # the first build takes a few
 cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
+cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, key bindings, drag and drop
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -77,16 +78,18 @@ straight away if the script and its plugins open no window.
 | --- | --- |
 | `gpui.api.open_window(opts) -> win` | Opens a window. `opts`: `render` (required), `title`, `width`, `height`. Returns an integer window handle. The window opens once the current chunk or callback returns. |
 | `gpui.api.notify(win)` | Re-renders a window. |
+| `gpui.api.focus(win, id?)` | Moves keyboard focus to the element `id`, or away from any element. See [Events](#events). |
 | `gpui.api.quit()` | Quits the app. |
-| `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: `style`, `on_click`, `id`. `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
-| `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: `style`, `on_click`, `id`. |
-| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, `style`, `on_click`, `id`. |
-| `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), `style`, `on_click`, `id`. Give it a size (`size`, or `w` and `h`), or it is not drawn. |
+| `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
+| `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
+| `gpui.ui.img(opts) -> element` | An image. `opts`: `src` (required: a file path, or a URL containing `://`), `object_fit` (`"contain"` by default, `"cover"`, `"fill"`, `"scale_down"`, `"none"`), `grayscale`, the [element options](#events). |
+| `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
 | `gpui.api.del_user_command(name)` | Removes a command. |
 | `gpui.api.get_commands() -> { [name] = { name, desc } }` | The registered commands. |
+| `gpui.keymap.set(context, keys, rhs, opts?)` | Binds keys. Also `gpui.keymap.del(context, keys)` and `gpui.keymap.list()`. See [Key bindings](#key-bindings). |
 | `gpui.schedule(fn)` | Runs `fn` on the next turn of the main loop. |
 | `gpui.defer_fn(fn, ms)` | Runs `fn` after `ms` milliseconds. |
 | `gpui.uv.new_timer() -> timer` | A timer like `vim.uv.new_timer()`. See [Async](#async). |
@@ -97,12 +100,11 @@ straight away if the script and its plugins open no window.
 
 **Rendering.** `render(win)` is called on every gpui render of the window. It
 returns the element tree (an element or a string). The window re-renders on its
-own after any of its event handlers runs, and every Lua window re-renders after
+own after any of its event handlers runs (unless the handler returns `false`,
+see [Events](#events)), and every Lua window re-renders after
 any async callback (timers, `gpui.schedule`, `gpui.defer_fn`, `gpui.system`
 callbacks, coroutine resumes). `gpui.api.notify(win)` is only needed from code
 that gpui doesn't call back, such as a host's Rust code.
-
-**Events.** `on_click(ev)` receives `{ x, y, click_count }`.
 
 **Paths.** A relative `img` `src` or `svg` `path` is resolved against the
 app's root (the directory of the main script), so `examples/styles.lua` uses
@@ -180,10 +182,11 @@ documentation applies. `style` works the same on `div`, `text`, `img` and
 - Strings: `font_family = "Menlo"`.
 - Shorthands for flags: `cursor = "pointer"` (any `cursor_*` suffix) and
   `text_align = "left" | "center" | "right"`.
-- Interactive styles: `hover = { ...style }` applies while the mouse is over
+- Interactive styles: `focus = { ...style }` applies while a `focusable` element
+  has keyboard focus, `hover = { ...style }` applies while the mouse is over
   the element, and `active = { ...style }` while it is pressed (gpui's
-  `.hover(|s| ...)` and `.active(|s| ...)`). They take the same keys, except
-  that they can't be nested. `active` gives the element an id automatically.
+  `.focus(|s| ...)`, `.hover(|s| ...)` and `.active(|s| ...)`). They take the
+  same keys, except that they can't be nested. `active` gives the element an id automatically.
 
 ```lua
 style = { px = 4, py = 2, rounded_md = true, bg = 0x89b4fa, cursor = "pointer",
@@ -211,6 +214,89 @@ gpui.api.exec_command("Hello", "Lua")   -- from Lua; Rust uses runtime.run_comma
 **Errors.** Lua errors are printed to stderr with their message and traceback.
 An error in the main script exits with status 1. An error in `render` is shown
 in the window, and the app keeps running.
+
+## Events
+
+Every element (`div`, `text`, `img`, `svg`) takes these options, besides
+`style`:
+
+| Option | |
+| --- | --- |
+| `id` | A string or integer, unique in the window. Elements that need an id get one from their position in the tree; pass one to keep focus, scroll offset and drags on the same element when the tree changes shape. |
+| `on_click(ev)` | `ev`: `x, y, modifiers, button, click_count`. Left button, or enter/space on a focused element (`button` is then `nil`). |
+| `on_mouse_down(ev)`, `on_mouse_up(ev)` | `x, y, modifiers, button, click_count`. Any button, while the mouse is over the element. |
+| `on_mouse_move(ev)` | `x, y, modifiers`, and `button` if one is held. While the mouse is over the element. |
+| `on_hover(ev)` | `x, y, modifiers, hovered`. `hovered` is `true` on entering and `false` on leaving. A key press also ends hover, until the mouse moves (gpui's rule). |
+| `on_scroll_wheel(ev)` | `x, y, modifiers, dx, dy, precise`. Pixels; a mouse wheel's lines are converted, and `precise` is then `false`. |
+| `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. |
+| `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
+| `focusable` | `true`: the element can have keyboard focus. |
+| `on_key_down(ev)`, `on_key_up(ev)` | `key, key_char, modifiers, is_held`. `key` is named as in key bindings (`"a"`, `"enter"`); `key_char` is the text it types, or `nil`; `is_held` is `true` for key repeats. |
+| `key_context` | Names this part of the window for [key bindings](#key-bindings). |
+
+`x` and `y` are pixels from the window's top left corner. `button` is
+`"left"`, `"right"`, `"middle"`, `"back"` or `"forward"`. `modifiers` is
+`{ shift, ctrl, alt, cmd, fn }`, all booleans (`platform` is the same as
+`cmd`). Events bubble: nested elements' handlers all run, innermost first.
+
+**Re-rendering.** The window re-renders after a handler runs, unless the
+handler returns `false`. Do that in frequent events that changed nothing:
+
+```lua
+on_mouse_move = function(ev)
+  local cell = math.floor(ev.x / 20)
+  if cell == current then return false end  -- nothing to redraw
+  current = cell
+end
+```
+
+Only `false` counts, not `nil`. `gpui.api` calls made by the handler still take
+effect. An error is printed to stderr, and the window re-renders. `on_drag` is
+the exception: its return value is the drag's value, and it always re-renders.
+
+**Focus.** Keys go to the focused element, then to its ancestors. With nothing
+focused, no element gets them, not even the window's root. Clicking a
+`focusable` element focuses it, and so does `gpui.api.focus(win, id)`, which
+takes effect with the next render: it may be called right after `open_window`,
+or together with the state change that makes the element appear. Focus follows
+the element's `id`, and is lost when a render leaves the element out.
+
+```lua
+gpui.ui.div({ id = "name", focusable = true,
+  style = { border_1 = true, border_color = 0x45475a, focus = { border_color = 0x89b4fa } },
+  on_key_down = function(ev)
+    if ev.key == "backspace" then name = name:sub(1, -2)
+    elseif ev.key_char and not ev.modifiers.cmd then name = name .. ev.key_char end
+  end }, { name })
+```
+
+## Key bindings
+
+```lua
+gpui.keymap.set("global", "cmd-s", "Save", { desc = "Save the file" })   -- a user command
+gpui.keymap.set("global", "ctrl-k ctrl-c", function() log = {} end)      -- a sequence
+gpui.keymap.set("Editor", "escape", function() editing = false end)      -- only inside key_context "Editor"
+gpui.keymap.del("global", "cmd-s")
+gpui.keymap.list()   -- { { context, keys, rhs, desc }, ... }
+```
+
+- `keys` is one or more keystrokes separated by spaces: modifiers (`cmd`,
+  `ctrl`, `alt`, `shift`, `fn`, or `secondary`, which is cmd on macOS and ctrl
+  elsewhere), then a key, joined by `-`.
+- `context` is `"global"`, or matches the `key_context` of the focused element
+  and its ancestors. gpui's expressions work: `"Editor && mode == insert"`,
+  `"Panel > List"`, with `key_context = "Editor mode=insert"`.
+- `rhs` is a function called without arguments, or a user command, optionally
+  with arguments (`"Open a.txt"`). The command is looked up when the key is
+  pressed.
+- Setting the same context and keys again replaces the binding. `del` of a
+  binding that doesn't exist is an error.
+- A binding with a context beats a global one, and an inner context beats an
+  outer one. A bound key does not reach `on_key_down`.
+- If a binding is also the start of a longer one, it runs after a second
+  without the next key.
+- Bindings work in every window of the app, including a Rust host's own. Every
+  Lua window re-renders afterwards, unless `rhs` returns `false`.
 
 ## Async
 
@@ -327,7 +413,8 @@ setup; in VS Code, set `Lua.workspace.library`.
 The file is never loaded at runtime. `cargo test` keeps it true: the
 `gpui.StyleBase` class is generated from the tables in `style.rs` (after
 adding a style key, run `UPDATE_TYPES=1 cargo test -p luagpui types_`), and
-every function in `gpui.api`, `gpui.ui`, `gpui.uv` and `gpui.async` must be
+every function in `gpui.api`, `gpui.ui`, `gpui.uv`,
+`gpui.async` and `gpui.keymap` must be
 declared there. Declare new API in `types/gpui.lua` when you add it.
 
 ## Runtime path and plugins
@@ -395,6 +482,7 @@ gpui_platform::application().run(|cx| {
     let _ = rt.run_command("Hello", "from Rust", cx);    // a command a plugin registered
     let _ = rt.exec_file(Path::new("extra.lua"), cx);    // run more Lua
     let _ = rt.exec_lua("gpui.api.exec_command('Hello')", cx);
+    let _ = rt.set_keymap("global", "cmd-h", "Hello", "Say hello", cx);  // also del_keymap, keymaps
     let commands = rt.commands();                        // name + desc, e.g. for a palette
 });
 ```
@@ -428,6 +516,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, styles.lua, async.lua, app/ = init.lua + lua/)
+examples/             Lua examples (hello.lua, counter.lua, styles.lua, events.lua, async.lua, app/ = init.lua + lua/)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
