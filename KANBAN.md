@@ -28,9 +28,6 @@ the block is lifted.
 - [ ] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
   From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
   Worker luagpui-reliable-pending-7baa (Sonnet).
-- [ ] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
-  Each app currently writes its own `:` prompt; add completion.
-  Worker luagpui-built-in-command-1654.
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
@@ -38,6 +35,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
+  gpui.cmdline (history, name+arg completion, inline errors), gpui.palette, gpui.ui.select / input_prompt, per-window overlay slot surviving reload; keymap opt input=false. Files example uses it. Overlays not yet seen by eye. Merged 2026-12-22.
 - [x] **T-023** LuaGPUI image memory cap and svg cache invalidation
   LRU cap by decoded bytes (256 MB default; gpui.api.set_image_cache, Host::image_cache_bytes), never evicts on-screen images, frees GPU textures; svgs re-read on mtime/size change via svg().data. Merged 2026-12-22.
 - [x] **T-020** LuaGPUI focus and input polish: immediate focus, tab navigation, on_focus/on_blur, stop propagation
