@@ -3648,6 +3648,7 @@ function BubblingEvent:stop_propagation() end
 ---@field on_change (fun(size: number|string, ev: gpui.MouseDragEvent|gpui.KeyEvent): boolean?)?
 ---@field min_first number? Pixels. Default 40.
 ---@field min_second number? Pixels. Default 40.
+---@field gap number? Pixels between the panes, instead of a line.
 ---@field on_click nil
 
 ---@class gpui.TableColumn

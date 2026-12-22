@@ -364,8 +364,8 @@ impl ContextMenuHandler {
                             return Err(rt_err(message));
                         }
                     };
-                    // Asking for the items changes nothing.
-                    Ok(Value::Boolean(false))
+                    // It may have selected what the menu is for.
+                    Ok(Value::Boolean(items.is_some()))
                 });
                 match items {
                     Some(items) => Rc::new(items),

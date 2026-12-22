@@ -1,6 +1,7 @@
 -- The left pane: the entries of the directory.
 
 local fs = require("files.fs")
+local menu = require("files.menu")
 local state = require("files.state")
 local theme = require("files.theme")
 
@@ -17,59 +18,49 @@ function M.icon(entry, size)
   return gpui.ui.svg({ path = icon[1], style = { size = size, flex_none = true, text_color = icon[2] } })
 end
 
---- The columns of a row, shared by the header and the entries.
-local function columns(name, size, date)
-  return {
-    gpui.ui.div({ style = { flex_1 = true, min_w = 0, flex = true, items_center = true, gap = 2 } }, name),
-    gpui.ui.div({ style = { w = theme.size_width, flex_none = true, text_right = true } }, { size }),
-    gpui.ui.div({ style = { w = theme.date_width, flex_none = true, text_right = true } }, { date }),
-  }
+local function muted(text)
+  return gpui.ui.text(text, { style = { truncate = true, text_color = "@muted" } })
 end
 
--- A row's props change only if its entry or its selection does, so moving the
--- selection runs `render` for two rows.
-local Row = gpui.component({
-  name = "Row",
-  render = function(_, props)
-    local entry = props.entry
-    local children = columns({
+local COLUMNS = {
+  { title = "Name", cell = function(entry)
+    return gpui.ui.div({ style = { flex = true, items_center = true, gap = 2 } }, {
       M.icon(entry, "16px"),
-      gpui.ui.text(entry.label, { style = { truncate = true, text_color = "@text" } }),
-      entry.link and gpui.ui.text("↗", { style = { flex_none = true } }),
-    }, entry.kind == "directory" and "–" or fs.format_size(entry.size), fs.format_time(entry.mtime))
-    return gpui.ui.div({
-      style = props.selected and theme.selected_row or theme.row,
-      on_click = function(ev)
-        state.select(props.index)
-        if ev.click_count == 2 then state.open() end
-      end,
-    }, children)
-  end,
-})
+      gpui.ui.text(entry.label, { style = { truncate = true } }),
+      entry.link and gpui.ui.text("↗", { style = { flex_none = true, text_color = "@muted" } }),
+    })
+  end },
+  { title = "Size", width = theme.size_width, align = "right", cell = function(entry)
+    return muted(entry.kind == "directory" and "–" or fs.format_size(entry.size))
+  end },
+  { title = "Modified", width = theme.date_width, align = "right", cell = function(entry)
+    return muted(fs.format_time(entry.mtime))
+  end },
+}
 
 --- props: `entries` (a new table when they change), `selected` (an index),
 --- `message` (shown when there are no entries).
 M.Listing = gpui.component({
   name = "Listing",
   render = function(_, props)
-    local entries = props.entries
-    return gpui.ui.div({
-      style = { size_full = true, flex = true, flex_col = true, relative = true },
-    }, {
-      gpui.ui.div({
-        style = { theme.header, px = 5, text_color = "@muted" },
-      }, columns({ "Name" }, "Size", "Modified")),
-      -- Always there, even when empty: state.lua scrolls it.
-      gpui.ui.list({
-        id = "entries", count = #entries, item_height = theme.row_height,
-        style = { flex_1 = true, mx = 2, my = 1 },
-        render_item = function(i)
-          return Row({ key = entries[i].name, entry = entries[i], index = i, selected = i == props.selected })
-        end,
-      }),
-      #entries == 0 and gpui.ui.div({
-        style = { absolute = true, top = 16, left = 0, right = 0, text_center = true, text_color = "@muted" },
-      }, { props.message }),
+    return gpui.ui.table({
+      id = "entries",      -- state.lua scrolls it
+      focusable = false,   -- the focus stays on "root", and init.lua binds the keys
+      columns = COLUMNS, rows = props.entries, selected = props.selected, row_height = theme.row_height,
+      on_select = state.select,
+      on_activate = function(i)
+        state.select(i)
+        state.open()
+      end,
+      row_options = function(entry, i)
+        return {
+          context_menu = function()
+            state.select(i)   -- the commands are about the selected entry
+            return menu.entry(entry)
+          end,
+        }
+      end,
+      empty = props.message,
     })
   end,
 })

@@ -21,17 +21,21 @@ local HEADER = 28 -- px
 local MIN_WIDTH = 40
 
 local outer_style = gpui.style({
-  flex = true, flex_col = true, size_full = true, min_w = 0, min_h = 0, overflow_hidden = true, text_sm = true,
+  flex = true, flex_col = true, relative = true, size_full = true, min_w = 0, min_h = 0,
+  overflow_hidden = true, text_sm = true,
 })
 local header_style = gpui.style({
   flex = true, flex_none = true, h = HEADER .. "px", w_full = true, px = "6px", border_b_1 = true,
   border_color = "@border", text_xs = true, font_weight = "medium", text_color = "@muted",
 })
-local list_style = gpui.style({ flex_1 = true, min_h = 0, w_full = true })
-local ROW = { flex = true, items_center = true, size_full = true, px = "6px" }
+local PAD = 4 -- px, above and below the rows
+local list_style = gpui.style({ flex_1 = true, min_h = 0, mx = "6px", my = PAD .. "px" })
+local ROW = { flex = true, items_center = true, size_full = true, rounded = "5px" }
 local row_style = gpui.style({ ROW, hover = { bg = "@hover" } })
 local selected_style = gpui.style({ ROW, bg = "@selected" })
-local empty_style = gpui.style({ flex = true, flex_1 = true, items_center = true, justify_center = true, text_color = "@muted" })
+local empty_style = gpui.style({
+  absolute = true, top = HEADER .. "px", bottom = 0, left = 0, right = 0, p = 4, flex = true,
+  items_center = true, justify_center = true, text_color = "@muted" })
 local title_style = gpui.style({ min_w = 0, truncate = true })
 local grip_style = gpui.style({
   absolute = true, right = 0, top = 0, bottom = 0, w = "9px", flex = true, justify_end = true, items_center = true,
@@ -202,16 +206,11 @@ function gpui.ui.table(opts)
     return element("table", merged, cells)
   end
 
-  local body
-  if count > 0 then
-    -- The same id as the table's: gpui.api.scroll_to finds lists, focus finds the
-    -- table.
-    body = mark(host.list("table", {
-      id = rest.id, count = count, item_height = height .. "px", render_item = render_row, style = list_style,
-    }), "reveal", selected and selected >= 1 and selected <= count and selected or nil)
-  else
-    body = div({ style = empty_style }, opts.empty or nil)
-  end
+  -- The same id as the table's: gpui.api.scroll_to finds lists, focus finds the table.
+  -- Without rows, too, for a scroll_to that comes before them.
+  local body = mark(host.list("table", {
+    id = rest.id, count = count, item_height = height .. "px", render_item = render_row, style = list_style,
+  }), "reveal", selected and selected >= 1 and selected <= count and selected or nil)
 
   if on_select or on_activate then
     local function go(i, ev)
@@ -227,7 +226,7 @@ function gpui.ui.table(opts)
     local function page(sign)
       return function(ev)
         local bounds = host.bounds()
-        local lines = bounds and floor((bounds.height - HEADER) / height) - 1 or 1
+        local lines = bounds and floor((bounds.height - HEADER - 2 * PAD) / height) - 1 or 1
         return by(sign * math.max(lines, 1))(ev)
       end
     end
@@ -243,6 +242,9 @@ function gpui.ui.table(opts)
     kit.interactive(rest, false)
   end
   rest.style = styled("table", outer_style, opts.style)
-  local all = element("table", rest, { div({ style = header_style }, header), body })
+  local all = element("table", rest, {
+    div({ style = header_style }, header), body,
+    count == 0 and opts.empty and div({ style = empty_style }, opts.empty),
+  })
   return mark(mark(all, "anchor"), "ring_inside")
 end

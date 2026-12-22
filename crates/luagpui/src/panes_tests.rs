@@ -145,10 +145,10 @@ fn split_panes() {
     grip(&mut vcx, -200.);
     assert_eq!(width(&mut vcx, "first"), 40.);
     grip(&mut vcx, 400.);
-    assert_eq!(width(&mut vcx, "first"), 260.);
+    assert_eq!(width(&mut vcx, "first"), 259.);
     log(&rt);
     vcx.simulate_keystrokes("tab left left right up");
-    assert_eq!(log(&rt), ["244", "228", "244"]);
+    assert_eq!(log(&rt), ["243", "227", "243"]);
     assert!(ring(&mut vcx));
 
     // A share stays one.
@@ -162,11 +162,11 @@ fn split_panes() {
     assert_eq!(log(&rt), ["55%", "60%"]);
     assert_eq!(width(&mut vcx, "first"), 180.);
     grip(&mut vcx, 90.);
-    assert_eq!(width(&mut vcx, "first"), 200.);
+    assert_eq!(width(&mut vcx, "first"), 199.);
     check(&mut vcx);
     // More than there is room for: `min_second` holds.
     exec(&rt, &mut vcx, "size = 5000; gpui.api.notify(win)");
-    assert_eq!(width(&mut vcx, "first"), 200.);
+    assert_eq!(width(&mut vcx, "first"), 199.);
     log(&rt);
 
     exec(
@@ -296,9 +296,9 @@ fn a_table_shows_selects_and_activates_rows() {
     // The click gave it the focus.
     vcx.simulate_keystrokes("up enter home up");
     assert_eq!(log(&rt), ["select 2", "activate 2", "select 1"]);
-    // 200 high, less the header: 6 rows, and one stays in view.
+    // 200 high, less the header: 5 rows, and one stays in view.
     vcx.simulate_keystrokes("pagedown pagedown pageup");
-    assert_eq!(log(&rt), ["select 6", "select 11", "select 6"]);
+    assert_eq!(log(&rt), ["select 5", "select 9", "select 5"]);
     vcx.simulate_keystrokes("end");
     assert_eq!(log(&rt), ["bound"], "the app's keys come first");
     exec(&rt, &mut vcx, "selected = 90; gpui.api.notify(win)");

@@ -83,11 +83,13 @@ function M.render()
     style = { size_full = true, flex = true, flex_col = true, text_sm = true },
   }, {
     top_bar(s),
-    gpui.ui.div({ style = { flex_1 = true, min_h = 0, flex = true, gap = 2, px = 2 } }, {
-      gpui.ui.div({ style = { theme.pane, flex_1 = true } }, {
+    gpui.ui.split({
+      style = { flex_1 = true, px = 2 }, gap = 8,
+      size = s.split, min_first = 320, min_second = 240, on_change = function(size) s.split = size end,
+      first = gpui.ui.div({ style = theme.pane }, {
         listing.Listing({ entries = s.shown, selected = s.index, message = empty_message(s) }),
       }),
-      gpui.ui.div({ style = { theme.pane, w = "45%", flex_none = true } }, {
+      second = gpui.ui.div({ style = theme.pane }, {
         entry and preview({
           key = path .. "@" .. entry.mtime .. "/" .. entry.size, entry = entry, dir = s.dir, path = path,
           -- Up to 200 lines, which stay as they are while the rest of the window

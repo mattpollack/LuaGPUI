@@ -119,7 +119,7 @@ end
 
 local SPLIT = {
   first = "child", second = "child", axis = kit.one_of("row", "column"), size = "any",
-  on_change = "function", min_first = "number", min_second = "number", on_click = false,
+  on_change = "function", min_first = "number", min_second = "number", gap = "number", on_click = false,
 }
 local GRIP = 9 -- px
 local STEP = 16
@@ -133,15 +133,14 @@ local first_style = gpui.style(FIRST)
 local SECOND = { relative = true, flex_grow = 1, flex_shrink = 1, flex_basis = 0, min_w = 0, min_h = 0, flex = true }
 local second_style = gpui.style(SECOND)
 local inner_style = {
-  row = gpui.style({ size_full = true, min_w = 0, min_h = 0, pl = "1px", overflow_hidden = true, flex = true, flex_col = true }),
-  column = gpui.style({ size_full = true, min_w = 0, min_h = 0, pt = "1px", overflow_hidden = true, flex = true, flex_col = true }),
+  row = gpui.style({ size_full = true, min_w = 0, min_h = 0, overflow_hidden = true, flex = true, flex_col = true }),
+  column = gpui.style({ size_full = true, min_w = 0, min_h = 0, overflow_hidden = true, flex = true, flex_col = true }),
 }
 -- Over the edge between the panes: a line that is easier to hit than it is wide.
-local BEFORE = -(GRIP - 1) / 2 .. "px"
 local grip_style = {
-  row = gpui.style({ absolute = true, top = 0, bottom = 0, left = BEFORE, w = GRIP .. "px", flex = true,
+  row = gpui.style({ absolute = true, top = 0, bottom = 0, flex = true,
                      justify_center = true, cursor_col_resize = true, rounded = "3px" }),
-  column = gpui.style({ absolute = true, left = 0, right = 0, top = BEFORE, h = GRIP .. "px", flex = true,
+  column = gpui.style({ absolute = true, left = 0, right = 0, flex = true,
                         flex_col = true, justify_center = true, cursor_row_resize = true, rounded = "3px" }),
 }
 local line = {
@@ -160,12 +159,15 @@ function gpui.ui.split(opts)
   end
   local min_first = kit.finite("split", "min_first", opts.min_first or 40)
   local min_second = kit.finite("split", "min_second", opts.min_second or 40)
+  -- What is between the panes: a line, or just room.
+  local gap = kit.finite("split", "gap", opts.gap or 1)
+  local width = math.max(GRIP, gap)
   local on_change = opts.on_change
   local row = axis == "row"
 
   --- Tells the app about a new size of the first pane, in pixels.
   local function resize(px, all, ev)
-    local most = math.max(all - min_second, min_first)
+    local most = math.max(all - min_second - gap, min_first)
     px = math.max(min_first, math.min(px, most))
     local new
     if percent then
@@ -179,15 +181,16 @@ function gpui.ui.split(opts)
   end
 
   local grip = {
-    style = grip_style[axis], focusable = on_change ~= nil, focus_ring = true,
+    style = { grip_style[axis], { [row and "left" or "top"] = (gap - width) / 2 .. "px", [row and "w" or "h"] = width .. "px" } },
+    focusable = on_change ~= nil, focus_ring = true,
   }
   if on_change then
     grip.on_mouse_drag = function(ev)
       if ev.phase == "start" then ev:stop_propagation() end
       local all = host.bounds()
       if ev.phase ~= "move" or not all then return false end
-      if row then return resize(ev.x - ev.offset_x + (GRIP - 1) / 2 - all.x, all.width, ev) end
-      return resize(ev.y - ev.offset_y + (GRIP - 1) / 2 - all.y, all.height, ev)
+      if row then return resize(ev.x - ev.offset_x + (width - gap) / 2 - all.x, all.width, ev) end
+      return resize(ev.y - ev.offset_y + (width - gap) / 2 - all.y, all.height, ev)
     end
     local function by(delta)
       return function(ev)
@@ -196,7 +199,7 @@ function gpui.ui.split(opts)
         local length = row and all.width or all.height
         local px = percent and percent / 100 * length or size
         -- As it is shown.
-        px = math.max(min_first, math.min(px, math.max(length - min_second, min_first)))
+        px = math.max(min_first, math.min(px, math.max(length - min_second - gap, min_first)))
         return resize(px + delta, length, ev)
       end
     end
@@ -206,13 +209,14 @@ function gpui.ui.split(opts)
   end
 
   local min = row and "min_w" or "min_h"
+  local shown = not opts.gap and line[axis] or nil
   rest.style = styled("split", outer_style[axis], opts.style)
   return mark(element("split", rest, {
     div({ style = { first_style, { flex_basis = percent and size or size .. "px", [min] = min_first .. "px" } } },
         opts.first or nil),
-    div({ style = { second_style, { [min] = min_second .. "px" } } }, {
-      div({ style = inner_style[axis] }, opts.second or nil),
-      on_change and mark(div(grip, line[axis]), "within") or div({ style = grip_style[axis] }, line[axis]),
+    div({ style = { second_style, { [min] = min_second + gap .. "px" } } }, {
+      div({ style = { inner_style[axis], { [row and "pl" or "pt"] = gap .. "px" } } }, opts.second or nil),
+      on_change and mark(div(grip, shown), "within") or div({ style = grip.style }, shown),
     }),
   }), "anchor")
 end
