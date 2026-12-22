@@ -1,6 +1,6 @@
 -- The right pane: a preview of one entry. app.lua gives every entry its own
--- `key`, so each has its own instance: `mount` reads the file, and `unmount`
--- drops the read if the selection has moved on.
+-- `key`, so each has its own instance: `mount` reads the file in a coroutine of
+-- the component, which ends with it when the selection moves on.
 
 local fs = require("files.fs")
 local listing = require("files.listing")
@@ -78,25 +78,21 @@ local function info_body(self, props)
   })
 end
 
---- Asks `file` what a binary file is, for as long as the component lives.
-local function describe(self)
-  -- self:wrap re-renders this pane only; a coroutine would re-render the window.
-  local process = gpui.system({ "file", "-b", self.props.path }, { timeout = 10000 }, self:wrap(function(result)
-    if result.code == 0 then self.description = fs.utf8(result.stdout):match("^[^\n]*") end
-    self.ready = true
-  end))
-  self:on_cleanup(function() process:kill() end)
-end
-
+--- Reads the file, and asks `file` what it is if it is binary.
 local function read(self)
-  gpui.fs.read(self.props.path, { max_bytes = MAX_BYTES }, self:wrap(function(err, data, truncated)
-    if err then
-      self.ready, self.description = true, "Can't be read"
-      return
-    end
+  gpui.async.sleep(DELAY)
+  local path = self.props.path
+  local data, err, truncated = gpui.fs.read(path, { max_bytes = MAX_BYTES })
+  if err then
+    self.description = "Can't be read"
+  else
     self.lines, self.cut = to_lines(data, truncated)
-    if self.lines then self.ready = true else describe(self) end
-  end))
+    if not self.lines then
+      local result = gpui.async.system({ "file", "-b", path }, { timeout = 10000 })
+      if result and result.code == 0 then self.description = fs.utf8(result.stdout):match("^[^\n]*") end
+    end
+  end
+  self.ready = true
 end
 
 --- props: `entry`, `dir` and `path`. They never change in an instance.
@@ -107,13 +103,7 @@ return gpui.component({
     return { ready = props.entry.kind ~= "file" }
   end,
   mount = function(self)
-    if self.ready then return end
-    local timer = gpui.uv.new_timer()
-    self:on_cleanup(function() timer:close() end)
-    timer:start(DELAY, 0, function()
-      read(self)
-      return false   -- nothing to draw yet
-    end)
+    if not self.ready then self:async(read, self) end
   end,
   render = function(self, props)
     local entry = props.entry

@@ -44,15 +44,13 @@ local Counter = gpui.component({
   end,
 })
 
--- A timer that lives as long as the component. self:wrap makes its callback
--- re-render the clock, not the window.
+-- self:timer lives as long as the component, and re-renders the clock, not the
+-- window.
 local Clock = gpui.component({
   name = "Clock",
   init = function() return { seconds = 0 } end,
   mount = function(self)
-    local timer = gpui.uv.new_timer()
-    timer:start(1000, 1000, self:wrap(function() self.seconds = self.seconds + 1 end))
-    self:on_cleanup(function() timer:close() end)
+    self:timer(1000, 1000, function() self.seconds = self.seconds + 1 end)
   end,
   render = function(self)
     return box({ "Open for " .. self.seconds .. " s", renders(self) })
