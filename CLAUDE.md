@@ -12,6 +12,7 @@ cargo build --workspace
 cargo test --workspace                     # unit tests + headless gpui view tests, no window needed
 cargo clippy --workspace --all-targets     # must stay warning-free
 cargo fmt --all
+cargo bench -p luagpui-bench                # Lua against Rust, about 5 min; results in docs/perf.md
 cargo run -p luagpui-cli -- examples/hello.lua
 ```
 
@@ -57,6 +58,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `example_tests.rs`: the one test that runs every example (see Commands).
   - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
+- `crates/luagpui-bench/`: benchmarks on gpui's `BenchAppContext`. `src/workloads.lua` and `src/lib.rs` define the same UI in Lua and Rust: change both. Compare instructions, not wall time, on a busy machine.
+- `docs/perf.md`: what Lua costs, and what to optimise next.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
 

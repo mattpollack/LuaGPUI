@@ -61,6 +61,7 @@ cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files 
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
 cargo test --workspace
+cargo bench -p luagpui-bench                       # what Lua costs: see docs/perf.md
 ```
 
 The binary is `target/debug/luagpui`:
