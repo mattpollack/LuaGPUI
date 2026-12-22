@@ -269,6 +269,43 @@ pub(crate) struct Wins {
     /// The views whose `render` read the state of a window, or, under
     /// [`LIST`], which windows there are.
     readers: HashMap<WindowId, HashMap<EntityId, WeakEntity<LuaView>>>,
+    /// The windows with a message box; more than once if they have several.
+    boxes: Vec<AnyWindowHandle>,
+}
+
+/// Exists while a window has a message box (see [`quit`]).
+pub(crate) struct BoxOpen(SharedRef, AnyWindowHandle);
+
+impl BoxOpen {
+    pub(crate) fn new(rt: &Runtime, window: AnyWindowHandle) -> Self {
+        rt.shared.borrow_mut().wins.boxes.push(window);
+        Self(rt.shared.clone(), window)
+    }
+}
+
+impl Drop for BoxOpen {
+    fn drop(&mut self) {
+        let boxes = &mut self.0.borrow_mut().wins.boxes;
+        if let Some(i) = boxes.iter().position(|w| *w == self.1) {
+            boxes.swap_remove(i);
+        }
+    }
+}
+
+/// Quits the app. macOS ignores that, without a word, while a window has a
+/// message box, so those windows are closed first. That is safe: the box goes
+/// with its window, and AppKit doesn't answer it.
+pub(crate) fn quit(rt: &Runtime, cx: &mut App) {
+    let boxes = rt.shared.borrow().wins.boxes.clone();
+    // Deferred: a window is borrowed if one of its handlers runs.
+    cx.defer(move |cx| {
+        for window in boxes {
+            // Fails only if it was closed already.
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        // After the windows are gone.
+        cx.defer(|cx| cx.quit());
+    });
 }
 
 /// Not a window: handles start at 1.

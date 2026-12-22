@@ -338,7 +338,7 @@ impl Runtime {
             Command::Window(id, action) => crate::window::execute(self, id, action, cx),
             Command::Focus(id, target) => crate::focus::request(self, id, target, cx),
             Command::SyncKeymap => crate::keymap::sync(self, cx),
-            Command::Quit => cx.quit(),
+            Command::Quit => crate::window::quit(self, cx),
             Command::App(f) => f(cx),
             Command::Schedule(f) => {
                 let rt = self.clone();

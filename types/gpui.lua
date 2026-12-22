@@ -5,8 +5,8 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs, gpui.keymap, gpui.cmdline and gpui.palette are
--- checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.keymap,
+-- gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -15,6 +15,8 @@
 ---@field uv gpui.uv
 ---@field async gpui.async
 ---@field fs gpui.fs
+---@field clipboard gpui.clipboard
+---@field dialog gpui.dialog
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
@@ -3373,12 +3375,28 @@ function BubblingEvent:stop_propagation() end
 ---@class gpui.AutocmdEvent
 ---@field id integer The autocmd's id.
 ---@field event string
----@field data gpui.LuaReloadData
+---@field data table What it has depends on the event: `gpui.LuaReloadData` or `gpui.WinEventData`.
 
 ---`ev.data` of the `LuaReload` event: what was reloaded.
 ---@class gpui.LuaReloadData
 ---@field files string[] Absolute paths, modules included.
 ---@field modules string[] Module names.
+
+---Passed to the callback of a `LuaReload` autocmd.
+---@class gpui.LuaReloadEvent: gpui.AutocmdEvent
+---@field data gpui.LuaReloadData
+
+---`ev.data` of the `Win...` events.
+---@class gpui.WinEventData
+---@field win gpui.WindowId
+---@field width number? The new size (`WinResized`).
+---@field height number?
+---@field x number? The new position (`WinMoved`).
+---@field y number?
+
+---Passed to the callback of a `Win...` autocmd.
+---@class gpui.WinEvent: gpui.AutocmdEvent
+---@field data gpui.WinEventData
 
 -- ===========================================================================
 -- Elements
@@ -3486,11 +3504,42 @@ function BubblingEvent:stop_propagation() end
 ---Called whenever the window re-renders; returns the element tree.
 ---@field render fun(win: gpui.WindowId): gpui.Element|string
 ---Names the window: opening the same id again while it is open keeps the
----window and its handle, and changes its `render` and `title`.
+---window and its handle, and changes its `render`, `title` and `on_close_request`.
 ---@field id string?
 ---@field title string? Default `"LuaGPUI"`.
 ---@field width number? Default 800.
 ---@field height number? Default 600.
+---The top left corner, from the top left of the main screen. Default: centered.
+---@field x number?
+---@field y number?
+---How small the user can make the window.
+---@field min_width number?
+---@field min_height number?
+---@field resizable boolean? Default `true`.
+---@field minimizable boolean? Default `true`.
+---@field movable boolean? Default `true`.
+---`"transparent"`: the content reaches up behind the window buttons. `"none"`:
+---no buttons either, and the user can't resize or minimize the window.
+---@field titlebar "normal"|"transparent"|"none"?
+---@field maximized boolean? Start maximized.
+---@field fullscreen boolean? Start in fullscreen.
+---@field focus boolean? `false`: open without taking the focus. Default `true`.
+---`"floating"`: above the app's normal windows. `"popup"`: above all apps.
+---@field kind "normal"|"floating"|"popup"?
+---The user wants to close the window: `false` keeps it open. Every window
+---re-renders after it, whatever it returns. `win_close` doesn't call it.
+---@field on_close_request (fun(win: gpui.WindowId): boolean?)?
+
+---What `gpui.api.win_get_state` returns.
+---@class gpui.WinState
+---@field title string
+---@field x number From the top left of the screen the window is on.
+---@field y number
+---@field width number Of the content.
+---@field height number
+---@field active boolean Has the keyboard focus.
+---@field maximized boolean
+---@field fullscreen boolean
 
 ---@class gpui.UserCommandOpts
 ---@field desc string?
@@ -3501,7 +3550,8 @@ function BubblingEvent:stop_propagation() end
 ---@field complete (fun(arglead: string, cmdline: string): string[]?)?
 
 ---@class gpui.AutocmdOpts
----Returning `true` deletes the autocmd.
+---Returning `true` deletes the autocmd. After a `Win...` event every window
+---re-renders, unless it returns `false`.
 ---@field callback fun(ev: gpui.AutocmdEvent): boolean?
 ---@field desc string?
 
@@ -3563,7 +3613,51 @@ function gpui.api.set_value(win, id, text) end
 ---@param opts gpui.ScrollToOpts?
 function gpui.api.scroll_to(win, id, index, opts) end
 
----Quits the app.
+---Closes a window, without asking `on_close_request`. Like the other `win_*`
+---functions, it takes effect once the current handler or callback has returned,
+---and does nothing if the window is closed.
+---@param win gpui.WindowId
+function gpui.api.win_close(win) end
+
+---@param win gpui.WindowId
+---@param title string
+function gpui.api.win_set_title(win, title) end
+
+---Resizes the content of a window, at most to the size of the screen. Does
+---nothing in fullscreen.
+---@param win gpui.WindowId
+---@param width number
+---@param height number
+function gpui.api.win_set_size(win, width, height) end
+
+---Brings a window and the app to the front, with the focus.
+---@param win gpui.WindowId
+function gpui.api.win_activate(win) end
+
+---Minimizes a window. `win_activate` brings it back.
+---@param win gpui.WindowId
+function gpui.api.win_minimize(win) end
+
+---Makes a window fill the screen, or gives it its earlier size back.
+---@param win gpui.WindowId
+function gpui.api.win_zoom(win) end
+
+---@param win gpui.WindowId
+---@param on boolean
+function gpui.api.win_set_fullscreen(win, on) end
+
+---The state of a window; `nil` if it isn't open. A `render` that calls this runs
+---again when the state changes.
+---@param win gpui.WindowId
+---@return gpui.WinState?
+function gpui.api.win_get_state(win) end
+
+---The open windows. A `render` that calls this runs again when one opens or closes.
+---@return gpui.WindowId[]
+function gpui.api.list_wins() end
+
+---Quits the app, without asking `on_close_request`. Windows with a message box
+---are closed first.
 function gpui.api.quit() end
 
 ---The runtime path, in search order.
@@ -3598,9 +3692,11 @@ function gpui.api.reload(module) end
 
 ---Runs a callback on an event. An autocmd created while a file loads is
 ---removed when that file is reloaded.
----@param event "LuaReload"
+---@param event "LuaReload"|"WinNew"|"WinClosed"|"WinEnter"|"WinLeave"|"WinMoved"|"WinResized"
 ---@param opts gpui.AutocmdOpts
 ---@return integer id
+---@overload fun(event: "LuaReload", opts: { callback: (fun(ev: gpui.LuaReloadEvent): boolean?), desc: string? }): integer
+---@overload fun(event: "WinNew"|"WinClosed"|"WinEnter"|"WinLeave"|"WinMoved"|"WinResized", opts: { callback: (fun(ev: gpui.WinEvent): boolean?), desc: string? }): integer
 function gpui.api.create_autocmd(event, opts) end
 
 ---Removes an autocmd. An unknown id is an error.
@@ -4162,6 +4258,118 @@ function gpui.fs.parents(path) end
 ---@param markers string|string[]
 ---@return string?
 function gpui.fs.root(path, markers) end
+
+-- ===========================================================================
+-- gpui.clipboard, gpui.dialog and other apps
+-- ===========================================================================
+
+---What went wrong, in `gpui.dialog` and `gpui.clipboard`. `tostring(err)` is readable.
+---@class gpui.DesktopError
+---@field code string `"ENOWINDOW"` if a message box has no window, else `"UNKNOWN"`, `"EACCES"` or `"ENOTSUP"`.
+---@field message string
+
+---The system's clipboard. `read` and `read_image` take a callback, or yield
+---inside `gpui.async.run`, like `gpui.fs`. Calls take effect in order.
+---@class gpui.clipboard
+gpui.clipboard = {}
+
+---An image file.
+---@class gpui.ClipboardImage
+---@field format "png"|"jpg"|"webp"|"gif"|"svg"|"bmp"|"tiff"|"ico"|"pnm"
+---@field data string
+
+---The text on the clipboard, or `nil` if there is none.
+---@param callback (fun(err: gpui.DesktopError?, text: string?): boolean?)?
+---@return string? text
+---@return gpui.DesktopError? err
+function gpui.clipboard.read(callback) end
+
+---Replaces what is on the clipboard.
+---@param text string
+function gpui.clipboard.write(text) end
+
+---The image on the clipboard, or `nil` if there is none.
+---@param callback (fun(err: gpui.DesktopError?, image: gpui.ClipboardImage?): boolean?)?
+---@return gpui.ClipboardImage? image
+---@return gpui.DesktopError? err
+function gpui.clipboard.read_image(callback) end
+
+---Puts an image on the clipboard. `data` is not checked or converted.
+---@param image gpui.ClipboardImage
+function gpui.clipboard.write_image(image) end
+
+---The system's dialogs. They take a callback, or yield inside
+---`gpui.async.run`, like `gpui.fs`. If the user cancels, both the result and
+---the error are `nil`.
+---@class gpui.dialog
+gpui.dialog = {}
+
+---@class gpui.OpenDialogOpts
+---Files can be picked. Default `true`.
+---@field files boolean?
+---Directories can be picked. Default `false`.
+---@field directories boolean?
+---More than one can be picked. Default `false`.
+---@field multiple boolean?
+---The label of the button.
+---@field prompt string?
+
+---@class gpui.SaveDialogOpts
+---The directory to start in. By default the system chooses.
+---@field dir string?
+---The suggested file name.
+---@field name string?
+
+---@class gpui.MessageOpts
+---@field detail string? Smaller text below the message.
+---@field level ("info"|"warning"|"critical")? Default `"info"`.
+---@field buttons string[]? Default `{ "OK" }`. The first one is the default button.
+---@field cancel integer? The number of the button that escape presses. Default: the one labelled `"Cancel"`.
+---@field win gpui.WindowId? Default: the active window, or the only one.
+
+---Lets the user pick existing files or directories.
+---@overload fun(callback: fun(err: gpui.DesktopError?, paths: string[]?): boolean?)
+---@param opts gpui.OpenDialogOpts?
+---@param callback (fun(err: gpui.DesktopError?, paths: string[]?): boolean?)?
+---@return string[]? paths A list, also if there is only one.
+---@return gpui.DesktopError? err
+function gpui.dialog.open(opts, callback) end
+
+---Asks where to save a file. Writes nothing.
+---@overload fun(callback: fun(err: gpui.DesktopError?, path: string?): boolean?)
+---@param opts gpui.SaveDialogOpts?
+---@param callback (fun(err: gpui.DesktopError?, path: string?): boolean?)?
+---@return string? path
+---@return gpui.DesktopError? err
+function gpui.dialog.save(opts, callback) end
+
+---Shows a message box and waits for a button. The result is `nil` if the
+---window was closed instead.
+---@overload fun(text: string, callback: fun(err: gpui.DesktopError?, index: integer?, label: string?): boolean?)
+---@param text string
+---@param opts gpui.MessageOpts?
+---@param callback (fun(err: gpui.DesktopError?, index: integer?, label: string?): boolean?)?
+---@return integer? index The number of the button.
+---@return gpui.DesktopError? err
+---@return string? label
+function gpui.dialog.message(text, opts, callback) end
+
+---Opens a URL in the app for its scheme. Anything else, and a `file:` URL,
+---is an error.
+---@param url string
+function gpui.api.open_url(url) end
+
+---Opens a file or a directory in its default app.
+---@param path string
+---@return true? ok
+---@return gpui.fs.Error? err If the path doesn't exist.
+function gpui.api.open_path(path) end
+
+---Selects a file in Finder.
+---@param path string
+---@return true? ok
+---@return gpui.fs.Error? err If the path doesn't exist.
+function gpui.api.reveal_path(path) end
 
 -- ===========================================================================
 -- gpui.keymap

@@ -37,3 +37,15 @@ end, {
 gpui.api.create_user_command("Refresh", function()
   state.refresh()
 end, { desc = "Read the current directory again" })
+
+gpui.api.create_user_command("CopyPath", function()
+  state.copy_path()
+end, { desc = "Copy the path of the selected entry" })
+
+gpui.api.create_user_command("Reveal", function()
+  state.reveal()
+end, { desc = "Show the selected entry in Finder" })
+
+gpui.api.create_user_command("OpenWith", function()
+  state.open_with()
+end, { desc = "Open the selected entry in its default app" })

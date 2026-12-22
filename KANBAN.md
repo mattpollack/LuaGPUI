@@ -29,18 +29,18 @@ the block is lifted.
   After T-034.
 
 ## In Progress
-- [ ] **T-029** LuaGPUI: window control from Lua (position, minimum size, close, resize, fullscreen, window events)
-  Part of "desktop basics". Worker running.
-- [ ] **T-030** LuaGPUI: clipboard, open/save dialogs, message boxes, opening URLs and files
-  Part of "desktop basics". Worker running.
 - [ ] **T-031** LuaGPUI: light and dark themes that follow the system appearance
   Also for the command line, palette and pickers, which are dark only today. Worker running.
 - [ ] **T-032** LuaGPUI: HTTP requests from Lua, and images from web addresses
   Worker running.
+- [ ] **T-029** LuaGPUI: window control from Lua (position, minimum size, close, resize, fullscreen, window events)
+  Part of "desktop basics". Worker running.
 
 ## Review
 
 ## Done
+- [x] **T-030** LuaGPUI: clipboard, open/save dialogs, message boxes, opening URLs and files
+  `gpui.clipboard`, `gpui.dialog`, `gpui.api.open_url/open_path/reveal_path`. Tested headless only: nobody has seen the real dialogs yet (try examples/dialogs.lua). Merged 2026-12-22.
 - [x] **T-025** LuaGPUI perf: opt-in gpui subtree caching for components with a fixed size
   `Component(props, { cached = { w=, h= } })`. Changing one counter beside 1,000 nodes takes 91% less work, one of 100 counters 63% less. Off by default. The file browser's preview uses it. Merged 2026-12-22.
 - [x] **T-028** LuaGPUI: investigate the todo example's window vanishing once, and small polish from the visual review

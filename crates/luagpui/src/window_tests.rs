@@ -488,6 +488,48 @@ fn a_window_can_close_from_its_own_code() {
 }
 
 #[test]
+fn quitting_closes_the_windows_with_a_message_box_first() {
+    let app = App::start(
+        r#"
+        a, b, c = show("a"), show("b"), show("c")
+        function ask(win)
+          gpui.dialog.message("Sure?", { win = win, buttons = { "Yes", "No" } },
+            function(err, i) log("answer", err, i) end)
+        end
+        ask(a)
+        "#,
+    );
+    // Answered: no reason to close it.
+    app.cx.simulate_prompt_answer("No");
+    app.cx.run_until_parked();
+    assert_eq!(app.log(), ["answer nil 2"]);
+
+    // Closing a window takes its box along.
+    app.lua("ask(b)");
+    app.lua("gpui.api.win_close(b)");
+    assert_eq!(app.log(), ["answer nil nil"]);
+
+    // A component that is gone doesn't wait for the answer, but the box is there.
+    app.lua(
+        r#"
+        local Asks = gpui.component({
+          mount = function(self)
+            self:async(function() gpui.dialog.message("Sure?", { win = c }) end)
+          end,
+          render = function() return "" end,
+        })
+        shown = true
+        a = show("a", { render = function() return shown and Asks() or "" end })
+        "#,
+    );
+    app.lua("shown = false gpui.api.notify(a)");
+    // (gpui's test platform doesn't really quit.)
+    app.lua("gpui.api.quit()");
+    assert_eq!(app.eval::<Vec<u64>>("gpui.api.list_wins()"), [1]);
+    assert!(take_reported().is_empty());
+}
+
+#[test]
 fn overlays_go_to_the_active_floating_window() {
     let app = App::start("a = show('a') b = show('b', { kind = 'floating' })");
     app.lua("gpui.api.win_activate(b)");
