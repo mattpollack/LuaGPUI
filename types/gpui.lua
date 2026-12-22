@@ -5,8 +5,8 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs, gpui.keymap, gpui.cmdline and gpui.palette are
--- checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs, gpui.clipboard, gpui.dialog, gpui.keymap,
+-- gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -15,6 +15,8 @@
 ---@field uv gpui.uv
 ---@field async gpui.async
 ---@field fs gpui.fs
+---@field clipboard gpui.clipboard
+---@field dialog gpui.dialog
 ---State that hot reload never resets, like `vim.g`. Yours to fill.
 ---@field g table<any, any>
 ---@field keymap gpui.keymap
@@ -4162,6 +4164,118 @@ function gpui.fs.parents(path) end
 ---@param markers string|string[]
 ---@return string?
 function gpui.fs.root(path, markers) end
+
+-- ===========================================================================
+-- gpui.clipboard, gpui.dialog and other apps
+-- ===========================================================================
+
+---What went wrong, in `gpui.dialog` and `gpui.clipboard`. `tostring(err)` is readable.
+---@class gpui.DesktopError
+---@field code string `"ENOWINDOW"` if a message box has no window, else `"UNKNOWN"`, `"EACCES"` or `"ENOTSUP"`.
+---@field message string
+
+---The system's clipboard. `read` and `read_image` take a callback, or yield
+---inside `gpui.async.run`, like `gpui.fs`. Calls take effect in order.
+---@class gpui.clipboard
+gpui.clipboard = {}
+
+---An image file.
+---@class gpui.ClipboardImage
+---@field format "png"|"jpg"|"webp"|"gif"|"svg"|"bmp"|"tiff"|"ico"|"pnm"
+---@field data string
+
+---The text on the clipboard, or `nil` if there is none.
+---@param callback (fun(err: gpui.DesktopError?, text: string?): boolean?)?
+---@return string? text
+---@return gpui.DesktopError? err
+function gpui.clipboard.read(callback) end
+
+---Replaces what is on the clipboard.
+---@param text string
+function gpui.clipboard.write(text) end
+
+---The image on the clipboard, or `nil` if there is none.
+---@param callback (fun(err: gpui.DesktopError?, image: gpui.ClipboardImage?): boolean?)?
+---@return gpui.ClipboardImage? image
+---@return gpui.DesktopError? err
+function gpui.clipboard.read_image(callback) end
+
+---Puts an image on the clipboard. `data` is not checked or converted.
+---@param image gpui.ClipboardImage
+function gpui.clipboard.write_image(image) end
+
+---The system's dialogs. They take a callback, or yield inside
+---`gpui.async.run`, like `gpui.fs`. If the user cancels, both the result and
+---the error are `nil`.
+---@class gpui.dialog
+gpui.dialog = {}
+
+---@class gpui.OpenDialogOpts
+---Files can be picked. Default `true`.
+---@field files boolean?
+---Directories can be picked. Default `false`.
+---@field directories boolean?
+---More than one can be picked. Default `false`.
+---@field multiple boolean?
+---The label of the button.
+---@field prompt string?
+
+---@class gpui.SaveDialogOpts
+---The directory to start in. By default the system chooses.
+---@field dir string?
+---The suggested file name.
+---@field name string?
+
+---@class gpui.MessageOpts
+---@field detail string? Smaller text below the message.
+---@field level ("info"|"warning"|"critical")? Default `"info"`.
+---@field buttons string[]? Default `{ "OK" }`. The first one is the default button.
+---@field cancel integer? The number of the button that escape presses. Default: the one labelled `"Cancel"`.
+---@field win gpui.WindowId? Default: the active window, or the only one.
+
+---Lets the user pick existing files or directories.
+---@overload fun(callback: fun(err: gpui.DesktopError?, paths: string[]?): boolean?)
+---@param opts gpui.OpenDialogOpts?
+---@param callback (fun(err: gpui.DesktopError?, paths: string[]?): boolean?)?
+---@return string[]? paths A list, also if there is only one.
+---@return gpui.DesktopError? err
+function gpui.dialog.open(opts, callback) end
+
+---Asks where to save a file. Writes nothing.
+---@overload fun(callback: fun(err: gpui.DesktopError?, path: string?): boolean?)
+---@param opts gpui.SaveDialogOpts?
+---@param callback (fun(err: gpui.DesktopError?, path: string?): boolean?)?
+---@return string? path
+---@return gpui.DesktopError? err
+function gpui.dialog.save(opts, callback) end
+
+---Shows a message box and waits for a button. The result is `nil` if the
+---window was closed instead.
+---@overload fun(text: string, callback: fun(err: gpui.DesktopError?, index: integer?, label: string?): boolean?)
+---@param text string
+---@param opts gpui.MessageOpts?
+---@param callback (fun(err: gpui.DesktopError?, index: integer?, label: string?): boolean?)?
+---@return integer? index The number of the button.
+---@return gpui.DesktopError? err
+---@return string? label
+function gpui.dialog.message(text, opts, callback) end
+
+---Opens a URL in the app for its scheme. Anything else, and a `file:` URL,
+---is an error.
+---@param url string
+function gpui.api.open_url(url) end
+
+---Opens a file or a directory in its default app.
+---@param path string
+---@return true? ok
+---@return gpui.fs.Error? err If the path doesn't exist.
+function gpui.api.open_path(path) end
+
+---Selects a file in Finder.
+---@param path string
+---@return true? ok
+---@return gpui.fs.Error? err If the path doesn't exist.
+function gpui.api.reveal_path(path) end
 
 -- ===========================================================================
 -- gpui.keymap

@@ -9,8 +9,10 @@ pub mod api;
 pub mod async_api;
 pub mod autocmd;
 mod cached;
+mod clipboard;
 pub mod command;
 pub mod component;
+mod dialog;
 pub mod element;
 mod events;
 mod focus;
@@ -22,6 +24,7 @@ mod image;
 pub mod input;
 pub mod keymap;
 pub mod list;
+mod open;
 mod overlay;
 pub mod plugin;
 pub mod reload;
@@ -34,6 +37,7 @@ mod text_layout;
 pub mod timer;
 pub mod view;
 pub mod watch;
+mod yielding;
 
 #[cfg(test)]
 mod async_tests;
@@ -41,6 +45,8 @@ mod async_tests;
 mod cached_tests;
 #[cfg(test)]
 mod component_tests;
+#[cfg(test)]
+mod desktop_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
