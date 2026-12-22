@@ -21,12 +21,11 @@ the block is lifted.
 -->
 
 ## Backlog
-- [~] **T-001** Install the Rust toolchain on this Mac (LuaGPUI needs cargo)
-  Blocked: no cargo/rustc/rustup on the machine; installing system tools is the person's call (rustup.rs). LuaJIT and Xcode are present.
 - [~] **T-002** Choose the Lua runtime and API style for LuaGPUI
   Blocked: waiting on the person's answer (LuaJIT vs Lua 5.4 vs Luau via mlua; declarative tables vs fluent builder API).
 - [ ] **T-003** Scaffold the LuaGPUI Cargo workspace, README and CLAUDE.md
   Crates: `luagpui` (bindings library, gpui + mlua), `luagpui-cli` (runs `luagpui app.lua`), `examples/`. Pin gpui version.
+  Research (2026-12-22): crates.io has gpui 0.2.2 (pre-1.0, breaking changes; pin exactly), newer snapshots as gpui-pre 0.3.x / community fork gpui-ce. mlua 0.12.x; use its `vendored` feature so no system Lua is needed. No existing gpui↔Lua binding found.
 - [ ] **T-004** Spike: open a gpui window and render text from a Lua script
   Proves the core model: one Lua state on gpui's main thread, Lua render fn → gpui element tree each frame.
 - [ ] **T-005** Bind gpui elements and styling to Lua (div, text, img, flex layout, colors)
@@ -48,3 +47,5 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-001** Install the Rust toolchain on this Mac (LuaGPUI needs cargo)
+  rustup stable 1.100.1 in ~/.cargo (2026-12-22). Shells need ~/.cargo/bin on PATH.
