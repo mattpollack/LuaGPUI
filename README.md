@@ -57,11 +57,22 @@ cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
+cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
 cargo test --workspace
 ```
+
+**A complete app.** `examples/files/` is a file browser in plain Lua, laid out
+like a Neovim config: `init.lua` (window and key bindings), `lua/files/*.lua`
+and `plugin/files.lua` (the commands `:Cd` and `:Refresh`; press `:` to type
+one). It lists directories through `gpui.system` in a virtualized list,
+previews text and images, uses components for the panes and rows, and keeps its
+state in `gpui.g`, so you can edit it with `--watch` while it runs. It opens your
+home directory, or the one in `FILES_DIR`. `j`/`k` move, enter opens,
+backspace or `-` goes up, `/` filters, `.` shows hidden files, `cmd-r`
+refreshes.
 
 The binary is `target/debug/luagpui`:
 
@@ -834,6 +845,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
