@@ -11,7 +11,7 @@ in Neovim.
 > inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps) too. A [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -135,6 +135,8 @@ straight away if the script and its plugins open no window.
 | `gpui.system(cmd, opts?, on_exit?) -> obj` | Runs a process off the main thread, like `vim.system`. See [Async](#async). |
 | `gpui.async.run(fn, ...)` | Runs `fn(...)` as a coroutine that can `gpui.async.sleep`, `.system` and `.await`. See [Async](#async). |
 | `gpui.fs.*` | Files and paths, without blocking the UI. See [File system](#file-system). |
+| `gpui.clipboard.*`, `gpui.dialog.*` | The clipboard, the system's file dialogs and message boxes. See [Clipboard, dialogs and other apps](#clipboard-dialogs-and-other-apps). |
+| `gpui.api.open_url(url)`, `open_path(path)`, `reveal_path(path)` | Hands a URL or a file to another app, or shows it in Finder. See [there](#other-apps) too. |
 
 `gpui` is also returned by `require("gpui")`.
 
@@ -1108,6 +1110,90 @@ editors replace a file when they save it, which can end the watch of a single
 file: watch its directory instead. In a component, close it with
 `self:on_cleanup(function() watch:close() end)`.
 
+## Clipboard, dialogs and other apps
+
+The functions of `gpui.clipboard` and `gpui.dialog` that wait for an answer
+have the two forms of `gpui.fs`: with a callback, always the last argument,
+they call `cb(err, result)`. Without one they work inside `gpui.async.run` or a
+component's `self:async`, where they yield and return `result, err`. They don't
+block the UI, so there is no `_sync` form.
+
+```lua
+gpui.async.run(function()
+  local paths, err = gpui.dialog.open({ prompt = "Import" })
+  if err then status = tostring(err) return end
+  if not paths then return end               -- cancelled
+  import(paths[1])
+end)
+
+gpui.dialog.open(function(err, paths)        -- the same, with a callback
+  if paths then import(paths[1]) end
+end)
+```
+
+**Cancelled or failed.** If the user cancels, both `result` and `err` are
+`nil`. If the dialog couldn't be shown, `err` is a table `{ code, message }`,
+which `tostring` makes readable. Wrong arguments raise an error.
+
+**Lifetime.** When a [component](#components) goes away, its coroutines and
+`self:wrap` callbacks are not called any more. gpui can't close a dialog, so it
+stays on the screen, and its answer is ignored. A [hot reload](#hot-reload)
+leaves a dialog open too: the code that opened it gets the answer.
+
+### Clipboard
+
+| Lua | |
+| --- | --- |
+| `gpui.clipboard.read(cb?)` | The text on the clipboard, or `nil` if there is none. For files copied in Finder, their names or paths. |
+| `gpui.clipboard.write(text)` | Replaces what is on the clipboard. |
+| `gpui.clipboard.read_image(cb?)` | `{ format, data }`, or `nil` if there is no image. `data` is the image file as a string; `format` is its extension: `"png"`, `"jpg"`, `"webp"`, `"gif"`, `"svg"`, `"bmp"`, `"tiff"`, `"ico"` or `"pnm"`. |
+| `gpui.clipboard.write_image({ format, data })` | Puts an image on the clipboard. `data` is not checked or converted. |
+
+There is no blocking read: other apps change the clipboard at any time, and
+Lua can only look at it once control has returned to gpui. Calls take effect in
+order, so a `read` after a `write` sees the new text. Invalid UTF-8 is replaced
+by `U+FFFD`. If the clipboard has both a text and an image, only the text is
+there for LuaGPUI. `gpui.ui.img` shows files, so write `data` to one to show it.
+
+### Dialogs
+
+| Lua | Result |
+| --- | --- |
+| `gpui.dialog.open(opts?, cb?)` | A list of paths, also if there is only one. `opts`: `files` (default `true`) and `directories` (default `false`) say what can be picked, `multiple` (default `false`) allows more than one, `prompt` is the label of the button. Linux and Windows can't mix files and directories in one dialog. |
+| `gpui.dialog.save(opts?, cb?)` | The path to save to. Nothing is written; the system has asked if the file exists already. `opts`: `dir`, the directory to start in (by default the system chooses), and `name`, the suggested file name. |
+| `gpui.dialog.message(text, opts?, cb?)` | Shows a message box; the number of the button that was pressed. A third value is its label: `cb(err, index, label)`, or `index, err, label`. |
+
+Paths are the bytes on disk, as in `gpui.fs`. As there, `~` in `dir` is not
+expanded; use `gpui.fs.normalize`.
+
+```lua
+local button, err = gpui.dialog.message("Delete 3 files?", {
+  detail = "This can't be undone.",
+  level = "warning",                  -- "info" (default), "warning" or "critical"
+  buttons = { "Delete", "Cancel" },   -- default { "OK" }; the first one is the default button
+})
+if button == 1 then delete() end
+```
+
+Escape presses the button labelled `"Cancel"`, or the one whose number is
+`opts.cancel`. That returns its number like any other button; the result is
+`nil` only if the window was closed without an answer. The box belongs to a
+window: `opts.win`, or else the active one, or the only one. If there is none,
+`err.code` is `"ENOWINDOW"`.
+
+### Other apps
+
+| Lua | |
+| --- | --- |
+| `gpui.api.open_url(url)` | Opens a URL in the app for its scheme, such as the browser. Anything that isn't a URL is an error, and so are `file:` URLs. |
+| `gpui.api.open_path(path) -> ok, err` | Opens a file or a directory in its default app, as a double click in Finder does (which starts programs). |
+| `gpui.api.reveal_path(path) -> ok, err` | Selects a file in Finder. |
+
+They return at once. `ok` is `true` if the path exists, else `nil`, with an
+error table as in `gpui.fs`; what the other app does with it isn't reported.
+No shell is involved. Before you open a URL that comes from outside, check its
+scheme: an app can register any.
+
 ## Hot reload
 
 Edit Lua code and see the change in the running app:
@@ -1329,6 +1415,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, store.lua, styles.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```
