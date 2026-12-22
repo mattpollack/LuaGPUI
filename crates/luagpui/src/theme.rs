@@ -107,6 +107,7 @@ builtin! {
     ErrorSurface "error_surface" 0xfde8ecff 0x2b0d0dff;
     Warning "warning" 0x7d4a00ff 0xf9e2afff;
     Success "success" 0x226b1aff 0xa6e3a1ff;
+    Backdrop "backdrop" 0x0000004d 0x00000080;
 }
 
 /// Shown for a color that is no longer there. That takes a file that defined it

@@ -20,6 +20,7 @@ use crate::api::shared;
 use crate::component::ComponentDesc;
 use crate::input::InputOpts;
 use crate::list::ListOpts;
+use crate::popup::{Floating, parse_context_menu, parse_popup};
 use crate::style::{Style, parse_color, parse_style};
 use crate::text;
 use crate::theme::{Color, ColorId, Slot, ThemedRun};
@@ -95,6 +96,8 @@ pub(crate) const OPTIONS: &[&str] = &[
     "focus_ring",
     "tooltip",
     "key_context",
+    "popup",
+    "context_menu",
 ];
 
 /// Most elements have one or two children, which then need no allocation.
@@ -124,6 +127,8 @@ pub struct ElementDesc {
     pub tooltip: Option<Node>,
     /// Context name(s) for key bindings.
     pub key_context: Option<KeyContext>,
+    /// `popup`, `context_menu`, and what widgets need of the same kind.
+    pub floating: Option<Box<Floating>>,
     /// Kind-specific content (everything but `div`).
     pub content: Content,
     /// The view whose `render` built this. The element may be drawn by another
@@ -152,6 +157,8 @@ pub enum Content {
     List(ListOpts),
     /// The moving part of a progress bar without a value (see [`crate::widgets`]).
     Sweep(Color),
+    /// Shown to the right of its parent, over everything: a submenu.
+    Float(Node),
     Component(ComponentDesc),
 }
 
@@ -253,9 +260,14 @@ impl ElementDesc {
             focus_ring: false,
             tooltip: None,
             key_context: None,
+            floating: None,
             content: Content::None,
             creator: None,
         }
+    }
+
+    pub(crate) fn floating(&mut self) -> &mut Floating {
+        self.floating.get_or_insert_default()
     }
 
     fn set_style(&mut self, lua: &Lua, style: &Value) -> mlua::Result<()> {
@@ -267,8 +279,8 @@ impl ElementDesc {
 }
 
 /// Parses the options every element takes (`id`, `style`, `focusable`,
-/// `tab_index`, `tab_stop`, `focus_ring`, `tooltip`, `key_context` and the event
-/// handlers; the names are in [`OPTIONS`] and [`HANDLERS`]) into
+/// `tab_index`, `tab_stop`, `focus_ring`, `tooltip`, `key_context`, `popup`,
+/// `context_menu` and the event handlers; the names are in [`OPTIONS`] and [`HANDLERS`]) into
 /// `desc`; other keys go to `extra`, which returns `false` for unknown keys.
 pub(crate) fn parse_opts(
     lua: &Lua,
@@ -304,6 +316,18 @@ pub(crate) fn parse_opts(
             ("tooltip", v) => {
                 desc.tooltip =
                     to_node(v).map_err(|m| rt_err(format!("{what}: opts.tooltip: {m}")))?;
+            }
+            // `popup = open and { ... }`. The anchor stays, so that the popup closes in
+            // the same frame, and the element keeps its id.
+            ("popup", Value::Boolean(false)) => desc.floating().anchor = true,
+            ("popup", v) => {
+                let popup = parse_popup(lua, v).map_err(|e| prefixed(what, e))?;
+                desc.floating().popup = Some(popup);
+            }
+            ("context_menu", Value::Boolean(false)) => {}
+            ("context_menu", v) => {
+                let menu = parse_context_menu(lua, v).map_err(|e| prefixed(what, e))?;
+                desc.floating().context_menu = Some(menu);
             }
             ("key_context", Value::String(s)) => {
                 desc.key_context = Some(
@@ -342,6 +366,13 @@ pub(crate) fn parse_opts(
     desc.focusable = focusable.unwrap_or(tab_index.is_some());
     desc.tab_index = tab_index.unwrap_or(0);
     Ok(())
+}
+
+fn prefixed(what: &str, err: mlua::Error) -> mlua::Error {
+    match err {
+        mlua::Error::RuntimeError(message) => rt_err(format!("{what}: {message}")),
+        other => other,
+    }
 }
 
 /// Parses `key_context`: names and `key = value` pairs, separated by spaces.

@@ -12,13 +12,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, ElementId, Empty, Entity,
     FocusHandle, Img, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, StyledText,
-    UniformListScrollHandle, WeakEntity, Window, div, img, svg,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage,
+    StyledText, UniformListScrollHandle, WeakEntity, Window, div, img, svg,
 };
 use mlua::{Function, Table, Value};
 
@@ -30,7 +30,8 @@ use crate::focus::{self, FocusHandlers, FocusWatch, PendingFocus, ScrollPath, Sc
 use crate::image::{self, Drawn, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
-use crate::overlay;
+use crate::overlay::{self, LayerContent};
+use crate::popup::{self, Anchor, ContextMenuHandler, Float, RingPlace};
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
 use crate::style::State;
@@ -64,27 +65,32 @@ pub struct LuaView {
     boxed: bool,
     /// The notification under way is from [`Self::redraw`].
     redraws: bool,
-    /// A window's overlay, with its token (see [`crate::overlay`]).
-    overlay: Option<(u64, Entity<LuaView>)>,
+    /// What is over a window's content, by token (see [`crate::overlay`]).
+    layers: Vec<(u64, Entity<LuaView>)>,
 }
 
 enum Source {
     /// The window's `render` function.
     Window(Function),
     Component(Instance),
+    /// The content of a popup, and the number that this view has among the
+    /// components.
+    Popup(Node, u64),
 }
 
 /// The views to re-render when an element's handler ran.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Owners {
     /// The view that draws the element.
     view: WeakEntity<LuaView>,
     /// See [`ElementDesc::creator`].
     creator: Option<WeakEntity<LuaView>>,
+    /// What a menu that the handler opens belongs to.
+    anchor: Option<Weak<Anchor>>,
 }
 
 impl Owners {
-    fn invalidate(&self, cx: &mut App) {
+    pub(crate) fn invalidate(&self, cx: &mut App) {
         for view in [Some(&self.view), self.creator.as_ref()]
             .into_iter()
             .flatten()
@@ -112,6 +118,10 @@ struct Kept {
     /// The scroll handles of `div`s with `overflow_*_scroll`.
     scrolls: ById<ScrollHandle>,
     components: ById<Entity<LuaView>>,
+    /// The elements that popups and menus belong to.
+    anchors: ById<Rc<Anchor>>,
+    /// The last [`Floating::reveal`](crate::popup::Floating) of an element.
+    revealed: ById<usize>,
     /// What `render_item` returned, until the view renders again.
     rows: ById<Option<Node>>,
     /// The image failures `on_error` has been called for.
@@ -142,6 +152,8 @@ impl Kept {
         self.sweeps.begin_frame();
         self.scrolls.begin_frame();
         self.components.begin_frame();
+        self.anchors.begin_frame();
+        self.revealed.begin_frame();
         self.rows.begin_frame();
         self.image_errors.begin_frame();
         self.images.clear();
@@ -159,6 +171,8 @@ impl Kept {
         self.sweeps.old.clear();
         self.scrolls.old.clear();
         self.components.old.clear();
+        self.anchors.old.clear();
+        self.revealed.old.clear();
         self.rows.old.clear();
         self.image_errors.old.clear();
     }
@@ -225,6 +239,17 @@ impl LuaView {
         Self::new(rt, win, Source::Component(instance), depth, cx)
     }
 
+    pub(crate) fn popup(
+        rt: Runtime,
+        win: Option<WindowId>,
+        depth: usize,
+        id: u64,
+        content: Node,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(rt, win, Source::Popup(content, id), depth, cx)
+    }
+
     fn new(
         rt: Runtime,
         win: Option<WindowId>,
@@ -237,6 +262,9 @@ impl LuaView {
             store::forget(&this.rt.lua, this.id());
             match (&mut this.source, this.win) {
                 (Source::Component(instance), _) => instance.unmount(&this.rt),
+                (Source::Popup(_, id), _) => {
+                    this.rt.shared.borrow_mut().components.remove(id);
+                }
                 (Source::Window(_), Some(win)) => {
                     overlay::window_closed(&this.rt, win);
                     crate::window::closed(&this.rt, win, cx);
@@ -266,7 +294,7 @@ impl LuaView {
             stale: false,
             boxed: false,
             redraws: false,
-            overlay: None,
+            layers: Vec::new(),
         }
     }
 
@@ -275,6 +303,7 @@ impl LuaView {
         match &self.source {
             Source::Window(_) => -(self.win.unwrap_or_default() as ViewId),
             Source::Component(instance) => instance.id() as ViewId,
+            Source::Popup(_, id) => *id as ViewId,
         }
     }
 
@@ -306,7 +335,7 @@ impl LuaView {
     pub(crate) fn window_render(&self) -> Option<&Function> {
         match &self.source {
             Source::Window(render) => Some(render),
-            Source::Component(_) => None,
+            Source::Component(_) | Source::Popup(..) => None,
         }
     }
 
@@ -339,31 +368,50 @@ impl LuaView {
         if let Some(found) = get(self) {
             return Some((found, None));
         }
-        let overlay = self.overlay.iter().map(|(_, overlay)| overlay);
-        let mut inner = self.kept.components.now.values().chain(overlay);
+        let layers = self.layers.iter().map(|(_, layer)| layer);
+        let mut inner = self.kept.components.now.values().chain(layers);
         inner.find_map(|component| {
             let (found, owner) = component.read(cx).find(get, cx)?;
             Some((found, Some(owner.unwrap_or_else(|| component.clone()))))
         })
     }
 
-    /// The focusable element with this id in the window's overlay.
-    pub(crate) fn overlay_focusable(&self, id: &str, cx: &App) -> Option<FocusHandle> {
-        let overlay = self.overlay.as_ref()?.1.read(cx);
-        Some(overlay.find(&|v| v.focusable(id), cx)?.0)
+    pub(crate) fn has_layers(&self) -> bool {
+        !self.layers.is_empty()
     }
 
-    /// The view of what the window shows over its content now, if anything.
-    fn update_overlay(&mut self, cx: &mut App) -> Option<Entity<LuaView>> {
-        let shown = self.rt.shared.borrow().overlays.component(self.win?);
-        let token = shown.as_ref().map(|(token, _)| *token);
-        if token != self.overlay.as_ref().map(|(token, _)| *token) {
-            self.overlay = shown.map(|(token, desc)| {
-                let view = component::create(&self.rt, self.win, 1, &desc, cx);
+    /// Makes the views of the window's layers match `contents`, and returns them.
+    /// While a frame is being drawn: they are drawn next.
+    pub(crate) fn sync_layers(
+        &mut self,
+        contents: Vec<(u64, LayerContent)>,
+        cx: &mut App,
+    ) -> Vec<Entity<LuaView>> {
+        let mut old = std::mem::take(&mut self.layers);
+        self.layers = (contents.into_iter())
+            .map(|(token, content)| {
+                let known = old.iter().position(|(t, _)| *t == token);
+                let view = match known {
+                    Some(i) => old.swap_remove(i).1,
+                    None => overlay::create_view(&self.rt, self.win, &content, cx),
+                };
+                if let LayerContent::Node(node, _) = content {
+                    view.update(cx, |view, _| view.set_content(node));
+                }
                 (token, view)
-            });
+            })
+            .collect();
+        self.layers.iter().map(|(_, view)| view.clone()).collect()
+    }
+
+    /// Takes the popup content of the latest render around it.
+    fn set_content(&mut self, new: Node) {
+        if let Source::Popup(content, _) = &mut self.source
+            && *content != new
+        {
+            *content = new;
+            self.output = None;
         }
-        self.overlay.as_ref().map(|(_, view)| view.clone())
     }
 
     /// Finds an element's state for `gpui.api`, and re-renders the view that
@@ -399,6 +447,9 @@ impl LuaView {
     fn call_render(&mut self, cx: &mut Context<Self>) -> Result<Option<Node>, SharedString> {
         self.kept.rows = ById::default();
         self.kept.reported.clear();
+        if let Source::Popup(content, _) = &self.source {
+            return Ok(Some(content.clone()));
+        }
         let id = self.id();
         store::forget(&self.rt.lua, id);
         let (rt, win) = (&self.rt, self.win);
@@ -407,12 +458,14 @@ impl LuaView {
             .rendering(cx.weak_entity(), id, || match source {
                 Source::Window(render) => render.call::<Value>(win),
                 Source::Component(instance) => instance.render(&rt.lua, win),
+                Source::Popup(..) => Ok(Value::Nil), // returned above
             })
             .and_then(|v| to_node(v).map_err(|m| rt_err(format!("render returned {m}"))));
         result.map_err(|e| {
             let what = match &self.source {
                 Source::Window(_) => format!("window {}", win.unwrap_or_default()),
                 Source::Component(instance) => format!("component {}", instance.label()),
+                Source::Popup(..) => "popup".into(),
             };
             report_error(&format!("render of {what}"), &e);
             e.to_string().into()
@@ -426,8 +479,8 @@ impl LuaView {
         match (&mut self.source, self.win) {
             (Source::Component(instance), _) => {
                 instance.mount(&self.rt);
-                self.flush_later(cx);
             }
+            (Source::Popup(..), _) => {}
             // Every frame draws the window's view, so it can speak for all.
             (Source::Window(_), Some(win)) => {
                 self.apply_pending_focus(win, window, cx);
@@ -437,6 +490,8 @@ impl LuaView {
             }
             (Source::Window(_), None) => {}
         }
+        // What went away with the last frame may have closed something, too.
+        self.flush_later(cx);
     }
 
     /// Builds the rows (zero-based) gpui asks for while it lays out a list.
@@ -485,6 +540,8 @@ impl LuaView {
                         outer: self.ancestors.clone(),
                         scrolls: Vec::new(),
                         probe: None,
+                        anchors: Vec::new(),
+                        dialogs: 0,
                         kept: &mut self.kept,
                         palette: palette.clone(),
                         window: &mut *window,
@@ -579,10 +636,11 @@ impl Render for LuaView {
         if let (true, Some(win)) = (is_window, self.win) {
             self.rt.shared.borrow_mut().begin_render(win);
         }
-        let overlay = is_window.then(|| self.update_overlay(cx)).flatten();
-        if overlay.is_some() && output.is_err() {
-            // The app's elements stay as they were, but the overlay may wait
-            // for the focus.
+        let layers = self.win.filter(|_| is_window);
+        let layers = layers.filter(|win| self.rt.shared.borrow().overlays.any(*win));
+        if layers.is_some() && output.is_err() {
+            // The app's elements stay as they were, but a layer may wait for the
+            // focus.
             cx.defer_in(window, Self::after_draw);
         }
         let palette = self.rt.palette();
@@ -604,6 +662,8 @@ impl Render for LuaView {
                     outer: self.ancestors.clone(),
                     scrolls: Vec::new(),
                     probe: None,
+                    anchors: Vec::new(),
+                    dialogs: 0,
                     kept: &mut self.kept,
                     palette: palette.clone(),
                     window,
@@ -623,7 +683,17 @@ impl Render for LuaView {
         self.flush_later(cx);
         if is_window {
             let element = crate::reload::with_error(&self.rt.lua, element, &palette);
-            theme::base(overlay::over(element, overlay), &palette, true)
+            let element = match self.win {
+                Some(win) => popup::Layers {
+                    rt: self.rt.clone(),
+                    win,
+                    root: cx.entity(),
+                    content: element,
+                }
+                .into_any_element(),
+                None => element,
+            };
+            theme::base(element, &palette, true)
         } else if self.boxed {
             // gpui lays a cached view out as a root, which has no parent to fill.
             div().size_full().child(element).into_any_element()
@@ -672,6 +742,10 @@ struct Builder<'a> {
     scrolls: ScrollSteps,
     /// What [`Self::scroll_probe`] made for the element about to be finished.
     probe: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Those of the element being built and the ones around it, that have one.
+    anchors: Vec<Rc<Anchor>>,
+    /// How many dialogs without an id were built.
+    dialogs: u64,
     kept: &'a mut Kept,
     palette: Rc<Palette>,
     window: &'a mut Window,
@@ -687,12 +761,80 @@ impl Builder<'_> {
     }
 
     fn build(&mut self, desc: &ElementDesc) -> AnyElement {
+        let Some(floating) = &desc.floating else {
+            return self.build_content(desc, None);
+        };
+        let id = if desc.id.is_none() && floating.is_modal() {
+            // So that it doesn't change the positional ids of others: dialogs come
+            // and go.
+            self.dialogs += 1;
+            ElementId::NamedInteger(format!("{}/dialog", self.auto_id).into(), self.dialogs)
+        } else {
+            self.element_id(desc)
+        };
+        // Tooltips and drag previews have no window that anything could open in.
+        let Some(win) = self.win.filter(|_| floating.needs_anchor()) else {
+            return self.build_content(desc, Some(id));
+        };
+        let new = || Anchor::new(&self.rt, win);
+        let anchor = self.kept.anchors.claim(&id, new);
+        if desc.focusable {
+            *anchor.focus.borrow_mut() = Some(self.focus_handle(desc, &id));
+        }
+        self.anchors.push(anchor.clone());
+        let owners = self.owners(desc);
+        *anchor.owners.borrow_mut() = Some(owners.clone());
+        match &floating.popup {
+            Some(_) if self.depth >= MAX_DEPTH => {
+                if self.kept.reported.insert(id.clone()) {
+                    let message = format!("more than {MAX_DEPTH} nested components");
+                    report_error("popup", &rt_err(message));
+                }
+            }
+            Some(popup) => {
+                let depth = self.depth + 1;
+                overlay::present(
+                    &self.rt,
+                    &anchor,
+                    popup,
+                    owners,
+                    depth,
+                    self.window,
+                    self.cx,
+                );
+            }
+            None => {
+                if let Some(token) = anchor.popup.take() {
+                    overlay::close_layer(&self.rt, win, token, self.cx);
+                }
+            }
+        }
+        let element = self.build_content(desc, Some(id));
+        self.anchors.pop();
+        element
+    }
+
+    /// Whether an element should scroll to what its widget says: when that
+    /// changes, or at first.
+    fn reveal(&mut self, desc: &ElementDesc, id: &ElementId) -> Option<usize> {
+        let index = desc.floating.as_ref()?.reveal?;
+        let old = self.kept.revealed.reclaim(id);
+        self.kept.revealed.now.insert(id.clone(), index);
+        (old != Some(index)).then_some(index)
+    }
+
+    /// `id`: what [`Self::element_id`] returned, if that was called already.
+    fn build_content(&mut self, desc: &ElementDesc, id: Option<ElementId>) -> AnyElement {
         match &desc.content {
             Content::None => {
                 // Scrolling needs the id and the handle before the children.
+                let mut id = id;
                 let scroll = desc.style.scrolls().then(|| {
-                    let id = self.element_id(desc);
+                    let id = id.take().unwrap_or_else(|| self.element_id(desc));
                     let handle = self.kept.scrolls.claim(&id, ScrollHandle::new);
+                    if let Some(index) = self.reveal(desc, &id) {
+                        handle.scroll_to_item(index);
+                    }
                     (id, handle)
                 });
                 let mut el = div();
@@ -711,7 +853,7 @@ impl Builder<'_> {
                         let el = self.decorate(el, desc);
                         self.finish_stateful(el, desc, id, Some(&handle))
                     }
-                    None => self.finish(el, desc),
+                    None => self.finish(el, desc, id),
                 }
             }
             Content::Text {
@@ -725,11 +867,11 @@ impl Builder<'_> {
                     let highlights = theme::highlights(highlights, themed, &self.palette);
                     div().child(StyledText::new(text.clone()).with_highlights(highlights))
                 };
-                self.finish(el, desc)
+                self.finish(el, desc, id)
             }
             Content::Img(opts) => {
                 let el = self.image(opts, desc);
-                self.finish(el, desc)
+                self.finish(el, desc, id)
             }
             Content::Svg { path, data } => {
                 // Read through the image cache, so a changed file is seen.
@@ -742,10 +884,10 @@ impl Builder<'_> {
                     (None, Some(file)) => svg().data(&file),
                     (None, None) => svg().external_path(path.to_string_lossy().into_owned()),
                 };
-                self.finish(el, desc)
+                self.finish(el, desc, id)
             }
             Content::Input(opts) => {
-                let id = self.element_id(desc);
+                let id = id.unwrap_or_else(|| self.element_id(desc));
                 let focus = self.focus_handle(desc, &id);
                 let owners = self.owners(desc);
                 let state = self.kept.inputs.claim(&id, || {
@@ -771,8 +913,11 @@ impl Builder<'_> {
                 self.finish_stateful(el, desc, id, None)
             }
             Content::List(opts) => {
-                let id = self.element_id(desc);
+                let id = id.unwrap_or_else(|| self.element_id(desc));
                 let handle = self.kept.lists.claim(&id, UniformListScrollHandle::new);
+                if let Some(index) = self.reveal(desc, &id) {
+                    handle.scroll_to_item(index, ScrollStrategy::Nearest);
+                }
                 if let Some(key) = self.win.zip(desc.id.clone()) {
                     list::apply_scroll(&self.rt.shared, &key, &handle);
                 }
@@ -797,6 +942,10 @@ impl Builder<'_> {
                 sweep.into_any_element()
             }
             Content::Component(component) => self.component(component, desc.id.as_deref()),
+            Content::Float(node) => Float {
+                content: Some(self.build_node(node)),
+            }
+            .into_any_element(),
         }
     }
 
@@ -924,6 +1073,9 @@ impl Builder<'_> {
         Owners {
             view: self.view.clone(),
             creator: desc.creator.clone(),
+            anchor: (desc.floating.as_ref())
+                .and_then(|_| self.anchors.last())
+                .map(Rc::downgrade),
         }
     }
 
@@ -987,7 +1139,7 @@ impl Builder<'_> {
     /// Applies the description's style, nested styles and event handlers to a
     /// gpui element. Elements that need state (click, hover or drag handlers,
     /// focus, an `active` style, scrolling) get an id.
-    fn finish<E>(&mut self, el: E, desc: &ElementDesc) -> AnyElement
+    fn finish<E>(&mut self, el: E, desc: &ElementDesc, id: Option<ElementId>) -> AnyElement
     where
         E: Styled + InteractiveElement + IntoElement + 'static,
         Stateful<E>: StatefulInteractiveElement + IntoElement,
@@ -999,6 +1151,7 @@ impl Builder<'_> {
         let needs_id = desc.on_click.is_some()
             || desc.focusable
             || desc.tooltip.is_some()
+            || desc.floating.is_some()
             || desc.handlers.iter().any(stateful)
             || desc.style.needs_id()
             // gpui times the delay before it shows `loading` by id.
@@ -1006,7 +1159,7 @@ impl Builder<'_> {
         if !needs_id {
             return el.into_any_element();
         }
-        let id = self.element_id(desc);
+        let id = id.unwrap_or_else(|| self.element_id(desc));
         self.finish_stateful(el, desc, id, None)
     }
 
@@ -1077,6 +1230,19 @@ impl Builder<'_> {
         Stateful<E>: StatefulInteractiveElement + IntoElement,
     {
         let (mut drag, mut ring) = (None, None);
+        let ring_place = desc.floating.as_ref().map(|f| f.ring).unwrap_or_default();
+        if ring_place == RingPlace::Parents
+            && self.window.last_input_was_keyboard()
+            && let Some(anchor) = self.anchors.last()
+            && let Some(handle) = &*anchor.focus.borrow()
+            && handle.is_focused(self.window)
+        {
+            ring = Some(Ring {
+                color: self.palette.get(Builtin::Focus),
+                corners: desc.style.corners(&self.palette, self.window.rem_size()),
+                inside: false,
+            });
+        }
         if desc.focusable {
             let handle = self.focus_handle(desc, &id);
             // A change of either redraws the window.
@@ -1087,6 +1253,7 @@ impl Builder<'_> {
                 ring = Some(Ring {
                     color: self.palette.get(Builtin::Focus),
                     corners: desc.style.corners(&self.palette, self.window.rem_size()),
+                    inside: ring_place == RingPlace::Inside,
                 });
             }
             self.watch_focus(desc, &id, &handle);
@@ -1137,7 +1304,11 @@ impl Builder<'_> {
         if let Some(on_click) = &desc.on_click {
             let listener = self.listener(desc, "on_click", on_click, events::click);
             let types = desc.kind == Kind::Input;
+            let rt = self.rt.clone();
             el = el.on_click(move |ev, window, cx| {
+                if matches!(ev, ClickEvent::Keyboard(_)) {
+                    rt.shared.borrow_mut().overlays.key_clicked();
+                }
                 // In an input, space and enter are not clicks.
                 if !(types && matches!(ev, ClickEvent::Keyboard(_))) {
                     listener(ev, window, cx);
@@ -1162,12 +1333,27 @@ impl Builder<'_> {
             };
         }
         let content = el.into_any_element();
-        if drag.is_none() && ring.is_none() {
+        let floating = desc.floating.as_deref();
+        let anchor = floating.filter(|f| f.needs_anchor());
+        let anchor = anchor.and_then(|_| self.anchors.last().cloned());
+        if drag.is_none() && ring.is_none() && anchor.is_none() {
             return content;
         }
+        let menu = floating.and_then(|f| f.context_menu.clone());
+        let menu = menu
+            .zip(anchor.clone())
+            .map(|(menu, anchor)| ContextMenuHandler {
+                rt: self.rt.clone(),
+                anchor,
+                owners: self.owners(desc),
+                menu,
+            });
         Surround {
             content,
             drag,
+            covers: floating.is_some_and(|f| f.within),
+            anchor,
+            menu,
             ring,
         }
         .into_any_element()
@@ -1220,9 +1406,29 @@ pub(crate) fn handle_event(
     ev: mlua::Result<mlua::Table>,
     cx: &mut App,
 ) {
-    rt.shared.borrow_mut().stopped = false;
-    let result = ev.and_then(|ev| handler.call::<Value>(ev));
-    if std::mem::take(&mut rt.shared.borrow_mut().stopped) {
+    call_handler(rt, owners, name, cx, || handler.call::<Value>(ev?));
+}
+
+/// The same for `f`, which calls Lua.
+pub(crate) fn call_handler(
+    rt: &Runtime,
+    owners: &Owners,
+    name: &str,
+    cx: &mut App,
+    f: impl FnOnce() -> mlua::Result<Value>,
+) {
+    let outer = {
+        let mut shared = rt.shared.borrow_mut();
+        shared.stopped = false;
+        std::mem::replace(&mut shared.handling, owners.anchor.clone())
+    };
+    let result = f();
+    let stopped = {
+        let mut shared = rt.shared.borrow_mut();
+        shared.handling = outer;
+        std::mem::take(&mut shared.stopped)
+    };
+    if stopped {
         cx.stop_propagation();
     }
     if rt.wants_render(&|| format!("{name} handler"), result) {
@@ -1271,6 +1477,8 @@ impl Render for Detached {
             outer: Rc::default(),
             scrolls: Vec::new(),
             probe: None,
+            anchors: Vec::new(),
+            dialogs: 0,
             kept: &mut self.kept,
             palette: palette.clone(),
             window,

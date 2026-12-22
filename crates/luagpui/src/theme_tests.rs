@@ -157,6 +157,17 @@ fn the_builtin_colors_are_readable() {
             let ratio = contrast(builtin("text", appearance), selected);
             assert!(ratio >= 4.5, "selected on {on} ({appearance}): {ratio:.2}");
         }
+        // A dialog stands out from the dimmed window more than from a plain one.
+        let (surface, plain) = (
+            builtin("surface", appearance),
+            builtin("background", appearance),
+        );
+        let dimmed = over(builtin("backdrop", appearance), plain);
+        let (before, after) = (contrast(surface, plain), contrast(surface, dimmed));
+        assert!(
+            after >= before + 0.1,
+            "backdrop ({appearance}): {before:.2}, {after:.2}"
+        );
     }
 }
 

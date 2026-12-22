@@ -161,7 +161,7 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
 }
 
 /// `gpui.ui.list({ count, render_item, item_height?, ... })`.
-fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
+pub(crate) fn parse_list(lua: &Lua, opts: Table) -> mlua::Result<ElementDesc> {
     let mut desc = ElementDesc::new(Kind::List);
     let (mut count, mut render_item, mut item_style) = (None, None, Style::default());
     parse_opts(lua, &mut desc, Some(opts), |_, key, value| {

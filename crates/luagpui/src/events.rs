@@ -117,6 +117,8 @@ pub(crate) struct MouseDrag {
     pub position: Point<Pixels>,
     /// Where the button went down.
     pub start: Point<Pixels>,
+    /// The same, from the corner that the element had then.
+    pub offset: Point<Pixels>,
     /// The element's, in the latest frame.
     pub bounds: Bounds<Pixels>,
     pub modifiers: Modifiers,
@@ -139,13 +141,19 @@ pub(crate) fn mouse_drag(lua: &Lua, e: &MouseDrag) -> mlua::Result<Table> {
     t.raw_set("phase", phase)?;
     t.raw_set("start_x", f32::from(e.start.x))?;
     t.raw_set("start_y", f32::from(e.start.y))?;
-    let bounds = lua.create_table_with_capacity(0, 4)?;
-    bounds.raw_set("x", f32::from(e.bounds.origin.x))?;
-    bounds.raw_set("y", f32::from(e.bounds.origin.y))?;
-    bounds.raw_set("width", f32::from(e.bounds.size.width))?;
-    bounds.raw_set("height", f32::from(e.bounds.size.height))?;
-    t.raw_set("bounds", bounds)?;
+    t.raw_set("offset_x", f32::from(e.offset.x))?;
+    t.raw_set("offset_y", f32::from(e.offset.y))?;
+    t.raw_set("bounds", bounds(lua, e.bounds)?)?;
     bubbling(lua, t)
+}
+
+pub(crate) fn bounds(lua: &Lua, b: Bounds<Pixels>) -> mlua::Result<Table> {
+    let bounds = lua.create_table_with_capacity(0, 4)?;
+    bounds.raw_set("x", f32::from(b.origin.x))?;
+    bounds.raw_set("y", f32::from(b.origin.y))?;
+    bounds.raw_set("width", f32::from(b.size.width))?;
+    bounds.raw_set("height", f32::from(b.size.height))?;
+    Ok(bounds)
 }
 
 pub(crate) fn scroll(lua: &Lua, e: &ScrollEvent, window: &Window) -> mlua::Result<Table> {

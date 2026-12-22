@@ -5,6 +5,7 @@
 //! gpui.menu.get() -> menus | nil  what was set, as new tables
 //! gpui.menu.update(id, changes)   changes the item with that id
 //! gpui.menu.default(name?)        the default menus, or "app", "edit" or "window"
+//! gpui.menu.popup(items, opts?)   a menu in a window, which popups.lua draws
 //! ```
 //!
 //! * [`Menus`] keeps the menus as Lua set them. [`refresh`] works out what the
@@ -27,15 +28,18 @@
 //!   everywhere. The menu would make another one work outside its context.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{Action, App, KeyBinding, Keystroke, MenuItem, OsAction};
+use gpui::{Action, App, KeyBinding, Keystroke, MenuItem, OsAction, Window, point, px};
 use mlua::{Function, Lua, Table, Value};
 
 use crate::api::{located, shared};
 use crate::element::rt_err;
 use crate::input::{Edit, EditText, push_app};
 use crate::keymap::{self, KeymapRhs};
+use crate::overlay;
+use crate::popup::{Anchor, Place};
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::text;
 use crate::window;
@@ -125,12 +129,12 @@ const DEFAULT: &[(&str, &str, &[&str])] = &[
 const MAX_DEPTH: usize = 10;
 
 /// A shortcut: as Lua wrote it, and parsed.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Keys(String, Keystroke);
 
 /// A menu, a submenu, an item or a separator.
-#[derive(Clone, Default)]
-struct Item {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Item {
     /// Which one a [`RunItem`] means. Stays the same when the item is updated.
     number: u64,
     separator: bool,
@@ -216,6 +220,12 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<()> {
                 return Err(located(lua, rt_err(msg)));
             };
             to_lua(lua, &menus[i])
+        })?,
+    )?;
+    menu.set(
+        "popup",
+        lua.create_function(|lua, (items, opts): (Table, Option<Table>)| {
+            open_at(lua, &items, opts).map_err(|e| located(lua, e))
         })?,
     )?;
     gpui.set("menu", menu)
@@ -580,6 +590,224 @@ pub(crate) fn repoint(rt: &Runtime, replacement: &impl Fn(&Function) -> Option<F
     walk(&mut menus, replacement);
     // Fails only without the app data, which was just there.
     let _ = replace(&rt.lua, |_| Some(menus));
+}
+
+// Menus in a window.
+
+/// The items of a menu that isn't in the menu bar. `at`: the name of the list, for
+/// errors.
+pub(crate) fn parse_items(lua: &Lua, list: &Table, at: &str) -> mlua::Result<Vec<Item>> {
+    parse_list(lua, list, at, 1).map_err(|(at, message)| rt_err(format!("{at}: {message}")))
+}
+
+/// The function in `popups.lua` that shows a menu (Lua app data).
+pub(crate) struct ShowMenu(pub Function);
+
+/// Opens a menu over the window `win`. It belongs to the element of `anchor`.
+pub(crate) fn popup(
+    rt: &Runtime,
+    win: WindowId,
+    anchor: Option<Rc<Anchor>>,
+    items: Rc<Vec<Item>>,
+    place: Place,
+    cx: &mut App,
+) {
+    let rt = rt.clone();
+    // Deferred: the window is borrowed if one of its handlers runs.
+    cx.defer(move |cx| {
+        let Some((window, _)) = rt.shared.borrow().window(win) else {
+            return;
+        };
+        // Fails only if the window was closed.
+        let _ = window.update(cx, |_, window, cx| {
+            let show = rt.lua.app_data_ref::<ShowMenu>().map(|f| f.0.clone());
+            let Some(show) = show else { return };
+            let table = {
+                let global = keymap::global_strokes(&rt.lua);
+                entries(&rt, win, &items, &global, window, cx)
+            };
+            let anchor = anchor.as_ref().map(Rc::downgrade);
+            let outer = std::mem::replace(&mut rt.shared.borrow_mut().handling, anchor);
+            let result = table.and_then(|items| {
+                let place = place_to_lua(&rt.lua, place)?;
+                show.call::<()>((win, items, place))
+            });
+            rt.shared.borrow_mut().handling = outer;
+            if let Err(e) = result {
+                report_error("menu", &e);
+            }
+        });
+        rt.flush(cx);
+    });
+}
+
+/// What `popups.lua` shows: a list of `{ label, keys, checked, disabled, items, run }`,
+/// and `false` for a separator. `run` is nil for an item that does nothing.
+fn entries(
+    rt: &Runtime,
+    win: WindowId,
+    items: &[Item],
+    global: &[(KeymapRhs, Keystroke, String)],
+    window: &Window,
+    cx: &App,
+) -> mlua::Result<Table> {
+    let lua = &rt.lua;
+    let list = lua.create_table()?;
+    for item in items {
+        if item.separator {
+            list.raw_push(false)?;
+            continue;
+        }
+        let default = ROLES
+            .iter()
+            .find(|r| item.role.is_some_and(|(n, _)| n == r.0));
+        let label = item.label.as_deref().or(default.map(|r| r.2));
+        let t = lua.create_table()?;
+        t.raw_set("label", label)?;
+        let mut disabled = item.disabled;
+        if let Some(items) = &item.items {
+            t.raw_set("items", entries(rt, win, items, global, window, cx)?)?;
+        } else {
+            let keys = shortcut(item, default.map_or("", |r| r.3), global);
+            t.raw_set("keys", keys.and_then(|keys| symbols(&keys)))?;
+            if let Some((_, Role::Edit(edit))) = item.role {
+                disabled |= !window.is_action_available(&EditText { edit }, cx);
+            }
+            let (rt, item) = (rt.clone(), item.clone());
+            let run = move |_: &Lua, ()| match item.role {
+                Some((_, role)) => {
+                    let rt = rt.clone();
+                    push_app(&rt.lua.clone(), move |cx| {
+                        run_role(&rt, role, Some(win), cx);
+                        if let Role::Edit(edit) = role {
+                            edit_text(&rt, win, edit, cx);
+                        }
+                    });
+                    Ok(Value::Boolean(false))
+                }
+                None => match &item.rhs {
+                    Some(rhs) => rhs.call(&rt, win),
+                    None => Ok(Value::Boolean(false)),
+                },
+            };
+            t.raw_set("run", lua.create_function(run)?)?;
+        }
+        t.raw_set("checked", item.checked)?;
+        t.raw_set("disabled", disabled)?;
+        list.raw_push(t)?;
+    }
+    Ok(list)
+}
+
+/// Sends an item of the Edit menu to the input with the focus.
+fn edit_text(rt: &Runtime, win: WindowId, edit: Edit, cx: &mut App) {
+    let window = rt.shared.borrow().window(win);
+    if let Some((window, _)) = window {
+        // Fails only if the window was closed.
+        let _ = window.update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(EditText { edit }), cx);
+        });
+    }
+}
+
+/// A shortcut as menus show it: `⇧⌘N`.
+fn symbols(keys: &str) -> Option<String> {
+    let stroke = keymap::parse_strokes(keys).ok()?.into_iter().next()?;
+    if !cfg!(target_os = "macos") {
+        return Some(keys.replace("secondary", "ctrl"));
+    }
+    let m = &stroke.modifiers;
+    let modifiers = [
+        (m.control, "⌃"),
+        (m.alt, "⌥"),
+        (m.shift, "⇧"),
+        (m.platform, "⌘"),
+    ];
+    let modifiers = modifiers.iter().filter(|(on, _)| *on).map(|(_, s)| *s);
+    let key = match stroke.key.as_str() {
+        "backspace" => "⌫".into(),
+        "delete" => "⌦".into(),
+        "escape" => "⎋".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "home" => "↖".into(),
+        "end" => "↘".into(),
+        "pageup" => "⇞".into(),
+        "pagedown" => "⇟".into(),
+        "space" => "Space".into(),
+        key => key.to_uppercase(),
+    };
+    Some(modifiers.collect::<String>() + &key)
+}
+
+/// For [`parse_place`](crate::popup::parse_place): nil is the mouse.
+fn place_to_lua(lua: &Lua, place: Place) -> mlua::Result<Option<Table>> {
+    let t = lua.create_table()?;
+    match place {
+        Place::At(at) => {
+            t.raw_set("x", f32::from(at.x))?;
+            t.raw_set("y", f32::from(at.y))?;
+        }
+        Place::Beside { .. } => {
+            t.raw_set("side", "bottom")?;
+            t.raw_set("align", "start")?;
+        }
+        Place::Window | Place::Mouse => return Ok(None),
+    }
+    Ok(Some(t))
+}
+
+/// `gpui.menu.popup(items, opts?)`.
+fn open_at(lua: &Lua, items: &Table, opts: Option<Table>) -> mlua::Result<()> {
+    let items = parse_items(lua, items, "items")
+        .map_err(|e| rt_err(format!("menu.popup: {}", message_of(&e))))?;
+    let (mut win, mut x, mut y) = (None, None, None);
+    for pair in opts.iter().flat_map(|t| t.pairs::<Value, Value>()) {
+        let (key, value) = pair?;
+        let key = text::coerce(&key).unwrap_or_else(|| key.type_name().into());
+        let number = value.as_number().or(value.as_integer().map(|n| n as f64));
+        let number = number.filter(|n| n.is_finite());
+        let wrong = || {
+            let got = value.type_name();
+            rt_err(format!(
+                "menu.popup: opts.{key} must be a number, got {got}"
+            ))
+        };
+        match key.as_str() {
+            "win" => {
+                let id = value.as_integer().ok_or_else(wrong)?;
+                let id = WindowId::try_from(id).unwrap_or(0);
+                crate::input::check_window(lua, "menu.popup", id)?;
+                win = Some(id);
+            }
+            "x" => x = Some(number.ok_or_else(wrong)?),
+            "y" => y = Some(number.ok_or_else(wrong)?),
+            _ => return Err(rt_err(format!("menu.popup: unknown option '{key}'"))),
+        }
+    }
+    let place = match (x, y) {
+        (Some(x), Some(y)) => Place::At(point(px(x as f32), px(y as f32))),
+        (None, None) => Place::Mouse,
+        _ => return Err(rt_err("menu.popup needs both x and y, or neither".into())),
+    };
+    let rt = Runtime::from_lua(lua).ok_or_else(|| rt_err("not a LuaGPUI state".into()))?;
+    // In a handler, the menu belongs to the element, if that can have one.
+    let anchor = rt.anchor().filter(|a| win.is_none_or(|win| win == a.win));
+    let win = win.or(anchor.as_ref().map(|a| a.win));
+    push_app(lua, move |cx| match overlay::target(&rt, win, cx) {
+        Ok(win) => popup(&rt, win, anchor, Rc::new(items), place, cx),
+        Err(message) => report_error("gpui.menu.popup", &rt_err(message)),
+    });
+    Ok(())
+}
+
+fn message_of(err: &mlua::Error) -> String {
+    match err {
+        mlua::Error::RuntimeError(message) => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 // From here to gpui.
