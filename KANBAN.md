@@ -34,9 +34,6 @@ the block is lifted.
 - [ ] **T-019** LuaGPUI robustness: lossy UTF-8 text, img on_error/fallback, image cache invalidation
   Plus error locations for gpui.ui.text; changed images stay stale after refresh.
   Worker luagpui-robust-text-and--f94a.
-- [ ] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
-  File browser needed ~60 lines of find/stat parsing. Later: directory watcher.
-  Worker luagpui-gpui-fs-async-fi-70d5.
 - [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
   Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
   Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
@@ -44,6 +41,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-016** gpui.fs: async readdir/stat/read and vim.fs-style path helpers for Lua
+  readdir/stat/read/write/mkdir/remove (callback, coroutine-yield, or _sync), error tables {code,message,path}, path helpers, gpui.fs.watch. readdir 10k entries ≈25 ms. Files example ported (-86 lines). Merged 2026-12-22.
 - [x] **T-021** LuaGPUI CLI and process ergonomics: script args in `arg`, clearer gpui.system errors
   luagpui [--watch] [--] file.lua args → arg/gpui.argv, Host::args; gpui.system checks cwd, distinct ENOENT/EACCES/ENOTDIR, opts.on_error error tables; async.system returns nil, err. Merged 2026-12-22.
 - [x] **T-014** Example Lua apps: file browser (counter, todo exist)
