@@ -23,8 +23,8 @@ use gpui::{
     ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId,
     InspectorElementId, InteractiveElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, fill, point, px,
-    relative, rgba, size,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, fill, point, px, relative, rgba,
+    size,
 };
 use mlua::{Function, Lua, Table, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -32,7 +32,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::api::{located, push, shared};
 use crate::element::{Content, Element as LuaElement, ElementDesc, Kind, parse_opts, rt_err};
 use crate::runtime::{Command, Runtime, SharedRef, WindowId, report_error};
-use crate::view::{LuaView, handle_event};
+use crate::view::{Owners, handle_event};
 
 const CURSOR_WIDTH: Pixels = px(2.);
 const SELECTION: u32 = 0x3b82f666;
@@ -62,7 +62,7 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
         "input",
         lua.create_function(|lua, opts: Option<Table>| {
             let desc = parse_input(opts).map_err(|e| located(lua, e))?;
-            Ok(LuaElement(desc.into()))
+            Ok(LuaElement::new(lua, desc))
         })?,
     )?;
     api.set(
@@ -113,12 +113,11 @@ fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
         return;
     };
     let applied = view.update(cx, |view, cx| {
-        if let Some(input) = view.input(&key.1)
+        if let Some(input) = view.reach(|v| v.input(&key.1), cx)
             && let Some(text) = take_pending(shared, key)
         {
             input.update(cx, |input, cx| input.set_text(&text, cx));
         }
-        cx.notify();
     });
     if applied.is_err() {
         take_pending(shared, key); // the window was closed
@@ -217,7 +216,7 @@ impl Drop for Mirror {
 /// on grapheme boundaries.
 pub(crate) struct InputState {
     rt: Runtime,
-    view: WeakEntity<LuaView>,
+    owners: Owners,
     mirror: Option<Mirror>,
     focus: FocusHandle,
     opts: InputOpts,
@@ -243,12 +242,7 @@ pub(crate) struct InputState {
 
 impl InputState {
     /// `name`: the window and `opts.id`, if Lua can refer to the input.
-    pub(crate) fn new(
-        rt: Runtime,
-        view: WeakEntity<LuaView>,
-        name: Option<Key>,
-        focus: FocusHandle,
-    ) -> Self {
+    pub(crate) fn new(rt: Runtime, owners: Owners, name: Option<Key>, focus: FocusHandle) -> Self {
         let mirror = name.map(|key| Mirror {
             shared: rt.shared.clone(),
             key,
@@ -258,7 +252,7 @@ impl InputState {
         }
         Self {
             rt,
-            view,
+            owners,
             mirror,
             focus,
             opts: InputOpts::default(),
@@ -280,9 +274,11 @@ impl InputState {
         &mut self,
         opts: &InputOpts,
         focus: FocusHandle,
+        owners: Owners,
         cx: &mut Context<Self>,
     ) {
         self.focus = focus;
+        self.owners = owners;
         self.opts = opts.clone();
         if opts.value.is_some() && opts.value != self.seen {
             self.seen.clone_from(&opts.value);
@@ -345,13 +341,13 @@ impl InputState {
     /// Calls a Lua handler with `{ value = <text> }` once this update is over.
     fn call(&self, name: &'static str, f: Option<Function>, cx: &mut Context<Self>) {
         let Some(f) = f else { return };
-        let (rt, view, value) = (self.rt.clone(), self.view.clone(), self.content.clone());
+        let (rt, owners, value) = (self.rt.clone(), self.owners.clone(), self.content.clone());
         App::defer(cx, move |cx| {
             let ev = rt.lua.create_table().and_then(|t| {
                 t.raw_set("value", value.as_ref())?;
                 Ok(t)
             });
-            handle_event(&rt, &view, &f, name, ev, cx);
+            handle_event(&rt, &owners, &f, name, ev, cx);
         });
     }
 
@@ -852,11 +848,11 @@ impl Element for TextElement {
 /// Creates the entity of an input seen for the first time.
 pub(crate) fn create(
     rt: &Runtime,
-    view: &WeakEntity<LuaView>,
+    owners: Owners,
     name: Option<Key>,
     focus: FocusHandle,
     cx: &mut App,
 ) -> Entity<InputState> {
-    let (rt, view) = (rt.clone(), view.clone());
-    cx.new(|_| InputState::new(rt, view, name, focus))
+    let rt = rt.clone();
+    cx.new(|_| InputState::new(rt, owners, name, focus))
 }

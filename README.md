@@ -8,7 +8,8 @@ in Neovim.
 
 > Status: early. You can open windows, build `div`, `text`, `img` and `svg`
 > trees with most of gpui's styles (including hover/active styles), use text
-> inputs and virtualized lists, handle mouse, keyboard and drag events, bind
+> inputs and virtualized lists, build [components](#components) with their own
+> state, handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
 > runs ([hot reload](#hot-reload)). See `KANBAN.md` for the roadmap.
 
@@ -52,6 +53,7 @@ cargo run -p luagpui-cli -- examples/hello.lua
 cargo run -p luagpui-cli -- examples/counter.lua
 cargo run -p luagpui-cli -- examples/styles.lua     # gallery of style keys and elements
 cargo run -p luagpui-cli -- examples/events.lua     # mouse, keyboard, focus, key bindings, drag and drop
+cargo run -p luagpui-cli -- examples/components.lua # counters that re-render on their own
 cargo run -p luagpui-cli -- examples/async.lua      # timer clock, gpui.system, a coroutine
 cargo run -p luagpui-cli -- examples/todo.lua       # text input, list, counter
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
@@ -94,6 +96,7 @@ straight away if the script and its plugins open no window.
 | `gpui.ui.svg(opts) -> element` | An SVG icon, drawn in the element's `text_color`. `opts`: `path` (required), the [element options](#events). Give it a size (`size`, or `w` and `h`), or it is not drawn. |
 | `gpui.ui.input(opts?) -> element` | A single-line text field. See [Text input](#text-input). |
 | `gpui.ui.list(opts) -> element` | A scrolling list that builds only its visible rows. See [Lists](#lists). |
+| `gpui.component(def) -> fn(props) -> element` | Defines a component with its own state. See [Components](#components). |
 | `gpui.api.list_runtime_paths() -> { dir, ... }` | The runtime path, in search order. |
 | `gpui.api.create_user_command(name, fn, opts?)` | Registers a command. `name` starts with an uppercase letter. `fn(ev)` gets `{ name, args, fargs }`: `args` is the argument string and `fargs` is the same split on whitespace. `opts`: `desc`, and `force` (default `true`; `false` makes redefining an error). |
 | `gpui.api.exec_command(name, args?) -> any` | Runs a command and returns what its function returns. `args` is a string or a list of strings. An unknown command is an error. |
@@ -112,13 +115,16 @@ straight away if the script and its plugins open no window.
 
 `gpui` is also returned by `require("gpui")`.
 
-**Rendering.** `render(win)` is called on every gpui render of the window. It
-returns the element tree (an element or a string). The window re-renders on its
+**Rendering.** `render(win)` returns the element tree (an element or a string).
+The window re-renders on its
 own after any of its event handlers runs (unless the handler returns `false`,
 see [Events](#events)), and every Lua window re-renders after
 any async callback (timers, `gpui.schedule`, `gpui.defer_fn`, `gpui.system`
-callbacks, coroutine resumes). `gpui.api.notify(win)` is only needed from code
-that gpui doesn't call back, such as a host's Rust code.
+callbacks, coroutine resumes), unless the callback returns `false`. gpui also
+re-renders it, for instance while a list scrolls. `gpui.api.notify(win)` is
+needed from code that gpui doesn't call back, such as a host's Rust code, and
+from a [component](#components) that changed the window's state. When only a
+component changed, `render` is not called.
 
 **Paths.** A relative `img` `src` or `svg` `path` is resolved against the
 app's root (the directory of the main script), so `examples/styles.lua` uses
@@ -228,6 +234,111 @@ gpui.api.exec_command("Hello", "Lua")   -- from Lua; Rust uses runtime.run_comma
 An error in the main script exits with status 1. An error in `render` is shown
 in the window, and the app keeps running.
 
+## Components
+
+A window has one `render` function, and it runs again after every change. A
+component is a part of the window with its own state and its own `render`, so
+that a change in it runs only that:
+
+```lua
+local Counter = gpui.component({
+  name = "Counter",
+  init = function(props) return { count = props.start or 0 } end,
+  render = function(self, props)
+    return gpui.ui.div({ on_click = function() self.count = self.count + 1 end },
+      { props.label .. ": " .. self.count })
+  end,
+})
+
+gpui.api.open_window({ render = function()
+  return gpui.ui.div({}, {
+    Counter({ key = "a", label = "Apples", start = 5 }),
+    Counter({ key = "b", label = "Pears" }),
+  })
+end })
+```
+
+`gpui.component(def)` returns a function that takes a table of props and
+returns an element. Call it once per component, at the top of a file, not in
+`render`: every call defines a new component, with new state. `def`:
+
+| Key | |
+| --- | --- |
+| `render(self, props)` | Required. Returns an element, a string or `nil`. |
+| `init(props)` | Returns a table with the initial state. Runs once per instance, before its first `render`. |
+| `mount(self)` | The instance has been drawn for the first time. Start timers here. |
+| `unmount(self)` | The instance is gone: a render left it out, or its window was closed. Not called when the app quits. |
+| `name` | For error messages and [hot reload](#hot-reload). Unique in the file. |
+
+`self` is a table with the fields that `init` returned, and:
+
+| | |
+| --- | --- |
+| `self.props`, `self.win` | The current props, and the window handle. |
+| `self:set(patch)` | Copies the fields of `patch` into `self` and re-renders the component. |
+| `self:update(fn)` | Calls `fn(self)`, then re-renders the component unless `fn` returned `false`. It can also set fields to `nil`. |
+| `self:notify()` | Re-renders the component. |
+| `self:wrap(fn)` | Returns a callback that calls `fn(...)` and re-renders just this component, unless `fn` returned `false`. Does nothing after unmount. |
+| `self:on_cleanup(fn)` | Calls `fn()` after unmount, last added first. |
+
+These names can't be state fields. `set`, `update`, `notify` and `on_cleanup`
+are errors while something is rendering.
+
+**What re-renders.** A component re-renders, by itself, when
+
+- one of its event handlers ran and didn't return `false`,
+- `self:set`, `self:update` or `self:notify` was called, from anywhere, or a
+  `self:wrap` callback ran,
+- its parent re-rendered and passed other props,
+- gpui asks for it (its list scrolls, the mouse enters an element in it with a
+  `hover` style), or Lua files were reloaded.
+
+Nothing else re-renders it: not `gpui.api.notify`, and not an async callback
+elsewhere. So `render` should use only `self` and `props`. Pass shared state in
+as props.
+
+- *Props are compared key by key, with `==` but without `__eq`.* A table that
+  you changed in place is still the same table, so the component doesn't see
+  the change: pass a new table, or the values. A function, table or element
+  created in the parent's `render` is new each time, so it always re-renders the
+  child. That is correct, only slower; create it once if it matters.
+- *A callback in the props* runs in the child's handler, so it re-renders the
+  child. If it changes the parent's state, say so: with `self:set` in a parent
+  component, or `gpui.api.notify(win)` for the window.
+- *An element in the props* (`Card({ body = gpui.ui.div(...) })`) belongs to
+  the code that built it: its handlers re-render that window or component too.
+
+**Which instance.** An instance keeps its state for as long as every render of
+its parent includes it. It is found by the component and its `key` prop, a
+string or number that is unique among that component's instances in one parent
+(the window, or the component whose `render` includes it). Without a `key`, it
+is the position among the parent's instances of that component without a key.
+Pass a `key` when their number or order can change, and in lists, where the
+position is the row. A row that scrolls out of view is unmounted, so keep state
+that must survive that outside of it.
+
+**Timers.** `mount` starts them, `self:on_cleanup` stops them, and `self:wrap`
+keeps their ticks from re-rendering every window:
+
+```lua
+mount = function(self)
+  local timer = gpui.uv.new_timer()
+  timer:start(1000, 1000, self:wrap(function() self.seconds = self.seconds + 1 end))
+  self:on_cleanup(function() timer:close() end)
+end,
+```
+
+**Elements inside.** `gpui.api.focus`, `get_value`, `set_value` and `scroll_to`
+also find elements in components, and re-render only the component that has
+them. An `id` you pass to them must be unique in the window, so build it from
+the key (`id = "name-" .. props.key`).
+
+**Errors.** An error in `init` or `render` is printed to stderr and shown in
+the component's place; everything around it keeps working, and the state is
+kept. The component tries again when it next re-renders. Two instances with the
+same `key` in one parent, and more than 32 components inside each other, are
+errors too.
+
 ## Events
 
 Every element (`div`, `text`, `img`, `svg`, `input`, `list`) takes these
@@ -262,6 +373,8 @@ on_mouse_move = function(ev)
   current = cell
 end
 ```
+
+In a [component](#components), only the component re-renders.
 
 Only `false` counts, not `nil`. `gpui.api` calls made by the handler still take
 effect. An error is printed to stderr, and the window re-renders. `on_drag` is
@@ -365,8 +478,8 @@ takes the [element options](#events), and:
 
 - Give the list a height (`h`, `flex_1`, `size_full`): it doesn't grow with its
   rows, so without one it shows nothing.
-- `render_item` runs on every render, after `render` returned. Row 1 is built
-  in every frame, visible or not, to measure it. Keep `render_item` free of
+- `render_item` runs after `render` returned, for each row a frame needs. The
+  rows are kept until the next `render`. Row 1 is always built, visible or not, to measure it. Keep `render_item` free of
   side effects.
 - The list keeps its scroll position under its `id`.
 - A row that scrolls out of view is gone, and so are the focus and text of an
@@ -418,7 +531,10 @@ thread to call Lua. Nothing blocks the UI.
 re-renders, then what the callback queued runs. A callback can't know which
 window shows the state it changed, so all of them redraw. gpui coalesces
 redraws into the next frame, so this costs at most one `render` per window per
-frame, however many callbacks run.
+frame, however many callbacks run. A callback that returns `false` re-renders
+nothing. In a [component](#components), wrap callbacks in `self:wrap` to
+re-render only that component. A resumed coroutine always re-renders the
+windows.
 
 **Timers.** `gpui.uv.new_timer()` returns a timer handle, as in Neovim:
 
@@ -540,6 +656,11 @@ gpui.api.open_window({ render = function() return ui.view(gpui.g) end })
   `width` and `height` don't. Windows opened elsewhere, such as in a command,
   are reused if you give them an `id`.
 
+- *A component* keeps the state of its instances and gets the new functions. All
+  components re-render; `init` and `mount` don't run again. A component is
+  recognized by its file and its `name`. Without a name it is the n-th unnamed
+  one in the file, so name them when a file has several.
+
 **State.** A reloaded file starts afresh: its locals and its module table are
 new. Keep what must survive in `gpui.g`, with `gpui.g.x = gpui.g.x or default`.
 Elements keep their own state as they do between renders: as long as the `id`
@@ -575,8 +696,8 @@ dependency is enough. An error in `init.lua` when the app starts still ends
 
 **Limits.**
 
-- A function copied out of a module (`local view = require("ui").view`), or
-  held by a running timer, stays the old one until the file that copied it is
+- A function copied out of a module (`local view = require("ui").view`; a
+  component is fine), or held by a running timer, stays the old one until the file that copied it is
   reloaded too. `:Reload` reloads everything.
 - `pairs(ui)` on a module table that was fetched before a reload finds nothing.
   Use `pairs(require("ui"))`.
@@ -713,6 +834,6 @@ LuaGPUI is built with.
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, counter.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, reload/ = hot reload)
+examples/             Lua examples (hello.lua, counter.lua, components.lua, styles.lua, events.lua, async.lua, todo.lua, biglist.lua, app/ = init.lua + lua/, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 ```

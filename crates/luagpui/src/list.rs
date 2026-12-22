@@ -60,7 +60,7 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
         "list",
         lua.create_function(|lua, opts: Table| {
             let desc = parse_list(lua, opts).map_err(|e| located(lua, e))?;
-            Ok(LuaElement(desc.into()))
+            Ok(LuaElement::new(lua, desc))
         })?,
     )?;
     api.set(
@@ -119,10 +119,9 @@ fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
         return;
     };
     let applied = view.update(cx, |view, cx| {
-        if let Some(handle) = view.list(&key.1) {
+        if let Some(handle) = view.reach(|v| v.list(&key.1), cx) {
             apply_scroll(shared, key, &handle);
         }
-        cx.notify();
     });
     if applied.is_err() {
         shared.borrow_mut().scrolls.remove(key); // the window was closed
@@ -195,6 +194,8 @@ pub(crate) struct Rows {
     pub id: ElementId,
     pub render_item: Function,
     item_style: Vec<StyleOp>,
+    /// See [`ElementDesc::creator`].
+    pub creator: Option<WeakEntity<LuaView>>,
     /// An error was reported: don't repeat it for every row.
     failed: Cell<bool>,
 }
@@ -229,6 +230,7 @@ impl Rows {
 pub(crate) fn element(
     id: ElementId,
     opts: &ListOpts,
+    creator: Option<WeakEntity<LuaView>>,
     handle: &UniformListScrollHandle,
     view: WeakEntity<LuaView>,
 ) -> UniformList {
@@ -236,6 +238,7 @@ pub(crate) fn element(
         id: id.clone(),
         render_item: opts.render_item.clone(),
         item_style: opts.item_style.clone(),
+        creator,
         failed: Cell::new(false),
     };
     uniform_list(id, opts.count, move |range, _, cx| {

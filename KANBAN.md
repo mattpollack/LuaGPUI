@@ -21,16 +21,20 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
-- [ ] **T-014** Example Lua apps: counter, todo list, file browser
-- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
-  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
 
 ## In Progress
+- [ ] **T-014** Example Lua apps: file browser (counter, todo exist)
+  After T-006: a realistic app using components, input, list, gpui.system, keymaps, hot reload.
+  Worker luagpui-file-browser-exa-92ac: examples/files/ in pure Lua; reports API rough edges ranked.
+- [ ] **T-015** Benchmark Lua-driven rendering against equivalent pure-Rust gpui views
+  Watch: async callbacks re-render every Lua window (T-008 choice); measure with many windows/timers.
+  Worker luagpui-benchmark-lua-dr-1249: crates/luagpui-bench, Lua vs Rust frame times, profile, docs/perf.md.
 
 ## Review
 
 ## Done
+- [x] **T-006** Lua components with state: views backed by gpui Entities, notify → re-render
+  gpui.component{init,render,mount,unmount}; each instance a LuaView entity keyed by parent+def+key; self:set/update/notify/wrap/on_cleanup; views cache Lua output and only re-run Lua when notified; reload keeps state. Left: layout/paint still whole-window. Merged 2026-12-22.
 - [x] **T-013** Test harness: cargo tests with gpui's test context + Lua example smoke tests
   example_tests.rs: every examples/*.lua, app/, host-app run headless incl. 4s of clock; SKIP allowlist. Merged 2026-12-22.
 - [x] **T-012** LuaLS type annotations and API docs for the Lua side of LuaGPUI

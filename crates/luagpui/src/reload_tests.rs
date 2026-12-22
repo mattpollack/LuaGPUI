@@ -576,3 +576,81 @@ fn watching_reloads_a_saved_file() {
     }
     panic!("the watcher did not reload lua/ui.lua");
 }
+
+const COUNTER: &str = r#"
+    local M = {}
+    M.Counter = gpui.component({
+      name = "Counter",
+      init = function() inits = (inits or 0) + 1 return { n = 1 } end,
+      render = function(self, props)
+        shown[props.key] = "TAG" .. self.n
+        return "x"
+      end,
+      mount = function(self) mounted = (mounted or 0) + 1; selves[self.props.key] = self end,
+      unmount = function() unmounted = "TAG" end,
+    })
+    return M
+"#;
+
+#[test]
+fn components_keep_their_state_across_reloads() {
+    let app = TestApp::start(
+        "reload-component",
+        &[
+            (
+                "init.lua",
+                r#"
+                shown, selves = {}, {}
+                local Counter = require("counter").Counter   -- a copied function
+                win = gpui.api.open_window({ render = function()
+                  return gpui.ui.div({}, { Counter({ key = "a" }), not gone and Counter({ key = "b" }) })
+                end })
+                "#,
+            ),
+            ("lua/counter.lua", &COUNTER.replace("TAG", "old")),
+        ],
+    );
+    app.lua("selves.a:set({ n = 5 })");
+    let shown = |app: &TestApp| app.eval::<String>("shown.a .. ' ' .. shown.b");
+    assert_eq!(shown(&app), "old5 old1");
+
+    // Another component before it in the file doesn't matter: it has a name.
+    let new = COUNTER.replace("TAG", "new").replace(
+        "local M = {}",
+        "local M = {} M.Other = gpui.component({ render = print })",
+    );
+    app.save("lua/counter.lua", &new);
+    assert_eq!(shown(&app), "new5 new1", "every instance, with its state");
+    assert_eq!(app.eval::<i64>("inits"), 2);
+    assert_eq!(app.eval::<i64>("mounted"), 2);
+    assert!(take_reported().is_empty());
+
+    // A version that fails after defining the component changes nothing.
+    let broken = COUNTER
+        .replace("TAG", "broken")
+        .replace("return M\n", "error('oops')\n");
+    app.save("lua/counter.lua", &broken);
+    assert_eq!(take_reported().len(), 1);
+    app.lua("selves.a:set({ n = 6 })");
+    assert_eq!(shown(&app), "new6 new1");
+
+    // An error in the new render is shown until the next version.
+    let bad = COUNTER.replace("shown[props.key] =", "error('bad render') local _ =");
+    app.save("lua/counter.lua", &bad);
+    assert_eq!(take_reported().len(), 2, "one per instance");
+    app.save("lua/counter.lua", &COUNTER.replace("TAG", "fixed"));
+    assert_eq!(shown(&app), "fixed6 fixed1");
+    app.lua("gone = true; gpui.api.notify(win)");
+    assert_eq!(app.eval::<String>("unmounted"), "fixed");
+
+    app.save(
+        "lua/counter.lua",
+        &COUNTER.replace(
+            "return M\n",
+            "gpui.component({ name = 'Counter', render = print })\n",
+        ),
+    );
+    let errors = take_reported();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("already defines a component named 'Counter'"));
+}

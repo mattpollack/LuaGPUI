@@ -50,11 +50,12 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   - `async.lua`: the Lua half of the async API (`gpui.async.run/await/sleep/system`, the `gpui.system` object with `:kill`/`:wait`), embedded with `include_str!`. Its chunk name is `gpui.async`; `located_user` skips its frames so errors point at the user's line.
   - `timer.rs`: `gpui.uv.new_timer()`. A started timer is a foreground task in `AsyncState`; a generation counter cancels queued or running schedules on `stop`/`close`/restart.
   - `system.rs`: `gpui.system`. Spawns the process on the main thread, reads and waits on std threads, and sends `Event`s (bytes, exit status) over a `futures` channel to a foreground task that calls Lua.
-  - `view.rs`: `LuaView`, the gpui root view of a Lua window. It calls Lua `render` and turns the descriptions into gpui elements. Handlers go through `handle_event`. `Kept` holds what outlives a render, by element id: focus handles, input entities and list scroll handles. A frame claims what it uses; `after_draw` drops the rest, and applies or reports what named an element (`gpui.api.focus`, `set_value`, `scroll_to`). That waits for the end of the frame because list rows are built during layout.
+  - `view.rs`: `LuaView`, the gpui view of a Lua window or of a component. It calls Lua `render` and turns the descriptions into gpui elements. gpui asks every view around a changed one for its elements, so a view keeps Lua's last output (`output`, and `Kept::rows` for list rows) and calls Lua only after it was notified itself; re-render a view with `invalidate`. Handlers go through `handle_event`, which re-renders the view that draws the element and the one that built it (`Owners`). `Kept` holds what outlives a render, by element id: focus handles, input entities and list scroll handles. A frame claims what it uses; `after_draw` drops the rest, and applies or reports what named an element (`gpui.api.focus`, `set_value`, `scroll_to`). That waits for the end of the frame because list rows are built during layout.
+  - `component.rs`: `gpui.component`. A `Definition` holds the Lua functions (reload swaps them, found by file and `name`); an `Instance` is the source of a `LuaView` of its own, kept in the parent's `Kept::components`. `component.lua` makes Lua's `self` (`set`, `update`, `notify`, `wrap`, `on_cleanup`), which knows its instance only by number (`Shared::components`).
   - `input.rs`: `gpui.ui.input`, `gpui.api.get_value`/`set_value`. `InputState` is the entity holding an input's text and selection (gpui's `EntityInputHandler`, so IMEs work), `TextElement` draws it. Editing keys are a key-down listener, not gpui actions, so key bindings beat them. Its Lua handlers are deferred, because they may `set_value` the input being edited. `Shared::input_values` mirrors the texts for `get_value` and holds the `set_value` calls not applied yet.
   - `list.rs`: `gpui.ui.list` (gpui's `uniform_list`) and `gpui.api.scroll_to`. Rows are built by `LuaView::build_rows` during layout, after `render` returned.
   - `example_tests.rs`: the one test that runs every example (see Commands).
-  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
+  - `tests.rs`, `view_tests.rs`, `event_tests.rs`, `widget_tests.rs` (input and list), `component_tests.rs`, `host_tests.rs`, `async_tests.rs`, `reload_tests.rs`: tests. Async tests drive timers with `cx.executor().advance_clock`; process tests run real processes and poll with `wait_for`. `runtime::take_reported()` (tests only) returns the errors passed to `report_error`.
 - `crates/luagpui-cli/`: the `luagpui [file.lua]` binary. It defaults to `./init.lua`.
 - `examples/`: Lua examples. `examples/app/` is a Neovim-style app directory (`init.lua` and `lua/`), and `examples/reload/` one for hot reload.
 - `examples/host-app/`: a workspace crate (binary `host-app`) that embeds LuaGPUI with `Host::attach`. Its sample plugin is in `runtime/plugin/` and `runtime/lua/`.
@@ -78,16 +79,17 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
     `Event`s through a channel to a foreground task).
   - Every async callback into Lua (timers, `gpui.schedule`, `defer_fn`,
     process callbacks, coroutine resumes through them) goes through
-    `Runtime::call_async`, which re-renders every Lua window and flushes.
-    The hot reload task goes through `Runtime::reload_target`, which does the same.
+    `Runtime::call_async`, which re-renders every Lua window (unless the callback
+    returned `false`) and flushes. Components with unchanged props don't.
+    The hot reload task goes through `Runtime::reload_target`, which re-renders the components too.
   - Long-lived async work is a gpui `Task` stored in `AsyncState`, never
     detached, so stopping it is dropping it and app quit can stop it all.
 - API functions that must return app state synchronously read a mirror in
   `Shared` (see `get_value`).
 - Lua code never borrows `App` directly. API functions that need the app push a
   `Command`, and every place where gpui calls into Lua must call
-  `Runtime::flush(cx)` afterwards. Those places are the script load, `render`
-  and `render_item` (through `App::defer`), event handlers, and async callbacks
+  `Runtime::flush(cx)` afterwards. Those places are the script load, `render`,
+  `render_item` and component hooks (through `App::defer`), event handlers, and async callbacks
   (`Runtime::call_async`). The Rust entry points
   `Runtime::exec_file`, `exec_lua`, `run_command`, `load_plugins` and `reload` flush
   themselves. Host functions reach `App` only through `with_app`. Keep this queue model; it
@@ -102,6 +104,8 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
 - Every handler or key binding re-renders unless it returns `false`
   (`Runtime::wants_render`). New element handlers go in `HANDLERS`
   (`element.rs`), `events.rs` and `Builder::finish`, and in `types/gpui.lua`.
+- Lua code that builds elements runs inside `Runtime::rendering`, and elements
+  are made with `Element::new`, which records the view that is rendering.
 - Style keys are named exactly after gpui `Styled` methods.
 - Report Lua errors with `report_error` (message and traceback to stderr).
   Never panic on bad Lua input.
