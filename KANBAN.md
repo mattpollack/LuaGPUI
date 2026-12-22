@@ -27,9 +27,6 @@ the block is lifted.
 ## In Progress
 - [ ] **T-027** LuaGPUI visual review: screenshot every example and fix what looks wrong
   Screen Recording works since the restart (2026-12-22). Covers form.lua multi-line input, command line/palette, styles gallery, lists, error screens.
-- [ ] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
-  From T-020: deferred set_value/scroll_to on a not-yet-built element may be dropped with a false error if a key arrives before redraw (unreproduced). Tab into scrolled div/list rows doesn't scroll.
-  Worker luagpui-reliable-pending-7baa (Sonnet).
 - [ ] **T-024** LuaGPUI perf: pre-parsed styles (gpui.style{...}) and cheaper element userdata
   From docs/perf.md: style parsing is 28% of a Lua frame, userdata 13%. Target ratio ≈2.2× Rust. Also trace the 3–4% instr / +20% alloc regression after T-019.
   Worker luagpui-perf-pre-parsed--6d5d.
@@ -37,6 +34,8 @@ the block is lifted.
 ## Review
 
 ## Done
+- [x] **T-026** LuaGPUI: pending set_value/scroll_to can be dropped; tab doesn't scroll focused element into view
+  Bug was real (reproduced, fixed; renders counted per window). Focus by tab, click or gpui.api.focus scrolls the element into view, also through components. Tab in a list reaches only the drawn rows (documented). Merged 2026-12-22.
 - [x] **T-022** Built-in command line / palette for user commands in LuaGPUI apps
   gpui.cmdline (history, name+arg completion, inline errors), gpui.palette, gpui.ui.select / input_prompt, per-window overlay slot surviving reload; keymap opt input=false. Files example uses it. Overlays not yet seen by eye. Merged 2026-12-22.
 - [x] **T-023** LuaGPUI image memory cap and svg cache invalidation
