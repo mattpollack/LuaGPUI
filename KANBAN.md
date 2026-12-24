@@ -21,13 +21,15 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-041** LuaGPUI: decode %-encoded names and passwords in web addresses
+  `gpui.http` sends `https://user:p%40ss@host` with the password as written instead of `p@ss`; `gpui.ws` does it right. Found while building T-040 by reading ureq's source; confirm with a test first.
 
 ## In Progress
-- [ ] **T-040** LuaGPUI: WebSockets, live connections to servers from Lua
-  Chosen by the person (Q-10). `gpui.ws.connect`: text and binary messages, ping, clean closing, wss with the same certificate and proxy rules as `gpui.http`; example and tests against a local server.
-  Worker running.
 
 ## Review
+- [ ] **T-040** LuaGPUI: WebSockets, live connections to servers from Lua
+  Chosen by the person (Q-10). `gpui.ws.connect`: text and binary messages, ping, clean closing, wss with the same certificate and proxy rules as `gpui.http`; example and tests against a local server.
+  Merged; the full checks are running on main.
 
 ## Done
 - [x] **T-039** LuaGPUI: scroll areas that stay at their end (chat, logs) unless the user scrolled up
