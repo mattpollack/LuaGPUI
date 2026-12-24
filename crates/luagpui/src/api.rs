@@ -16,6 +16,7 @@
 //! gpui.ui.svg(opts) -> el
 //! gpui.ui.input(opts) -> el             text field, see crate::input
 //! gpui.ui.list(opts) -> el              virtualized list, see crate::list
+//! gpui.ui.live_picture(opts) -> el      a picture that the host draws, see crate::picture
 //! gpui.ui.button, checkbox, switch, radio_group, slider, progress, text_field   see crate::widgets
 //! gpui.ui.select, gpui.ui.input_prompt, gpui.cmdline.*, gpui.palette.*   see crate::overlay
 //! gpui.component(def) -> fn(props) -> el    stateful component, see crate::component
@@ -136,6 +137,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     crate::input::install(lua, &api, &ui)?;
     crate::list::install(lua, &api, &ui)?;
+    crate::picture::install(lua, &ui)?;
     gpui.set("api", api)?;
     gpui.set("ui", ui)?;
 

@@ -1,8 +1,9 @@
 //! Headless tests of mouse, keyboard, focus, drag and keymap handling.
 
 use gpui::{
-    KeyBinding, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext, actions, div, point, prelude::*, px,
+    KeyBinding, KeyUpEvent, Keystroke, Modifiers, MouseButton, PinchEvent, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, actions, div, point, prelude::*,
+    px,
 };
 
 use crate::runtime::{Runtime, take_reported};
@@ -535,4 +536,105 @@ fn events_example_works() {
     vcx.simulate_click(point(px(50.), px(50.)), Modifiers::none());
     vcx.simulate_keystrokes("a cmd-k f3 b ctrl-k ctrl-c escape");
     assert!(take_reported().is_empty());
+}
+
+#[test]
+fn pinches_reach_lua_and_bubble() {
+    let (rt, mut vcx) = open(
+        r#"
+        show(function()
+          return gpui.ui.div({ on_pinch = function() log("around") end }, {
+            gpui.ui.div({
+              style = { m = "10px", w = "100px", h = "100px" },
+              on_pinch = function(ev)
+                log(ev.phase, ev.x - ev.bounds.x, ev.y - ev.bounds.y, ev.delta, mods(ev))
+                if ev.phase == "end" then ev:stop_propagation() end
+                return false
+              end,
+            }),
+          })
+        end)
+        "#,
+    );
+    let mut pinch = |x: f32, delta, phase| {
+        vcx.simulate_event(PinchEvent {
+            position: point(px(x), px(30.)),
+            delta,
+            modifiers: Modifiers::shift(),
+            phase,
+        });
+        log(&rt)
+    };
+    assert_eq!(
+        pinch(15., 0., TouchPhase::Started),
+        ["start 5 20 0 [shift]", "around"]
+    );
+    assert_eq!(
+        pinch(15., -0.5, TouchPhase::Moved),
+        ["move 5 20 -0.5 [shift]", "around"]
+    );
+    assert_eq!(pinch(15., 0., TouchPhase::Ended), ["end 5 20 0 [shift]"]);
+    assert_eq!(
+        pinch(15., 0., TouchPhase::Cancelled),
+        ["end 5 20 0 [shift]"]
+    );
+    assert_eq!(pinch(150., 0.5, TouchPhase::Moved), ["around"]);
+}
+
+#[test]
+fn events_with_a_position_have_the_elements_bounds() {
+    let (rt, mut vcx) = open(
+        r#"
+        wide = 60
+        local function at(name)
+          return function(ev)
+            local b = ev.bounds
+            log(name, ev.x - b.x, ev.y - b.y, b.width, b.height)
+            if name == "drag" then return "value" end
+          end
+        end
+        show(function()
+          return gpui.ui.div({ style = { p = "20px" } }, {
+            gpui.ui.div({
+              style = { w = wide .. "px", h = "50px" },
+              on_click = at("click"), on_mouse_down = at("down"), on_mouse_up = at("up"),
+              on_mouse_move = at("move"), on_hover = at("hover"), on_scroll_wheel = at("scroll"),
+              on_drag = at("drag"), on_drop = at("drop"),
+            }),
+          })
+        end)
+        "#,
+    );
+    let at = |x: f32| point(px(x), px(30.));
+    vcx.simulate_mouse_move(at(150.), None, Modifiers::none());
+    log(&rt);
+    vcx.simulate_mouse_move(at(25.), None, Modifiers::none());
+    let mut lines = log(&rt);
+    lines.sort();
+    assert_eq!(lines, ["hover 5 10 60 50", "move 5 10 60 50"]);
+    vcx.simulate_click(at(26.), Modifiers::none());
+    assert_eq!(
+        log(&rt),
+        ["down 6 10 60 50", "click 6 10 60 50", "up 6 10 60 50"]
+    );
+    vcx.simulate_event(ScrollEvent {
+        position: at(27.),
+        delta: ScrollDelta::Pixels(point(px(0.), px(1.))),
+        ..Default::default()
+    });
+    assert_eq!(log(&rt), ["scroll 7 10 60 50"]);
+
+    // Those of the latest frame.
+    exec(&rt, &mut vcx, "wide = 80 gpui.api.notify(1)");
+    vcx.simulate_mouse_down(at(30.), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(at(40.), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(at(45.), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(at(50.), MouseButton::Left, Modifiers::none());
+    let lines = log(&rt);
+    for line in ["down 10 10 80 50", "drag 20 10 80 50", "drop 25 10 80 50"] {
+        // gpui tells `on_drop` where the mouse was last.
+        let found = lines.iter().any(|l| l == line);
+        assert!(found || line.starts_with("drop"), "{line} not in {lines:?}");
+    }
+    assert!(lines.iter().any(|l| l.starts_with("drop ")), "{lines:?}");
 }

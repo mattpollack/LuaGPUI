@@ -18,6 +18,7 @@ use smallvec::SmallVec;
 
 use crate::api::shared;
 use crate::component::ComponentDesc;
+use crate::host_element::HostContent;
 use crate::input::InputOpts;
 use crate::list::ListOpts;
 use crate::popup::{Floating, parse_context_menu, parse_popup};
@@ -36,10 +37,12 @@ pub enum Kind {
     Input,
     List,
     Component,
+    /// An element of the host, with its name (see [`crate::host_element`]).
+    Host(&'static str),
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Div => "div",
             Kind::Text => "text",
@@ -48,6 +51,7 @@ impl Kind {
             Kind::Input => "input",
             Kind::List => "list",
             Kind::Component => "component",
+            Kind::Host(name) => name,
         }
     }
 }
@@ -61,6 +65,7 @@ pub enum Handler {
     MouseDrag,
     Hover,
     ScrollWheel,
+    Pinch,
     KeyDown,
     KeyUp,
     Drag,
@@ -77,6 +82,7 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("on_mouse_drag", Handler::MouseDrag),
     ("on_hover", Handler::Hover),
     ("on_scroll_wheel", Handler::ScrollWheel),
+    ("on_pinch", Handler::Pinch),
     ("on_key_down", Handler::KeyDown),
     ("on_key_up", Handler::KeyUp),
     ("on_drag", Handler::Drag),
@@ -160,6 +166,7 @@ pub enum Content {
     /// Shown to the right of its parent, over everything: a submenu.
     Float(Node),
     Component(ComponentDesc),
+    Host(HostContent),
 }
 
 /// The options of `gpui.ui.img` that other elements don't have.
@@ -188,6 +195,21 @@ pub enum ObjectFit {
 }
 
 impl ObjectFit {
+    pub(crate) fn parse(name: &str) -> Result<Self, String> {
+        Ok(match name {
+            "fill" => ObjectFit::Fill,
+            "contain" => ObjectFit::Contain,
+            "cover" => ObjectFit::Cover,
+            "scale_down" => ObjectFit::ScaleDown,
+            "none" => ObjectFit::None,
+            other => {
+                return Err(format!(
+                    "unknown object_fit '{other}' (expected fill, contain, cover, scale_down or none)"
+                ));
+            }
+        })
+    }
+
     pub fn to_gpui(self) -> gpui::ObjectFit {
         match self {
             ObjectFit::Fill => gpui::ObjectFit::Fill,
@@ -628,18 +650,8 @@ pub fn parse_img(lua: &Lua, opts: Table, root: Option<&Path>) -> mlua::Result<El
         match (key, value) {
             ("src", Value::String(s)) => src = Some(s),
             ("object_fit", Value::String(s)) => {
-                object_fit = Some(match s.to_string_lossy().as_str() {
-                    "fill" => ObjectFit::Fill,
-                    "contain" => ObjectFit::Contain,
-                    "cover" => ObjectFit::Cover,
-                    "scale_down" => ObjectFit::ScaleDown,
-                    "none" => ObjectFit::None,
-                    other => {
-                        return Err(rt_err(format!(
-                            "img: unknown object_fit '{other}' (expected fill, contain, cover, scale_down or none)"
-                        )));
-                    }
-                })
+                let fit = ObjectFit::parse(&s.to_string_lossy());
+                object_fit = Some(fit.map_err(|e| rt_err(format!("img: {e}")))?);
             }
             ("grayscale", Value::Boolean(b)) => grayscale = b,
             ("on_error", Value::Function(f)) => on_error = Some(f),

@@ -350,7 +350,8 @@ impl ContextMenuHandler {
         let items = match &self.menu {
             ContextMenu::Items(items) => items.clone(),
             ContextMenu::Function(f) => {
-                let ev = events::mouse_down(&self.rt.lua, e, window);
+                let ev = events::mouse_down(&self.rt.lua, e, window)
+                    .and_then(|ev| events::with_bounds(&self.rt.lua, ev, self.anchor.bounds.get()));
                 let mut items = None;
                 call_handler(&self.rt, &self.owners, "context_menu", cx, || {
                     items = match f.call::<Value>(ev?)? {

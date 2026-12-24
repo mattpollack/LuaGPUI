@@ -27,6 +27,7 @@ use crate::component::{self, ComponentDesc, Instance};
 use crate::element::{Content, ElementDesc, Handler, ImgOpts, Kind, Node, rt_err, to_node};
 use crate::events::{self, ToTable};
 use crate::focus::{self, FocusHandlers, FocusWatch, PendingFocus, ScrollPath, ScrollSteps};
+use crate::host_element::HostView;
 use crate::image::{self, Drawn, Status};
 use crate::input::{self, InputState, TextElement};
 use crate::list::{self, Rows};
@@ -35,7 +36,7 @@ use crate::popup::{self, Anchor, ContextMenuHandler, Float, RingPlace};
 use crate::runtime::{Runtime, WindowId, report_error};
 use crate::store::{self, ViewId};
 use crate::style::State;
-use crate::surround::{DragHandler, Dragging, Ring, Surround};
+use crate::surround::{DragHandler, Dragging, Place, Ring, Surround};
 use crate::theme::{self, Builtin, Palette};
 use crate::widgets::{self, Sweep};
 
@@ -90,6 +91,15 @@ pub(crate) struct Owners {
 }
 
 impl Owners {
+    /// For what isn't a handler of an element.
+    pub(crate) fn of(view: WeakEntity<LuaView>) -> Self {
+        Self {
+            view,
+            creator: None,
+            anchor: None,
+        }
+    }
+
     pub(crate) fn invalidate(&self, cx: &mut App) {
         for view in [Some(&self.view), self.creator.as_ref()]
             .into_iter()
@@ -115,6 +125,7 @@ struct Kept {
     /// The elements with an `on_mouse_drag` handler.
     drags: ById<Dragging>,
     sweeps: ById<Entity<Sweep>>,
+    hosts: ById<Entity<HostView>>,
     /// The scroll handles of `div`s with `overflow_*_scroll`.
     scrolls: ById<ScrollHandle>,
     components: ById<Entity<LuaView>>,
@@ -150,6 +161,7 @@ impl Kept {
         self.lists.begin_frame();
         self.drags.begin_frame();
         self.sweeps.begin_frame();
+        self.hosts.begin_frame();
         self.scrolls.begin_frame();
         self.components.begin_frame();
         self.anchors.begin_frame();
@@ -169,6 +181,7 @@ impl Kept {
         self.lists.old.clear();
         self.drags.old.clear();
         self.sweeps.old.clear();
+        self.hosts.old.clear();
         self.scrolls.old.clear();
         self.components.old.clear();
         self.anchors.old.clear();
@@ -540,6 +553,7 @@ impl LuaView {
                         outer: self.ancestors.clone(),
                         scrolls: Vec::new(),
                         probe: None,
+                        place: None,
                         anchors: Vec::new(),
                         dialogs: 0,
                         kept: &mut self.kept,
@@ -662,6 +676,7 @@ impl Render for LuaView {
                     outer: self.ancestors.clone(),
                     scrolls: Vec::new(),
                     probe: None,
+                    place: None,
                     anchors: Vec::new(),
                     dialogs: 0,
                     kept: &mut self.kept,
@@ -742,6 +757,8 @@ struct Builder<'a> {
     scrolls: ScrollSteps,
     /// What [`Self::scroll_probe`] made for the element about to be finished.
     probe: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Of the element about to be finished, if a handler of it gets a position.
+    place: Option<Place>,
     /// Those of the element being built and the ones around it, that have one.
     anchors: Vec<Rc<Anchor>>,
     /// How many dialogs without an id were built.
@@ -940,6 +957,19 @@ impl Builder<'_> {
                 let color = color.resolve(&self.palette);
                 sweep.update(self.cx, |sweep, _| sweep.color = color);
                 sweep.into_any_element()
+            }
+            Content::Host(content) => {
+                let id = id.unwrap_or_else(|| self.element_id(desc));
+                let name = desc.kind.name();
+                let corners = desc.style.corners(&self.palette, self.window.rem_size());
+                let view = self.kept.hosts.claim(&id, || {
+                    let view = HostView::new(&self.rt, name, content.clone());
+                    self.cx.new(|_| view)
+                });
+                view.update(self.cx, |view, _| view.configure(name, content, corners));
+                let el = div().child(view).children(self.scroll_probe(desc));
+                let el = self.decorate(el, desc);
+                self.finish_stateful(el, desc, id, None)
             }
             Content::Component(component) => self.component(component, desc.id.as_deref()),
             Content::Float(node) => Float {
@@ -1157,14 +1187,31 @@ impl Builder<'_> {
             // gpui times the delay before it shows `loading` by id.
             || matches!(&desc.content, Content::Img(opts) if opts.loading.is_some());
         if !needs_id {
-            return el.into_any_element();
+            let content = el.into_any_element();
+            return match self.place.take() {
+                Some(place) => Surround::new(content, Some(place)).into_any_element(),
+                None => content,
+            };
         }
         let id = id.unwrap_or_else(|| self.element_id(desc));
         self.finish_stateful(el, desc, id, None)
     }
 
     /// The part of [`Self::finish`] that works without an id.
-    fn decorate<E: Styled + InteractiveElement>(&self, el: E, desc: &ElementDesc) -> E {
+    fn decorate<E: Styled + InteractiveElement>(&mut self, el: E, desc: &ElementDesc) -> E {
+        let has_position = |(kind, _): &(Handler, _)| {
+            !matches!(
+                kind,
+                // It knows them itself.
+                Handler::MouseDrag
+                    | Handler::KeyDown
+                    | Handler::KeyUp
+                    | Handler::Focus
+                    | Handler::Blur
+            )
+        };
+        self.place = (desc.on_click.is_some() || desc.handlers.iter().any(has_position))
+            .then(Place::default);
         let mut el = desc.style.apply(el, &self.palette);
         #[cfg(test)]
         if let Some(id) = &desc.id {
@@ -1201,6 +1248,7 @@ impl Builder<'_> {
                 Handler::ScrollWheel => {
                     el.on_scroll(self.listener(desc, "on_scroll_wheel", f, events::scroll))
                 }
+                Handler::Pinch => el.on_pinch(self.listener(desc, "on_pinch", f, events::pinch)),
                 Handler::KeyDown => {
                     el.on_key_down(self.listener(desc, "on_key_down", f, events::key_down))
                 }
@@ -1324,8 +1372,9 @@ impl Builder<'_> {
                         value: RefCell::new(Value::Nil),
                     };
                     let (owners, f) = (self.owners(desc), f.clone());
+                    let place = self.place.clone().unwrap_or_default();
                     el.on_drag(drag, move |drag, _offset, window, cx| {
-                        let preview = start_drag(drag, &owners, &f, window, cx);
+                        let preview = start_drag(drag, &owners, &f, place.get(), window, cx);
                         cx.new(|_| preview)
                     })
                 }
@@ -1336,7 +1385,8 @@ impl Builder<'_> {
         let floating = desc.floating.as_deref();
         let anchor = floating.filter(|f| f.needs_anchor());
         let anchor = anchor.and_then(|_| self.anchors.last().cloned());
-        if drag.is_none() && ring.is_none() && anchor.is_none() {
+        let place = self.place.take();
+        if drag.is_none() && ring.is_none() && anchor.is_none() && place.is_none() {
             return content;
         }
         let menu = floating.and_then(|f| f.context_menu.clone());
@@ -1353,6 +1403,7 @@ impl Builder<'_> {
             drag,
             covers: floating.is_some_and(|f| f.within),
             anchor,
+            place,
             menu,
             ring,
         }
@@ -1369,8 +1420,12 @@ impl Builder<'_> {
         to_table: ToTable<E>,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
         let (rt, owners, f) = (self.rt.clone(), self.owners(desc), f.clone());
+        let place = self.place.clone().filter(|_| !name.starts_with("on_key"));
         move |event, window, cx| {
-            let ev = to_table(&rt.lua, event, window);
+            let mut ev = to_table(&rt.lua, event, window);
+            if let Some(place) = &place {
+                ev = ev.and_then(|ev| events::with_bounds(&rt.lua, ev, place.get()));
+            }
             handle_event(&rt, &owners, &f, name, ev, cx);
         }
     }
@@ -1381,6 +1436,7 @@ impl Builder<'_> {
         f: &Function,
     ) -> impl Fn(&LuaDrag, &mut Window, &mut App) + 'static {
         let (rt, owners, f) = (self.rt.clone(), self.owners(desc), f.clone());
+        let place = self.place.clone().unwrap_or_default();
         move |drag, window, cx| {
             // A value from another runtime's Lua state means nothing here.
             if !Rc::ptr_eq(&drag.rt.shared, &rt.shared) {
@@ -1388,7 +1444,7 @@ impl Builder<'_> {
             }
             let ev = events::at_mouse(&rt.lua, window).and_then(|t| {
                 t.raw_set("value", drag.value.borrow().clone())?;
-                Ok(t)
+                events::with_bounds(&rt.lua, t, place.get())
             });
             handle_event(&rt, &owners, &f, "on_drop", ev, cx);
         }
@@ -1477,6 +1533,7 @@ impl Render for Detached {
             outer: Rc::default(),
             scrolls: Vec::new(),
             probe: None,
+            place: None,
             anchors: Vec::new(),
             dialogs: 0,
             kept: &mut self.kept,
@@ -1495,11 +1552,13 @@ fn start_drag(
     drag: &LuaDrag,
     owners: &Owners,
     f: &Function,
+    bounds: Bounds<Pixels>,
     window: &Window,
     cx: &mut App,
 ) -> Detached {
     let rt = &drag.rt;
     let result = events::at_mouse(&rt.lua, window)
+        .and_then(|ev| events::with_bounds(&rt.lua, ev, bounds))
         .and_then(|ev| f.call::<(Value, Value)>(ev))
         .and_then(|(value, preview)| {
             let node = to_node(preview).map_err(|m| rt_err(format!("on_drag preview: {m}")))?;

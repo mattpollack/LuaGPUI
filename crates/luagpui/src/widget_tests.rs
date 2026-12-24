@@ -10,8 +10,17 @@ use crate::runtime::{Runtime, take_reported};
 /// Runs `script` (which has `log` and `show`) and returns the runtime and the
 /// window it opened.
 pub(crate) fn open(script: &str) -> (Runtime, VisualTestContext) {
+    open_with(script, |_| Ok(()))
+}
+
+/// The same after `setup`, which may add things of a host.
+pub(crate) fn open_with(
+    script: &str,
+    setup: impl FnOnce(&mlua::Lua) -> mlua::Result<()>,
+) -> (Runtime, VisualTestContext) {
     let cx = TestAppContext::single();
     let rt = Runtime::new(None).unwrap();
+    setup(rt.lua()).unwrap();
     rt.lua()
         .load(
             r##"

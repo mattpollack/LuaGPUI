@@ -1,6 +1,6 @@
 //! What goes around a gpui element without changing its layout: the focus ring
 //! (`focus_ring = true`), the listeners of `on_mouse_drag` and `context_menu`, and
-//! where the element is, for [`crate::popup`].
+//! where the element is, for [`crate::popup`] and for `bounds` in mouse events.
 //!
 //! All need the element's bounds, and gpui tells those only to the element
 //! itself. So [`Surround`] wraps it, and stands in for it in the layout.
@@ -28,6 +28,9 @@ use crate::view::{Owners, handle_event};
 /// Between the element and its focus ring.
 const RING_GAP: Pixels = px(2.);
 const RING_WIDTH: Pixels = px(2.);
+
+/// Where an element was drawn last, for its mouse events.
+pub(crate) type Place = Rc<Cell<Bounds<Pixels>>>;
 
 /// Where the mouse went down, while it is held.
 pub(crate) type Dragging = Rc<Cell<Option<Press>>>;
@@ -135,8 +138,24 @@ pub(crate) struct Surround {
     /// The press for `drag` doesn't reach what is under the element.
     pub covers: bool,
     pub anchor: Option<Rc<Anchor>>,
+    pub place: Option<Place>,
     pub menu: Option<ContextMenuHandler>,
     pub ring: Option<Ring>,
+}
+
+impl Surround {
+    /// One that only notes where the element is.
+    pub(crate) fn new(content: AnyElement, place: Option<Place>) -> Self {
+        Self {
+            content,
+            drag: None,
+            covers: false,
+            anchor: None,
+            place,
+            menu: None,
+            ring: None,
+        }
+    }
 }
 
 impl Element for Surround {
@@ -180,6 +199,9 @@ impl Element for Surround {
         self.content.prepaint(window, cx);
         if let Some(anchor) = &self.anchor {
             anchor.bounds.set(bounds);
+        }
+        if let Some(place) = &self.place {
+            place.set(bounds);
         }
         hitbox
     }

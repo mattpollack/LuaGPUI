@@ -2,16 +2,17 @@
 //!
 //! Positions (`x`, `y`) are pixels from the window's top left corner. Every
 //! table has `modifiers = { shift, ctrl, alt, cmd, platform, fn }` (booleans;
-//! `platform` is gpui's name for `cmd`).
+//! `platform` is gpui's name for `cmd`). Those with a position also have
+//! `bounds`, where the element is ([`with_bounds`]).
 //!
-//! Mouse, scroll and key events bubble; `ev:stop_propagation()` stops that. It
+//! Mouse, scroll, pinch and key events bubble; `ev:stop_propagation()` stops that. It
 //! sets a flag that [`crate::view::handle_event`] looks at after the handler
 //! returned, since Lua can't reach the `App`.
 
 use gpui::{
     Bounds, ClickEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent,
-    Window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PinchEvent, Pixels, Point,
+    ScrollEvent, TouchPhase, Window,
 };
 use mlua::{Lua, LuaString, Table};
 
@@ -81,6 +82,12 @@ pub(crate) fn at_mouse(lua: &Lua, window: &Window) -> mlua::Result<Table> {
     pointer(lua, window.mouse_position(), &window.modifiers())
 }
 
+/// Adds `bounds`: the element's, in the latest frame.
+pub(crate) fn with_bounds(lua: &Lua, ev: Table, b: Bounds<Pixels>) -> mlua::Result<Table> {
+    ev.raw_set("bounds", bounds(lua, b)?)?;
+    Ok(ev)
+}
+
 pub(crate) fn click(lua: &Lua, e: &ClickEvent, _: &Window) -> mlua::Result<Table> {
     let t = pointer(lua, e.position(), &e.modifiers())?;
     t.raw_set("click_count", e.click_count())?;
@@ -131,20 +138,24 @@ pub(crate) enum Phase {
     End,
 }
 
+impl Phase {
+    fn name(self) -> &'static str {
+        match self {
+            Phase::Start => "start",
+            Phase::Move => "move",
+            Phase::End => "end",
+        }
+    }
+}
+
 pub(crate) fn mouse_drag(lua: &Lua, e: &MouseDrag) -> mlua::Result<Table> {
     let t = pointer(lua, e.position, &e.modifiers)?;
-    let phase = match e.phase {
-        Phase::Start => "start",
-        Phase::Move => "move",
-        Phase::End => "end",
-    };
-    t.raw_set("phase", phase)?;
+    t.raw_set("phase", e.phase.name())?;
     t.raw_set("start_x", f32::from(e.start.x))?;
     t.raw_set("start_y", f32::from(e.start.y))?;
     t.raw_set("offset_x", f32::from(e.offset.x))?;
     t.raw_set("offset_y", f32::from(e.offset.y))?;
-    t.raw_set("bounds", bounds(lua, e.bounds)?)?;
-    bubbling(lua, t)
+    bubbling(lua, with_bounds(lua, t, e.bounds)?)
 }
 
 pub(crate) fn bounds(lua: &Lua, b: Bounds<Pixels>) -> mlua::Result<Table> {
@@ -162,6 +173,18 @@ pub(crate) fn scroll(lua: &Lua, e: &ScrollEvent, window: &Window) -> mlua::Resul
     t.raw_set("dx", f32::from(delta.x))?;
     t.raw_set("dy", f32::from(delta.y))?;
     t.raw_set("precise", e.delta.precise())?;
+    bubbling(lua, t)
+}
+
+pub(crate) fn pinch(lua: &Lua, e: &PinchEvent, _: &Window) -> mlua::Result<Table> {
+    let t = pointer(lua, e.position, &e.modifiers)?;
+    let phase = match e.phase {
+        TouchPhase::Started => Phase::Start,
+        TouchPhase::Moved => Phase::Move,
+        TouchPhase::Ended | TouchPhase::Cancelled => Phase::End,
+    };
+    t.raw_set("phase", phase.name())?;
+    t.raw_set("delta", e.delta)?;
     bubbling(lua, t)
 }
 
