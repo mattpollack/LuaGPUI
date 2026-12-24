@@ -248,6 +248,8 @@ GPU, but not the GPU's own work. Two runs, load average 45 to 60:
 | 1200 × 800 beside 1,000 nodes | | 2,600 to 3,200 | 14,500 |
 | the same, the nodes in a cached component | | 1,700 to 2,000 | 6,200 |
 
+The frame rate of a window on screen has not been measured: the screen was locked.
+
 Lua isn't called (the benchmark checks that). Nearly all of it is the copy, which grows with the
 number of pixels.
 
