@@ -23,6 +23,9 @@ the block is lifted.
 ## Backlog
 
 ## In Progress
+- [ ] **T-040** LuaGPUI: WebSockets, live connections to servers from Lua
+  Chosen by the person (Q-10). `gpui.ws.connect`: text and binary messages, ping, clean closing, wss with the same certificate and proxy rules as `gpui.http`; example and tests against a local server.
+  Worker running.
 
 ## Review
 
