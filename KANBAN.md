@@ -21,10 +21,11 @@ the block is lifted.
 -->
 
 ## Backlog
-- [ ] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
-  Asked for by the ModelStudio project (bus B-290). A Rust host registers its own element for Lua; one that shows frames pushed by the host, up to 60 per second; `on_pinch`. Measure uploading images against gpui's surface element first (that takes only YCbCr).
 
 ## In Progress
+- [ ] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
+  Asked for by the ModelStudio project (bus B-290). A Rust host registers its own element for Lua; one that shows frames pushed by the host, up to 60 per second; `on_pinch`. Measure uploading images against gpui's surface element first (that takes only YCbCr).
+  Worker running.
 
 ## Review
 
