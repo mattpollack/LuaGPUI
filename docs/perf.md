@@ -228,6 +228,60 @@ about 4k instructions for each `row` or `column` (a `spacer()` is always the sam
 That goes into reading the options, a table for those of the element, and one more where the
 app adds a `style`.
 
+### Live pictures (T-038)
+
+A frame of a `LivePicture` is a new gpui picture (`Window::paint_image`), and the one before
+is dropped. In gpui 0.3's Metal atlas, a picture of more than 512 pixels a side gets a
+texture of its own. gpui can't write to it again: each frame creates a texture, copies the bytes
+into it (`replaceRegion`), and releases the old texture when no frame on screen uses it. So memory
+stays flat, at two to three frames.
+
+`cargo bench -p luagpui-bench -- '^picture'` measures the main thread with gpui's Metal renderer: from the push
+(the pixels come ready from another thread) through waking the window, layout, the upload and handing the frame to the
+GPU, but not the GPU's own work. Two runs, load average 45 to 60:
+
+| pixels | bytes | µs | k instr. |
+| --- | ---: | ---: | ---: |
+| 1200 × 800 | 3.8 MB | 1,650 to 1,850 | 5,200 |
+| 2400 × 1600 | 15 MB | 4,100 to 4,800 | 20,100 |
+| 3000 × 2000 | 24 MB | 5,800 to 5,900 | 31,500 |
+| 1200 × 800 beside 1,000 nodes | | 2,600 to 3,200 | 14,500 |
+| the same, the nodes in a cached component | | 1,700 to 2,000 | 6,200 |
+
+Lua isn't called (the benchmark checks that). Nearly all of it is the copy, which grows with the
+number of pixels.
+
+**Bytes or a surface?** gpui's other way is `paint_surface` with a `CVPixelBuffer`, which needs no upload.
+A separate program compared the two before anything was built, with 300 frames each, 8 ms apart, at a load
+average of 45. CPU time of the main thread per frame in ms, median and 95th percentile, and the
+process's memory:
+
+| pixels | nothing new | bytes | surface | memory, bytes | memory, surface |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1200 × 800 | 0.10 / 0.13 | 1.2 / 2.8 | 0.07 / 0.11 | 25 MB | 18 MB |
+| 2400 × 1600 | 0.08 / 0.12 | 2.3 / 6.8 | 0.11 / 0.13 | 75 MB | 46 MB |
+| 3000 × 2000 | 0.11 / 0.13 | 4.2 / 6.4 | 0.11 / 0.13 | 113 MB | 66 MB |
+
+(The memory includes the program's own copy of the picture, and was the same before and after the 300 frames.)
+Freeing the old bytes takes 0.1 to 0.3 ms of it. Off the main thread, pushing `Rgba8` costs about 0.1 ms
+per megabyte for the conversion to BGRA.
+
+So bytes fit a frame of 60 Hz (16.7 ms) at every size, with room for the rest of the window, and
+were chosen: exact colors, any platform, and no rules about who may write to a buffer
+when. A surface would save up to 4 to 6 ms per frame. It would take:
+
+- frames of the format `420YpCbCr8BiPlanarFullRange`, the only one gpui's renderer takes (an IOSurface with BGRA
+  isn't accepted), so half the color resolution;
+- a pool of buffers: one that is on screen mustn't be drawn into, and gpui doesn't say when it is done with it;
+- a dependency on `objc2-core-video`, and `unsafe` to send a buffer between threads;
+- no rounded corners, since `paint_surface` has none. macOS only.
+
+A second kind of frame in `picture.rs` could hold it; the rest would stay as it is.
+
+**`bounds` in events** costs an element with a mouse handler about 2k instructions per frame, for the
+element around it that knows its place: 1,000 buttons (`1000_buttons/frame/widget`) went from 59.8 to
+61.9 million (4%). `frame/lua/1000` (17,459k) and `list/lua` (4,768k), which have no handlers, are as before.
+
 ## Top costs
 
 From `sample` on `frame/lua/1000` (shares of the main thread's time):

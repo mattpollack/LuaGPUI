@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     Entity, InteractiveElement, ParentElement, Styled, TestAppContext, Window, div, px, rgb,
 };
-use mlua::{Function, Lua, Table, Value};
+use mlua::{AnyUserData, Function, Lua, ObjectLike, Table, Value};
 
 use crate::cached_tests::check;
 use crate::runtime::take_reported;
@@ -242,14 +242,12 @@ fn a_channel_brings_messages_from_a_thread_to_lua() {
     let senders = Rc::new(RefCell::new(Vec::new()));
     let kept = senders.clone();
     let host = Host::new()
-        .function("watch", move |lua, store: Value| {
-            let sender = crate::channel(lua, move |lua, n: i64| {
+        .function("watch", move |lua, store: AnyUserData| {
+            let sender = crate::channel(lua, move |_, n: i64| {
                 if n < 0 {
                     return Err(mlua::Error::RuntimeError("negative".into()));
                 }
-                // As in Lua: `store.n = n`.
-                let set = lua.load("local s, n = ... s.n = n").into_function()?;
-                set.call::<()>((&store, n))?;
+                store.set("n", n)?;
                 Ok(false)
             })?;
             kept.borrow_mut().push(sender);
