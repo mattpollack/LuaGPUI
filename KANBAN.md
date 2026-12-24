@@ -21,13 +21,15 @@ the block is lifted.
 -->
 
 ## Backlog
+- [ ] **T-039** LuaGPUI: scroll areas that stay at their end (chat, logs) unless the user scrolled up
+  Wished for by the ModelStudio project (bus B-517): `stick_to_end = true` on `gpui.ui.scroll`, for content of different heights. `scroll_to` works on lists only.
 
 ## In Progress
-- [ ] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
-  Asked for by the ModelStudio project (bus B-290). A Rust host registers its own element for Lua; one that shows frames pushed by the host, up to 60 per second; `on_pinch`. Measure uploading images against gpui's surface element first (that takes only YCbCr).
-  Worker running.
 
 ## Review
+- [ ] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
+  Asked for by the ModelStudio project (bus B-290). A Rust host registers its own element for Lua; one that shows frames pushed by the host, up to 60 per second; `on_pinch`. Measure uploading images against gpui's surface element first (that takes only YCbCr).
+  Merged; the full checks are running on main. The person chose to go without the real-window check.
 
 ## Done
 - [x] **T-037** LuaGPUI: layout primitives for composing elements (row, column, grid, overlay, spacer, ...)
