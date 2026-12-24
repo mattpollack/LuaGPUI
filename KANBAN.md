@@ -21,17 +21,16 @@ the block is lifted.
 -->
 
 ## Backlog
+
+## In Progress
 - [ ] **T-039** LuaGPUI: scroll areas that stay at their end (chat, logs) unless the user scrolled up
   Wished for by the ModelStudio project (bus B-517): `stick_to_end = true` on `gpui.ui.scroll`, for content of different heights. `scroll_to` works on lists only.
 
-## In Progress
-
 ## Review
-- [ ] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
-  Asked for by the ModelStudio project (bus B-290). A Rust host registers its own element for Lua; one that shows frames pushed by the host, up to 60 per second; `on_pinch`. Measure uploading images against gpui's surface element first (that takes only YCbCr).
-  Merged; the full checks are running on main. The person chose to go without the real-window check.
 
 ## Done
+- [x] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
+  `LivePicture` shows frames pushed from any thread; also `Host::element` for a host's own elements, `luagpui::channel` from threads to Lua, `on_pinch`, and `ev.bounds`. About 1.8 ms of main-thread time per frame at 1200x800, 5.9 ms at 3000x2000. Frame rate in a real window not measured (the person chose to go without). Example: examples/live-picture. Merged 2026-12-24.
 - [x] **T-037** LuaGPUI: layout primitives for composing elements (row, column, grid, overlay, spacer, ...)
   Also `scroll`, `center`, `expand` and `divider` in `gpui.ui`, with the same options everywhere; README "Layout", examples/layout.lua (a small mail app). 12% less work per frame than divs with style tables, 13% more than prepared styles. Not included: grids that choose their number of columns by the width. Done 2026-12-22.
 - [x] **T-036** LuaGPUI: fix a rare LuaJIT crash on Apple Silicon
