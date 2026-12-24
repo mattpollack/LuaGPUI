@@ -15,16 +15,16 @@ use crate::runtime::{Runtime, take_reported};
 
 /// What the server got.
 #[derive(Clone, Debug, Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// `GET /path`
-    line: String,
+    pub line: String,
     /// Names in lower case.
     headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
 
 impl Seen {
-    fn read(stream: &mut BufReader<TcpStream>) -> Option<Self> {
+    pub fn read(stream: &mut BufReader<TcpStream>) -> Option<Self> {
         let mut line = String::new();
         stream.read_line(&mut line).ok()?;
         let mut seen = Self {
@@ -45,7 +45,7 @@ impl Seen {
         Some(seen)
     }
 
-    fn header(&self, name: &str) -> Option<String> {
+    pub fn header(&self, name: &str) -> Option<String> {
         let mut headers = self.headers.iter();
         headers.find(|(n, _)| n == name).map(|(_, v)| v.clone())
     }
@@ -55,14 +55,14 @@ impl Seen {
     }
 }
 
-struct Server {
-    port: u16,
+pub(crate) struct Server {
+    pub port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Server {
     /// `answer` writes the whole response; then the connection is closed.
-    fn new(answer: impl Fn(&Seen, &mut TcpStream) + Send + Sync + 'static) -> Self {
+    pub fn new(answer: impl Fn(&Seen, &mut TcpStream) + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::<Mutex<Vec<Seen>>>::default();
@@ -83,12 +83,12 @@ impl Server {
     }
 
     /// Answers every request the same.
-    fn fixed(status: &'static str, headers: &'static str, body: &[u8]) -> Self {
+    pub fn fixed(status: &'static str, headers: &'static str, body: &[u8]) -> Self {
         let body = body.to_vec();
         Self::new(move |_, stream| respond(stream, status, headers, &body))
     }
 
-    fn seen(&self) -> Vec<Seen> {
+    pub fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
 }
@@ -102,14 +102,14 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
     let _ = stream.write_all(body);
 }
 
-struct Test {
-    cx: TestAppContext,
-    rt: Runtime,
+pub(crate) struct Test {
+    pub cx: TestAppContext,
+    pub rt: Runtime,
 }
 
 impl Test {
     /// `base` is the address of the server in Lua.
-    fn new(server: &Server) -> Self {
+    pub fn new(server: &Server) -> Self {
         let cx = TestAppContext::single();
         let rt = Runtime::new(None).unwrap();
         take_reported();
@@ -124,19 +124,19 @@ impl Test {
         Self { cx, rt }
     }
 
-    fn start(&self, src: &str) {
+    pub fn start(&self, src: &str) {
         self.cx
             .update(|cx| self.rt.exec_lua(src, cx))
             .unwrap_or_else(|e| panic!("{e}"));
         self.cx.run_until_parked();
     }
 
-    fn eval<T: mlua::FromLuaMulti>(&self, expr: &str) -> T {
+    pub fn eval<T: mlua::FromLuaMulti>(&self, expr: &str) -> T {
         let chunk = self.rt.lua().load(format!("return {expr}"));
         chunk.eval().unwrap()
     }
 
-    fn wait_until(&self, condition: &str) {
+    pub fn wait_until(&self, condition: &str) {
         let start = Instant::now();
         while !self.eval::<bool>(&format!("not not ({condition})")) {
             assert!(start.elapsed() < Duration::from_secs(10), "no {condition}");
@@ -146,7 +146,7 @@ impl Test {
     }
 
     /// Runs `body` in a coroutine until it returns; its asserts are the test.
-    fn run(&self, body: &str) {
+    pub fn run(&self, body: &str) {
         self.start(&format!(
             "done = false gpui.async.run(function() {body}\n done = true end)"
         ));
@@ -161,7 +161,7 @@ impl Test {
     }
 
     /// The error that `src` raises.
-    fn raises(&self, src: &str) -> String {
+    pub fn raises(&self, src: &str) -> String {
         let chunk = self.rt.lua().load(src).set_name("=user.lua");
         chunk.exec().unwrap_err().to_string()
     }
@@ -583,7 +583,7 @@ fn endless() -> (Server, Arc<Mutex<u32>>) {
     (server, closed)
 }
 
-fn wait_for(what: &str, condition: impl Fn() -> bool) {
+pub(crate) fn wait_for(what: &str, condition: impl Fn() -> bool) {
     let start = Instant::now();
     while !condition() {
         assert!(start.elapsed() < Duration::from_secs(10), "no {what}");

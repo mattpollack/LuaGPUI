@@ -40,7 +40,7 @@ pub(crate) fn default_user_agent() -> String {
     concat!("luagpui/", env!("CARGO_PKG_VERSION")).into()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -239,7 +239,7 @@ impl Failure {
         }
     }
 
-    fn unknown_host(host: &str) -> Self {
+    pub(crate) fn unknown_host(host: &str) -> Self {
         Self::new("ENOTFOUND", format!("unknown host: {host}"))
     }
 
@@ -258,7 +258,7 @@ impl Failure {
         Self::new("ETLS", format!("no secure connection to {host}: {error}"))
     }
 
-    fn from_io(error: &io::Error, host: &str) -> Self {
+    pub(crate) fn from_io(error: &io::Error, host: &str) -> Self {
         use io::ErrorKind::*;
         let tls = error.get_ref().and_then(|e| e.downcast_ref());
         if let Some(e) = tls {
@@ -328,7 +328,7 @@ impl Proxies {
     /// The proxy for `url`. This computer itself never needs one.
     pub(crate) fn choose(&self, url: &Url) -> Result<Option<Proxy>, Failure> {
         let proxy = match url.scheme() {
-            "https" => &self.https,
+            "https" | "wss" => &self.https,
             _ => &self.http,
         };
         let (Some(proxy), Some(host)) = (proxy, url.host_str()) else {
@@ -447,17 +447,21 @@ impl Body {
     }
 }
 
+/// The cryptography of all connections. Not the process's default provider: that
+/// belongs to the host app.
+pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 fn agent(request: &Request, left: Option<Duration>) -> Result<Agent, Failure> {
     let user_agent = match &request.user_agent[..] {
         "" => ureq::config::AutoHeaderValue::None,
         name => name.into(),
     };
-    // Not the process's default provider: that belongs to the host app.
-    let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(crypto)
+        .unversioned_rustls_crypto_provider(crypto())
         .build();
     let idle = left.is_none().then_some(IDLE);
     let config = Agent::config_builder()
@@ -596,10 +600,14 @@ fn redirect(request: &mut Request, status: StatusCode, target: Url) {
 }
 
 /// Checks that we can ask for `url`, and drops the part that isn't sent.
-fn check_url(mut url: Url) -> Result<Url, &'static str> {
+fn check_url(url: Url) -> Result<Url, &'static str> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("only http and https addresses work");
     }
+    sendable(url)
+}
+
+fn sendable(mut url: Url) -> Result<Url, &'static str> {
     url.set_fragment(None);
     match url.as_str().parse::<http::Uri>() {
         Ok(_) => Ok(url),
@@ -610,6 +618,15 @@ fn check_url(mut url: Url) -> Result<Url, &'static str> {
 pub(crate) fn parse_url(url: &str) -> Result<Url, String> {
     let parsed = Url::parse(url).map_err(|e| e.to_string())?;
     check_url(parsed).map_err(str::to_string)
+}
+
+/// The same for the address of a WebSocket.
+pub(crate) fn parse_ws_url(url: &str) -> Result<Url, String> {
+    let parsed = Url::parse(url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "ws" | "wss") {
+        return Err("only ws and wss addresses work".into());
+    }
+    sendable(parsed).map_err(str::to_string)
 }
 
 // ---------------------------------------------------------------------------

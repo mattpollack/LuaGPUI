@@ -3,11 +3,11 @@
 -- metatable holds the methods and what LuaGPUI needs to know.
 -- Receives `notify(id)`, which re-renders the instance `id` once control
 -- returns to gpui, `rendering()`, true while a render function runs, the `gpui`
--- table, and `run_in(scope, fn, ...)` from async.lua. The metatable of `self`
--- is the scope of the component's coroutines.
+-- table, `run_in(scope, fn, ...)` from async.lua and `connect(scope, url, opts)`
+-- from ws.lua. The metatable of `self` is the scope of the component's coroutines.
 -- Returns `create(state, id, win, props)` and `dispose(self)`.
 
-local notify, rendering, gpui, run_in = ...
+local notify, rendering, gpui, run_in, connect = ...
 
 local methods = {}
 
@@ -142,6 +142,20 @@ function methods:system(cmd, opts, on_exit)
   return process
 end
 
+--- gpui.ws.connect with a connection that is closed when the component is gone.
+--- Always returns the connection. Every callback is wrapped as by self:wrap.
+function methods:connect(url, opts)
+  local mt = meta(self, "connect")
+  if opts ~= nil and type(opts) ~= "table" then
+    error("component: self:connect: opts must be a table, got " .. type(opts), 2)
+  end
+  local wrapped = {}
+  for key, value in pairs(opts or {}) do
+    wrapped[key] = type(value) == "function" and scoped(mt, value) or value
+  end
+  return connect(mt, url, wrapped)
+end
+
 --- Calls `fn()` after unmount; right away if that has already happened.
 function methods:on_cleanup(fn)
   local mt = meta(self, "on_cleanup")
@@ -159,11 +173,12 @@ local function create(state, id, win, props)
   self.props, self.win = props, win
   return setmetatable(self, {
     __index = methods, id = id, dead = false, notify = wake,
-    cleanups = {}, timers = {}, processes = {},
+    cleanups = {}, timers = {}, processes = {}, sockets = {},
   })
 end
 
---- Marks the instance as gone and stops its timers and processes. Returns its
+--- Marks the instance as gone, stops its timers and processes, and closes its
+--- WebSockets. Returns its
 --- cleanups, the last added first.
 local function dispose(self)
   local mt = getmetatable(self)
@@ -171,7 +186,8 @@ local function dispose(self)
   for i = #mt.cleanups, 1, -1 do cleanups[#cleanups + 1] = mt.cleanups[i] end
   for timer in pairs(mt.timers) do timer:close() end
   for process in pairs(mt.processes) do process:kill() end
-  mt.dead, mt.cleanups, mt.timers, mt.processes = true, {}, {}, {}
+  for socket in pairs(mt.sockets) do socket:close(1001) end
+  mt.dead, mt.cleanups, mt.timers, mt.processes, mt.sockets = true, {}, {}, {}, {}
   return cleanups
 end
 
