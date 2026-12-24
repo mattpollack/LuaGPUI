@@ -2272,3 +2272,11 @@ examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)
 ```
+
+## License
+
+LuaGPUI is licensed under the [GNU General Public License, version 3](LICENSE). An app
+that includes it and that you give to others has to be under the GPL, too.
+
+`vendor/luajit-src` is by others and under the MIT license: see its `LICENSE`, and
+`luajit2/COPYRIGHT` for LuaJIT.
