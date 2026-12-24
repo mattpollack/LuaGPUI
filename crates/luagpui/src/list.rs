@@ -1,5 +1,5 @@
 //! `gpui.ui.list(opts)`: a virtualized list on gpui's `uniform_list`, and
-//! `gpui.api.scroll_to`.
+//! `gpui.api.scroll_to`, which also works on `div`s that scroll.
 //!
 //! gpui asks for rows while it lays the window out, after the Lua `render`
 //! function returned. [`element`] passes such requests to
@@ -7,16 +7,17 @@
 //! rows: the visible ones, plus row 1, which `uniform_list` measures (twice
 //! per frame) to learn the row height.
 //!
-//! The scroll position is a `UniformListScrollHandle` that [`LuaView`] keeps
-//! per element id. `scroll_to` leaves a request in [`Scrolls`], applied right
-//! after the Lua call returns, or when the list is first rendered.
+//! The scroll position is a `UniformListScrollHandle` (of a `div`, a `ScrollHandle`)
+//! that [`LuaView`] keeps per element id. `scroll_to` leaves a request in [`Scrolls`], applied right
+//! after the Lua call returns, or when the element is first rendered.
 
 use std::cell::Cell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
-    Styled, UniformList, UniformListScrollHandle, WeakEntity, div, px, uniform_list,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Point,
+    ScrollHandle, ScrollStrategy, Styled, UniformList, UniformListScrollHandle, WeakEntity, div,
+    px, uniform_list,
 };
 use mlua::{Function, Lua, Table, Value};
 
@@ -34,17 +35,55 @@ type Key = (WindowId, String);
 /// `scroll_to` requests not applied yet. Part of [`crate::runtime::Shared`].
 pub(crate) type Scrolls = HashMap<Key, ScrollTo>;
 
-/// A zero-based row and where to put it.
+/// Where to scroll, and [`crate::runtime::Shared::stamp`] of the call.
 #[derive(Clone, Copy)]
-pub(crate) struct ScrollTo(usize, ScrollStrategy, u64);
+pub(crate) struct ScrollTo(Target, u64);
 
-impl ScrollTo {
-    pub(crate) fn apply(self, handle: &UniformListScrollHandle) {
-        match self.1 {
+#[derive(Clone, Copy)]
+enum Target {
+    /// A zero-based row and where to put it.
+    Row(usize, ScrollStrategy),
+    Start,
+    End,
+}
+
+/// What `scroll_to` found under an id.
+pub(crate) enum Scrollable {
+    List(UniformListScrollHandle),
+    Area(ScrollHandle),
+}
+
+impl Scrollable {
+    fn scroll(&self, id: &str, to: Target) {
+        match (self, to) {
             // "Nearest" is the one that leaves a visible row alone.
-            ScrollStrategy::Nearest => handle.scroll_to_item(self.0, self.1),
-            _ => handle.scroll_to_item_strict(self.0, self.1),
+            (Self::List(handle), Target::Row(row, ScrollStrategy::Nearest)) => {
+                handle.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+            (Self::List(handle), Target::Row(row, align)) => {
+                handle.scroll_to_item_strict(row, align);
+            }
+            (Self::List(handle), Target::Start) => {
+                handle.scroll_to_item_strict(0, ScrollStrategy::Top);
+            }
+            (Self::List(handle), Target::End) => handle.scroll_to_bottom(),
+            (Self::Area(handle), Target::Start) => handle.set_offset(Point::default()),
+            (Self::Area(handle), Target::End) => handle.scroll_to_bottom(),
+            (Self::Area(_), Target::Row(..)) => {
+                let msg = format!("'{id}' is not a list: use \"start\" or \"end\", not a row");
+                report_error("gpui.api.scroll_to", &rt_err(msg));
+            }
         }
+    }
+}
+
+/// `stick_to_end`: keeps an area that shows its end there when its content or its size
+/// changes. For an element that is about to be drawn: the handle still has the numbers of
+/// the last frame, and what the user scrolled since. gpui sets the offset to exactly the
+/// maximum at the end, so even the smallest step up from there counts.
+pub(crate) fn stick_to_end(handle: &ScrollHandle) {
+    if handle.offset().y <= -handle.max_offset().y {
+        handle.scroll_to_bottom();
     }
 }
 
@@ -68,8 +107,8 @@ pub(crate) fn install(lua: &Lua, api: &Table, ui: &Table) -> mlua::Result<()> {
     api.set(
         "scroll_to",
         lua.create_function(
-            |lua, (win, Id(id), index, opts): (WindowId, Id, i64, Option<Table>)| {
-                scroll_to(lua, win, id, index, opts).map_err(|e| located(lua, e))
+            |lua, (win, Id(id), index, opts): (WindowId, Id, Value, Option<Table>)| {
+                scroll_to(lua, win, id, &index, opts).map_err(|e| located(lua, e))
             },
         )?,
     )
@@ -79,22 +118,35 @@ fn scroll_to(
     lua: &Lua,
     win: WindowId,
     id: String,
-    index: i64,
+    index: &Value,
     opts: Option<Table>,
 ) -> mlua::Result<()> {
     check_window(lua, "scroll_to", win)?;
-    let row = usize::try_from(index)
-        .ok()
-        .and_then(|i| i.checked_sub(1))
-        .ok_or_else(|| rt_err(format!("scroll_to: index must be 1 or more, got {index}")))?;
-    let mut strategy = ScrollStrategy::Nearest;
+    let mut target = match index {
+        Value::String(s) if s == "start" => Target::Start,
+        Value::String(s) if s == "end" => Target::End,
+        Value::String(s) => {
+            return Err(rt_err(format!(
+                "scroll_to: index must be a number, \"start\" or \"end\", got '{}'",
+                s.to_string_lossy()
+            )));
+        }
+        index => {
+            let index: i64 = lua.unpack(index.clone())?;
+            let row = usize::try_from(index).ok().and_then(|i| i.checked_sub(1));
+            let row = row.ok_or_else(|| {
+                rt_err(format!("scroll_to: index must be 1 or more, got {index}"))
+            })?;
+            Target::Row(row, ScrollStrategy::Nearest)
+        }
+    };
     for pair in opts.iter().flat_map(|t| t.pairs::<String, Value>()) {
         let (key, value) = pair?;
         if key != "align" {
             return Err(rt_err(format!("scroll_to: unknown option '{key}'")));
         }
         let name: String = lua.unpack(value)?;
-        strategy = match name.as_str() {
+        let align = match name.as_str() {
             "nearest" => ScrollStrategy::Nearest,
             "top" => ScrollStrategy::Top,
             "center" => ScrollStrategy::Center,
@@ -105,11 +157,15 @@ fn scroll_to(
                 )));
             }
         };
+        // "start" and "end" say it already.
+        if let Target::Row(_, strategy) = &mut target {
+            *strategy = align;
+        }
     }
     let shared = shared(lua);
     let key = (win, id);
     let mut shared_mut = shared.borrow_mut();
-    let request = ScrollTo(row, strategy, shared_mut.stamp(win));
+    let request = ScrollTo(target, shared_mut.stamp(win));
     shared_mut.scrolls.insert(key.clone(), request);
     drop(shared_mut);
     let this = shared.clone();
@@ -123,7 +179,7 @@ fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
         return;
     };
     let applied = view.update(cx, |view, cx| {
-        if let Some(handle) = view.reach(|v| v.list(&key.1), cx) {
+        if let Some(handle) = view.reach(|v| v.scrollable(&key.1), cx) {
             apply_scroll(shared, key, &handle);
         }
     });
@@ -132,22 +188,22 @@ fn apply_pending(shared: &SharedRef, key: &Key, cx: &mut App) {
     }
 }
 
-/// Hands the pending request for the list `key`, if any, to its handle.
-pub(crate) fn apply_scroll(shared: &SharedRef, key: &Key, handle: &UniformListScrollHandle) {
+/// Hands the pending request for the element `key`, if any, to its handle.
+pub(crate) fn apply_scroll(shared: &SharedRef, key: &Key, handle: &Scrollable) {
     let request = shared.borrow_mut().scrolls.remove(key);
     if let Some(request) = request {
-        request.apply(handle);
+        handle.scroll(&key.1, request.0);
     }
 }
 
-/// Reports `scroll_to` calls that a frame rendered after them had no list
+/// Reports `scroll_to` calls that a frame rendered after them had no element
 /// for. An earlier frame may not have had it yet, so those calls wait.
 pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     let mut missing = Vec::new();
     let mut shared = shared.borrow_mut();
     let renders = shared.stamp(win);
     shared.scrolls.retain(|(w, id), request| {
-        let stale = *w == win && request.2 < renders;
+        let stale = *w == win && request.1 < renders;
         if stale {
             missing.push(id.clone());
         }
@@ -155,7 +211,7 @@ pub(crate) fn report_unapplied(shared: &SharedRef, win: WindowId) {
     });
     drop(shared);
     for id in missing {
-        let msg = format!("window {win} has no list '{id}'");
+        let msg = format!("window {win} has no list or scrolling element '{id}'");
         report_error("gpui.api.scroll_to", &rt_err(msg));
     }
 }

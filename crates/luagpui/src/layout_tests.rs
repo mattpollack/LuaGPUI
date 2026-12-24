@@ -376,3 +376,155 @@ fn many_different_styles_are_not_kept() {
     }
     assert_eq!(take_reported(), NONE);
 }
+
+fn wheel(vcx: &mut VisualTestContext, dy: f32) {
+    vcx.simulate_event(ScrollEvent {
+        position: point(px(150.), px(50.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+}
+
+/// The lower edge of an element.
+fn bottom(vcx: &mut VisualTestContext, id: &'static str) -> i32 {
+    let [_, y, _, h] = at(vcx, id);
+    y + h
+}
+
+/// A chat over a foot. `last` is a component that grows without its parent.
+const CHAT: &str = r#"
+    heights, foot, stick = { 70, 90, 45 }, 20, true
+    Last = gpui.component({
+      render = function(self)
+        grow = function(h) self:set({ h = h }) end
+        return ui.div({ id = "last", style = { h = (self.h or 30) .. "px" } })
+      end,
+    })
+    show(function()
+      local rows = {}
+      for i, h in ipairs(heights) do
+        rows[i] = ui.div({ id = "m" .. i, style = { h = h .. "px" } })
+      end
+      rows[#rows + 1] = Last({ key = "last" })
+      return ui.column({ fill = true }, {
+        ui.scroll({ id = "chat", stick_to_end = stick }, rows),
+        ui.div({ id = "foot", style = { h = foot .. "px", flex_none = true } }),
+      })
+    end)
+    function change(f) f() gpui.api.notify(win) end
+"#;
+
+#[test]
+fn a_scroll_sticks_to_its_end() {
+    let (rt, mut vcx) = open(CHAT);
+    let vcx = &mut vcx;
+    let run = |vcx: &mut VisualTestContext, chunk: &str| {
+        exec(&rt, vcx, chunk);
+        check(vcx);
+    };
+    check(vcx);
+    assert_eq!(bottom(vcx, "last"), 180, "starts at the end");
+    run(vcx, "change(function() table.insert(heights, 133) end)");
+    assert_eq!(bottom(vcx, "last"), 180, "a new message");
+    run(vcx, "grow(75)");
+    assert_eq!(at(vcx, "last"), [0, 105, 300, 75], "the last one grew");
+    run(vcx, "change(function() foot = 60 end)");
+    assert_eq!(bottom(vcx, "last"), 140, "less room");
+    run(vcx, "change(function() foot = 20 end)");
+    assert_eq!(bottom(vcx, "last"), 180, "more room");
+
+    // Even a tiny step up lets go.
+    wheel(vcx, 0.5);
+    wheel(vcx, 0.5);
+    assert_eq!(bottom(vcx, "last"), 181);
+    wheel(vcx, 40.);
+    let m1 = at(vcx, "m1");
+    run(
+        vcx,
+        "change(function() table.insert(heights, 50) end) grow(100)",
+    );
+    assert_eq!(at(vcx, "m1"), m1, "the user reads something else");
+
+    // Back at the end it holds again.
+    wheel(vcx, -1000.);
+    run(vcx, "change(function() table.insert(heights, 50) end)");
+    assert_eq!(bottom(vcx, "last"), 180);
+
+    // Too little to scroll, then more.
+    run(vcx, "change(function() heights = {} end) grow(10)");
+    assert_eq!(at(vcx, "last")[1], 0);
+    run(vcx, "change(function() heights = { 500 } end)");
+    assert_eq!(bottom(vcx, "last"), 180);
+
+    // Without the option it stays where it is.
+    run(
+        vcx,
+        "change(function() stick = false; heights = { 500, 50 } end)",
+    );
+    assert_eq!(bottom(vcx, "last"), 230);
+    assert_eq!(take_reported(), NONE);
+}
+
+#[test]
+fn scroll_to_start_and_end() {
+    let (rt, mut vcx) = open(CHAT);
+    let vcx = &mut vcx;
+    exec(&rt, vcx, "gpui.api.scroll_to(win, 'chat', 'start')");
+    check(vcx);
+    assert_eq!(at(vcx, "m1")[1], 0);
+    // The end is that of the content that the same handler adds.
+    exec(
+        &rt,
+        vcx,
+        "change(function() table.insert(heights, 50) end) gpui.api.scroll_to(win, 'chat', 'end')",
+    );
+    check(vcx);
+    assert_eq!(bottom(vcx, "last"), 180);
+    assert_eq!(take_reported(), NONE);
+
+    exec(&rt, vcx, "gpui.api.scroll_to(win, 'chat', 3)");
+    let errors = take_reported();
+    assert!(
+        errors.len() == 1 && errors[0].contains("'chat' is not a list"),
+        "{errors:?}"
+    );
+    let error = eval::<String>(
+        &rt,
+        "return tostring(select(2, pcall(gpui.api.scroll_to, win, 'chat', 'top')))",
+    );
+    assert!(error.contains(r#""start" or "end", got 'top'"#), "{error}");
+    let error = eval::<String>(
+        &rt,
+        "return tostring(select(2, pcall(ui.scroll, { axis = 'x', stick_to_end = true }, {})))",
+    );
+    assert!(error.contains("stick_to_end"), "{error}");
+
+    // Lists, and one that isn't there yet.
+    let (rt, mut vcx) = open(
+        r#"
+        shown = false
+        show(function()
+          return shown and ui.list({
+            id = "rows", count = 1000, item_height = "20px", style = { size_full = true },
+            render_item = function(i) return ui.div({ id = "r" .. i }, tostring(i)) end,
+          }) or ui.text("none")
+        end)
+        "#,
+    );
+    exec(
+        &rt,
+        &mut vcx,
+        "shown = true gpui.api.notify(win) gpui.api.scroll_to(win, 'rows', 'end')",
+    );
+    check(&mut vcx);
+    assert_eq!(at(&mut vcx, "r1000")[1], 180);
+    exec(
+        &rt,
+        &mut vcx,
+        "gpui.api.scroll_to(win, 'rows', 'start', { align = 'bottom' })",
+    );
+    check(&mut vcx);
+    assert_eq!(at(&mut vcx, "r1")[1], 0);
+    assert_eq!(take_reported(), NONE);
+}

@@ -265,9 +265,13 @@ local SCROLL = {
   both = { outer = { COLUMN, { items_start = true, overflow_scroll = true } }, inner = { COLUMN, { min_w = "full" } }, align = "stretch" },
 }
 
-local scroll = spec({ axis = set("y", "x", "both"), gap = "length", align = ALIGN, justify = JUSTIFY }, function(opts)
+local scroll = spec({ axis = set("y", "x", "both"), gap = "length", align = ALIGN, justify = JUSTIFY, stick_to_end = "boolean" }, function(opts)
   local axis = SCROLL[opts.axis or "y"]
+  if opts.stick_to_end and opts.axis == "x" then
+    fail("scroll", "opts.stick_to_end needs an area that scrolls down, not axis = \"x\"")
+  end
   return {
+    stick = opts.stick_to_end,
     outer = gpui.style({ axis.outer, { self_stretch = true, min_w = 0, min_h = 0 }, outside(opts, true) }),
     -- An element of its own, as large as the content: in the outer one, content that
     -- can be cut off would shrink instead of scrolling.
@@ -277,7 +281,9 @@ end)
 
 function gpui.ui.scroll(opts, children)
   local rest, content, leaf = read("scroll", scroll, opts, children)
-  return element("scroll", rest, element("scroll", { style = leaf.inner }, content))
+  local area = element("scroll", rest, element("scroll", { style = leaf.inner }, content))
+  if leaf.stick then return host.mark(area, "stick_to_end") end
+  return area
 end
 
 -- Spacer, divider ----------------------------------------------------------------------

@@ -245,7 +245,7 @@ fn runtime(lua: &Lua) -> mlua::Result<Runtime> {
 
 /// `mark(element, what, value?) -> element`: sets what [`Floating`] has for widgets.
 /// The element must be new. `what`:
-///   "anchor", "within", "ring_inside", "ring_of_parent"
+///   "anchor", "within", "ring_inside", "ring_of_parent", "stick_to_end"
 ///   "reveal"   the child or row to show, from 1; nil: none
 ///   "modal"    a table: content, on_close, on_enter, focus
 fn mark(
@@ -260,6 +260,7 @@ fn mark(
             "within" => desc.floating().within = true,
             "ring_inside" => desc.floating().ring = RingPlace::Inside,
             "ring_of_parent" => desc.floating().ring = RingPlace::Parents,
+            "stick_to_end" => desc.floating().stick_to_end = true,
             "reveal" => {
                 if let Some(i) = lua.unpack::<Option<usize>>(value)? {
                     desc.floating().reveal = i.checked_sub(1);

@@ -325,6 +325,31 @@ fn form_example_works() {
     assert!(take_reported().is_empty());
 }
 
+#[test]
+fn chat_example_works() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cx = gpui::TestAppContext::single();
+    let rt = Runtime::new(Some(&examples)).unwrap();
+    cx.update(|cx| rt.exec_file(&examples.join("chat.lua"), cx))
+        .unwrap();
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(cx.windows()[0], &cx);
+    activate(&mut vcx);
+    let draft = || eval::<String>(&rt, "return gpui.api.get_value(1, 'draft')");
+    vcx.simulate_keystrokes("tab h i enter");
+    assert_eq!(draft(), "", "sent");
+    vcx.simulate_keystrokes("y o enter");
+    assert_eq!(draft(), "yo", "not while the answer is being written");
+    for _ in 0..120 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(40));
+        cx.run_until_parked();
+    }
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(draft(), "", "the answer is complete");
+    assert!(take_reported().is_empty());
+}
+
 /// A window with a key binding that creates what `set_value` and `scroll_to`
 /// name, in the same callback.
 const LATE: &str = r#"

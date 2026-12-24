@@ -53,6 +53,8 @@ pub struct Floating {
     pub(crate) ring: RingPlace,
     /// For widgets: the child or row (from 0) to scroll to when it changes.
     pub(crate) reveal: Option<usize>,
+    /// See [`crate::list::stick_to_end`].
+    pub(crate) stick_to_end: bool,
 }
 
 impl Floating {

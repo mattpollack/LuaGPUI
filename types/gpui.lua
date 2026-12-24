@@ -3653,6 +3653,8 @@ function LivePicture:size() end
 ---@field align ("center"|"top_left"|"top"|"top_right"|"left"|"right"|"bottom_left"|"bottom"|"bottom_right")?
 
 ---@class gpui.ScrollOpts: gpui.ColumnOpts
+---Starts at the end, and stays there when the content grows, unless the user scrolled up.
+---@field stick_to_end boolean?
 ---@field axis ("y"|"x"|"both")? Default `"y"`. With `"x"`, the children are in a row.
 
 ---@class gpui.DropdownOpts: gpui.ElementOpts
@@ -3879,11 +3881,12 @@ function gpui.api.set_value(win, id, text) end
 ---and not at all if the row is visible.
 ---@field align ("nearest"|"top"|"center"|"bottom")?
 
----Scrolls a list to row `index` (from 1; past the end means the last row).
----The list may be one that the next render adds.
+---Scrolls a list to row `index` (from 1; past the end means the last row), or a list
+---or any element that scrolls to its `"start"` or `"end"` (the top or the bottom).
+---It may be one that the next render adds.
 ---@param win gpui.WindowId
 ---@param id string|integer
----@param index integer
+---@param index integer|"start"|"end"
 ---@param opts gpui.ScrollToOpts?
 function gpui.api.scroll_to(win, id, index, opts) end
 

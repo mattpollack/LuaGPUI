@@ -107,7 +107,7 @@ straight away if the script and its plugins open no window.
 | `gpui.api.focus(win, id?)` | Moves keyboard focus to the element `id`, or away from any element. See [Events](#events). |
 | `gpui.api.get_value(win, id) -> string?` | The text of an input. See [Text input](#text-input). |
 | `gpui.api.set_value(win, id, text)` | Replaces the text of an input. |
-| `gpui.api.scroll_to(win, id, index, opts?)` | Scrolls a list to a row. See [Lists](#lists). |
+| `gpui.api.scroll_to(win, id, index, opts?)` | Scrolls a list to a row, or anything that scrolls to its `"start"` or `"end"`. See [Lists](#lists). |
 | `gpui.api.quit()` | Quits the app, without asking `on_close_request`. See [Windows](#windows). |
 | `gpui.ui.div(opts?, children?) -> element` | Builds a `div`. `opts`: the [element options](#events). `children`: a list of elements and strings, or a single one. `false`/`nil` entries are skipped, so `cond and gpui.ui.div(...)` works. A plain string child is text. |
 | `gpui.ui.text(content, opts?) -> element` | Styled text. `content` is a string or a list of *runs* (see below). `opts`: the [element options](#events). |
@@ -919,7 +919,7 @@ end
 | `column` | Children below each other, as wide as the column. |
 | `grid` | Children in `columns` of the same width (default 2). `style = { col_span = 2 }` makes a child wider. |
 | `overlay` | Children on top of each other. The first gives the size; the others go to `align`: `"center"` (default), `"top"`, `"bottom_right"` and so on. |
-| `scroll` | A column that scrolls. `axis = "x"` makes it a row, `"both"` scrolls both ways. |
+| `scroll` | A column that scrolls. `axis = "x"` makes it a row, `"both"` scrolls both ways. `stick_to_end = true` is for chats and logs, see below. |
 | `center` | Children in the middle. |
 | `expand` | Makes one child as large as possible, whatever it is. Use it for lists, tables, split panes and components. |
 | `spacer(size?)` | Room between two children: `size`, or all that is left. |
@@ -971,6 +971,10 @@ Things to know:
   off (`truncate`) and doesn't push its siblings out.
 - A `scroll` needs a parent with a height of its own, such as the window, or one that
   grows. Give it an `id` if elements before it come and go, so that it keeps its position.
+- `ui.scroll({ id = "chat", stick_to_end = true }, messages)` starts at the bottom and stays there
+  when messages are added or grow, or the area gets smaller. If the user scrolls up, it stays where
+  they are, until they scroll back to the bottom or you call `gpui.api.scroll_to(win, "chat", "end")`,
+  for instance when they send a message. See `examples/chat.lua`.
 - Clicks go through the empty parts of the upper children of an `overlay`.
 - For what floats over other elements, use [popups](#popups) and [dialogs](#dialog), and
   [split panes](#split-panes) where the user moves the border.
@@ -1428,7 +1432,9 @@ takes the [element options](#events), and:
 the end means the last row. `opts.align` is `"nearest"` (the default: scroll as
 little as possible, not at all if the row is visible), `"top"`, `"center"` or
 `"bottom"`. It takes effect with the next render, so you can add a row and
-scroll to it in the same handler.
+scroll to it in the same handler. With `"start"` or `"end"` as the `index` it goes to the
+top or the bottom, and that also works for a `gpui.ui.scroll` and every other element
+that scrolls (`overflow_y_scroll`), by its `id`.
 
 ## Key bindings
 
@@ -2461,7 +2467,7 @@ luajit-src = { path = "../LuaGPUI/vendor/luajit-src" }
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, chat.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 examples/live-picture/  a Rust renderer on its own thread, shown in a Lua window
 vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)

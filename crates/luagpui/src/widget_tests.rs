@@ -448,7 +448,7 @@ fn scroll_to_moves_the_list() {
     exec(&rt, &mut vcx, "gpui.api.scroll_to(win, 'nope', 1)");
     let errors = take_reported();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("no list 'nope'"));
+    assert!(errors[0].contains("no list or scrolling element 'nope'"));
     for (call, message) in [
         ("win, 'rows', 0", "index must be 1 or more"),
         ("win, 'rows', 1, { align = 'x' }", "unknown align 'x'"),

@@ -30,7 +30,7 @@ use crate::focus::{self, FocusHandlers, FocusWatch, PendingFocus, ScrollPath, Sc
 use crate::host_element::HostView;
 use crate::image::{self, Drawn, Status};
 use crate::input::{self, InputState, TextElement};
-use crate::list::{self, Rows};
+use crate::list::{self, Rows, Scrollable};
 use crate::overlay::{self, LayerContent};
 use crate::popup::{self, Anchor, ContextMenuHandler, Float, RingPlace};
 use crate::runtime::{Runtime, WindowId, report_error};
@@ -361,9 +361,13 @@ impl LuaView {
         self.kept.inputs.now.get(&named_id(id)).cloned()
     }
 
-    /// The scroll handle of the list with this `opts.id` in the last frame.
-    pub(crate) fn list(&self, id: &str) -> Option<UniformListScrollHandle> {
-        self.kept.lists.now.get(&named_id(id)).cloned()
+    /// The list or scrolling `div` with this `opts.id` in the last frame.
+    pub(crate) fn scrollable(&self, id: &str) -> Option<Scrollable> {
+        let id = named_id(id);
+        let list = self.kept.lists.now.get(&id).cloned();
+        let area = || self.kept.scrolls.now.get(&id).cloned();
+        list.map(Scrollable::List)
+            .or_else(|| area().map(Scrollable::Area))
     }
 
     /// The focusable element with this `opts.id` in the last frame.
@@ -852,6 +856,13 @@ impl Builder<'_> {
                     if let Some(index) = self.reveal(desc, &id) {
                         handle.scroll_to_item(index);
                     }
+                    if desc.floating.as_ref().is_some_and(|f| f.stick_to_end) {
+                        list::stick_to_end(&handle);
+                    }
+                    if let Some(key) = self.win.zip(desc.id.clone()) {
+                        let handle = Scrollable::Area(handle.clone());
+                        list::apply_scroll(&self.rt.shared, &key, &handle);
+                    }
                     (id, handle)
                 });
                 let mut el = div();
@@ -936,6 +947,7 @@ impl Builder<'_> {
                     handle.scroll_to_item(index, ScrollStrategy::Nearest);
                 }
                 if let Some(key) = self.win.zip(desc.id.clone()) {
+                    let handle = Scrollable::List(handle.clone());
                     list::apply_scroll(&self.rt.shared, &key, &handle);
                 }
                 let el = list::element(
