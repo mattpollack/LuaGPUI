@@ -166,3 +166,5 @@ need a GUI session. Tests use gpui's `TestAppContext` instead.
   panics if stderr is a closed pipe, and a panic in a gpui callback aborts the app.
   Never panic on bad Lua input.
 - Don't edit `KANBAN.md` from a worker branch. The lead owns it.
+- Only the lead pushes: `main` to `origin`, after each finished piece of work whose checks pass
+  (the person allowed this on 2026-12-24). Never force-push, and never push other branches.
