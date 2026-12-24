@@ -121,13 +121,25 @@ fn state<R>(lua: &Lua, f: impl FnOnce(&mut State) -> R) -> R {
 /// Chunk name of `component.lua`; error locations skip its frames.
 pub(crate) const COMPONENT_CHUNK: &str = "gpui.component";
 
-/// `run_in` comes from [`crate::async_api::install`].
-pub(crate) fn install(lua: &Lua, gpui: &Table, run_in: Function) -> mlua::Result<()> {
+/// `run_in` comes from [`crate::async_api::install`], `connect` from
+/// [`crate::ws::install`].
+pub(crate) fn install(
+    lua: &Lua,
+    gpui: &Table,
+    run_in: Function,
+    connect: Function,
+) -> mlua::Result<()> {
     let rendering = lua.create_function(|lua, ()| Ok(shared(lua).borrow().rendering.is_some()))?;
     let (create, dispose) = lua
         .load(include_str!("component.lua"))
         .set_name(format!("={COMPONENT_CHUNK}"))
-        .call((store::notify_fn(lua)?, rendering, gpui.clone(), run_in))?;
+        .call((
+            store::notify_fn(lua)?,
+            rendering,
+            gpui.clone(),
+            run_in,
+            connect,
+        ))?;
     lua.set_app_data(State {
         last_id: 0,
         by_file: HashMap::new(),

@@ -2,8 +2,9 @@
 -- Receives the `gpui` table and `drive(co, ...)`, the Rust function that
 -- resumes a coroutine, reports its errors with a traceback, and returns false
 -- if the coroutine ended by returning false.
--- Returns the `gpui.async` table, the constructor of `gpui.system` objects and
--- `run_in(scope, fn, ...)`, which component.lua uses for `self:async`.
+-- Returns the `gpui.async` table, the constructor of `gpui.system` objects,
+-- `run_in(scope, fn, ...)`, which component.lua uses for `self:async`, and
+-- `current_scope()`, which ws.lua uses.
 
 local gpui, drive = ...
 
@@ -11,6 +12,7 @@ local gpui, drive = ...
 -- collected). A scope has
 --   processes     the set of what its coroutines wait for and can stop, each
 --                 with a method `kill`, such as gpui.async.system's processes
+--   sockets       only of a component: the set of its WebSockets (see ws.lua)
 --   dead          true once its coroutines must not be resumed anymore
 --   notify(scope) re-renders what the coroutines can change; without it, a
 --                 step re-renders the windows, like any async callback
@@ -183,4 +185,9 @@ local function system_obj(handle, pid, timeout)
   return obj, finish
 end
 
-return M, system_obj, run_in
+--- The scope of the running coroutine; nil outside of one.
+local function current_scope()
+  return threads[coroutine.running() or false]
+end
+
+return M, system_obj, run_in, current_scope

@@ -48,9 +48,10 @@ const ASYNC_LUA: &str = include_str!("async.lua");
 pub(crate) const ASYNC_CHUNK: &str = "gpui.async";
 
 /// LuaGPUI's own Lua code, which errors of the app's code don't point at.
-const SKIPPED: [&str; 7] = [
+const SKIPPED: [&str; 8] = [
     ASYNC_CHUNK,
     COMPONENT_CHUNK,
+    crate::ws::WS_CHUNK,
     crate::widgets::WIDGETS_CHUNK,
     crate::widgets::POPUPS_CHUNK,
     crate::widgets::PANES_CHUNK,
@@ -142,8 +143,8 @@ pub(crate) fn ensure_quit_hook(rt: &Runtime, cx: &mut App) {
 }
 
 /// Installs `gpui.uv`, `gpui.system` and `gpui.async` into the `gpui` table.
-/// Returns `run_in(scope, fn, ...)`, see `async.lua`.
-pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<Function> {
+/// Returns `run_in(scope, fn, ...)` and `scope()`, see `async.lua`.
+pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<(Function, Function)> {
     lua.set_app_data::<AsyncRef>(Rc::default());
 
     let uv = lua.create_table()?;
@@ -153,13 +154,13 @@ pub(crate) fn install(lua: &Lua, gpui: &Table) -> mlua::Result<Function> {
 
     let drive =
         lua.create_function(|_, (thread, args): (Thread, MultiValue)| Ok(drive(&thread, args)))?;
-    let (async_mod, system_obj, run_in): (Table, Function, Function) = lua
+    let (async_mod, system_obj, run_in, scope): (Table, Function, Function, Function) = lua
         .load(ASYNC_LUA)
         .set_name(format!("={ASYNC_CHUNK}"))
         .call((gpui.clone(), drive))?;
     lua.set_app_data(SystemObjCtor(system_obj));
     gpui.set("async", async_mod)?;
-    Ok(run_in)
+    Ok((run_in, scope))
 }
 
 /// Resumes a `gpui.async.run` coroutine. An error ends the coroutine and is

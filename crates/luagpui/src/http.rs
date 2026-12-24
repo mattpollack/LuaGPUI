@@ -39,8 +39,8 @@ use crate::text;
 use crate::yielding::{Answer, Args, cancellable};
 
 /// Limits a body that is kept in memory, unless `opts.max_bytes` says more.
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 const REDIRECTS: u32 = 10;
 /// The time between two calls of `on_progress`.
 const PROGRESS: Duration = Duration::from_millis(100);
@@ -54,6 +54,13 @@ struct HeadersMeta(Table);
 fn user_agent(lua: &Lua) -> Arc<RwLock<String>> {
     let state = lua.app_data_ref::<UserAgent>();
     state.expect("luagpui http state missing").0.clone()
+}
+
+/// What `gpui.http.set_user_agent` set; empty: none is sent.
+pub(crate) fn current_user_agent(lua: &Lua) -> String {
+    let user_agent = user_agent(lua);
+    let name = user_agent.read().unwrap_or_else(PoisonError::into_inner);
+    name.clone()
 }
 
 impl Runtime {
@@ -82,7 +89,7 @@ struct Work {
     cancel: Cancel,
 }
 
-fn number(args: &Args, what: &str, value: &Value) -> mlua::Result<f64> {
+pub(crate) fn number(args: &Args, what: &str, value: &Value) -> mlua::Result<f64> {
     let n = match value {
         Value::Integer(n) => *n as f64,
         Value::Number(n) => *n,
@@ -94,12 +101,20 @@ fn number(args: &Args, what: &str, value: &Value) -> mlua::Result<f64> {
     Err(args.expected(what, "a non-negative number", value))
 }
 
-fn function(args: &Args, what: &str, value: &Value) -> mlua::Result<Function> {
+pub(crate) fn function(args: &Args, what: &str, value: &Value) -> mlua::Result<Function> {
     let function = value.as_function().cloned();
     function.ok_or_else(|| args.expected(what, "a function", value))
 }
 
-fn parse_headers(args: &Args, value: &Value) -> mlua::Result<HeaderMap> {
+pub(crate) fn parse_timeout(args: &Args, value: &Value) -> mlua::Result<Duration> {
+    let ms = number(args, "opts.timeout", value)?;
+    if ms < 1.0 {
+        return Err(args.error("opts.timeout must be at least 1 (milliseconds)"));
+    }
+    Ok(Duration::from_millis(ms.min(1e12) as u64))
+}
+
+pub(crate) fn parse_headers(args: &Args, value: &Value) -> mlua::Result<HeaderMap> {
     let Value::Table(table) = value else {
         return Err(args.expected("opts.headers", "a table", value));
     };
@@ -182,13 +197,7 @@ fn parse(args: &mut Args) -> mlua::Result<Work> {
                 };
                 work.request.body = Some(body.as_bytes().to_vec());
             }
-            "timeout" => {
-                let ms = number(args, "opts.timeout", value)?;
-                if ms < 1.0 {
-                    return Err(args.error("opts.timeout must be at least 1 (milliseconds)"));
-                }
-                timeout = Some(Duration::from_millis(ms.min(1e12) as u64));
-            }
+            "timeout" => timeout = Some(parse_timeout(args, value)?),
             "redirects" => work.request.redirects = number(args, "opts.redirects", value)? as u32,
             "max_bytes" => max_bytes = Some(number(args, "opts.max_bytes", value)? as u64),
             "path" => {
@@ -381,9 +390,7 @@ fn begin(
     mut work: Work,
     cx: &mut App,
 ) -> impl Future<Output = mlua::Result<Answer>> + use<> {
-    let user_agent = user_agent(&rt.lua);
-    let user_agent = user_agent.read().unwrap_or_else(PoisonError::into_inner);
-    work.request.user_agent = user_agent.clone();
+    work.request.user_agent = current_user_agent(&rt.lua);
     work.request.proxies = Proxies::from_env();
     let (tx, mut events) = mpsc::channel(4);
     let job = Job {
@@ -444,11 +451,12 @@ fn answer(lua: &Lua, result: Result<Reply, Trouble>) -> mlua::Result<Answer> {
     Ok((Some(err), Value::Nil, Value::Nil))
 }
 
-fn response_value(lua: &Lua, reply: Reply) -> mlua::Result<Value> {
+/// The headers of a response, as Lua gets them.
+pub(crate) fn headers_value(lua: &Lua, map: &HeaderMap) -> mlua::Result<Table> {
     let headers = lua.create_table()?;
-    for name in reply.headers.keys() {
+    for name in map.keys() {
         let mut all = Vec::new();
-        for value in reply.headers.get_all(name) {
+        for value in map.get_all(name) {
             if !all.is_empty() {
                 // Cookies have commas in them.
                 let cookie = *name == header::SET_COOKIE;
@@ -461,6 +469,11 @@ fn response_value(lua: &Lua, reply: Reply) -> mlua::Result<Value> {
     if let Some(meta) = lua.app_data_ref::<HeadersMeta>() {
         headers.set_metatable(Some(meta.0.clone()))?;
     }
+    Ok(headers)
+}
+
+fn response_value(lua: &Lua, reply: Reply) -> mlua::Result<Value> {
+    let headers = headers_value(lua, &reply.headers)?;
     let t = lua.create_table()?;
     t.set("status", reply.status.as_u16())?;
     t.set("ok", reply.status.is_success())?;

@@ -49,6 +49,8 @@ pub mod view;
 pub mod watch;
 mod widgets;
 mod window;
+mod ws;
+mod ws_client;
 mod yielding;
 
 #[cfg(test)]
@@ -132,3 +134,5 @@ pub use mlua;
 pub fn run(script: PathBuf) {
     Host::new().init(script).run();
 }
+#[cfg(test)]
+mod ws_tests;

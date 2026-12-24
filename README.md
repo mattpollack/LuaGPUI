@@ -11,7 +11,7 @@ in Neovim.
 > [buttons, menus, dialogs, tabs, tables and other widgets](#widgets), text inputs and virtualized lists, build [components](#components) with their own
 > state, share state between them in [stores](#shared-state), handle mouse, keyboard and drag events, bind
 > keys, run timers, processes and coroutines, and edit the code while the app
-> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests and JSON](#http) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
+> runs ([hot reload](#hot-reload)). There are [file dialogs, message boxes and the clipboard](#clipboard-dialogs-and-other-apps), and [HTTP requests, JSON](#http) and [WebSockets](#websockets) too. Apps follow the system's light or dark appearance with [named colors](#themes). The [menu bar](#menus) is yours to fill, and a [command line and a palette](#command-line-and-pickers) are built in. See `KANBAN.md` for the roadmap.
 
 ```lua
 -- examples/counter.lua (shortened)
@@ -62,6 +62,8 @@ cargo run -p luagpui-cli -- examples/form.lua       # tab order, focus and blur,
 cargo run -p luagpui-cli -- examples/biglist.lua    # 100,000 rows with a filter
 cargo run -p luagpui-cli -- examples/files/init.lua # a two-pane file browser (see below)
 cargo run -p luagpui-cli -- examples/http.lua       # an HTTP request and a picture from the web
+cargo run -p luagpui-cli -- examples/websocket.lua  # a WebSocket, for example to the echo server:
+cargo run -p luagpui --example echo_server         # sends back what it gets, on this computer only
 cargo run -p luagpui-cli -- --watch examples/reload/init.lua   # edit its files while it runs
 (cd examples/app && cargo run -p luagpui-cli)      # no argument: runs ./init.lua
 cargo run -p host-app                              # a Rust app embedding LuaGPUI (see Embedding)
@@ -141,6 +143,7 @@ straight away if the script and its plugins open no window.
 | `gpui.system(cmd, opts?, on_exit?) -> obj` | Runs a process off the main thread, like `vim.system`. See [Async](#async). |
 | `gpui.async.run(fn, ...)` | Runs `fn(...)` as a coroutine that can `gpui.async.sleep`, `.system` and `.await`. See [Async](#async). |
 | `gpui.fs.*` | Files and paths, without blocking the UI. See [File system](#file-system). |
+| `gpui.ws.connect(url, opts?) -> ws` | A [WebSocket](#websockets) connection. |
 | `gpui.clipboard.*`, `gpui.dialog.*` | The clipboard, the system's file dialogs and message boxes. See [Clipboard, dialogs and other apps](#clipboard-dialogs-and-other-apps). |
 | `gpui.api.open_url(url)`, `open_path(path)`, `reveal_path(path)` | Hands a URL or a file to another app, or shows it in Finder. See [there](#other-apps) too. |
 
@@ -556,6 +559,7 @@ returns an element. Call it once per component, at the top of a file, not in
 | `self:wrap(fn)` | Returns a callback that calls `fn(...)` and re-renders just this component, unless `fn` returned `false`. Does nothing after unmount. |
 | `self:async(fn, ...)` | Runs `fn(...)` as a coroutine that re-renders just this component and ends with it. See below. |
 | `self:timer(timeout, repeat, fn) -> timer` | A [timer](#async), started, that re-renders just this component and is closed on unmount. |
+| `self:connect(url, opts?) -> ws` | [`gpui.ws.connect`](#websockets), with callbacks that re-render just this component, and a connection that is closed on unmount. |
 | `self:system(cmd, opts?, on_exit?) -> obj` | [`gpui.system`](#async), with callbacks that re-render just this component, and a process that is killed on unmount. |
 | `self:on_cleanup(fn)` | Calls `fn()` after unmount, last added first. |
 
@@ -618,7 +622,8 @@ end,
 - After unmount, the coroutine is never resumed. The process it waits for in
   `gpui.async.system` is killed, and the result of anything else is dropped. A
   file operation that has started still finishes: a write is not undone. A
-  process from a plain `gpui.system` runs on; use `self:system`.
+  process from a plain `gpui.system` runs on; use `self:system`. A
+  [WebSocket](#websockets) made in the coroutine is closed.
 - `self:timer` with `repeat = 0` closes the timer when it has fired. To stop one
   earlier, close the timer that it returns.
 - `self:wrap` does the same for other callbacks, such as `gpui.fs.watch`. Undo
@@ -1932,8 +1937,106 @@ There is no way to turn that off. **Proxies** come from the usual variables:
 directly. The system's proxy settings are not read. An HTTP proxy must allow
 `CONNECT`, also for `http://` addresses.
 
-It speaks HTTP/1.1 and opens a new connection for each request. There are no
-WebSockets, and a request body can't be streamed.
+It speaks HTTP/1.1 and opens a new connection for each request. A request
+body can't be streamed. For live connections, there are [WebSockets](#websockets).
+
+### WebSockets
+
+```lua
+local ws = gpui.ws.connect("wss://chat.example.com/live", {
+  on_open = function() status = "Connected" end,
+  on_message = function(data, kind) messages[#messages + 1] = data end,
+  on_close = function(code, reason) status = "Closed" end,
+  on_error = function(err) status = tostring(err) end,
+})
+-- later, for example in a handler
+local ok, err = ws:send("hello")
+ws:close()
+```
+
+or, in a coroutine:
+
+```lua
+gpui.async.run(function()
+  local ws, err = gpui.ws.connect("wss://example.com/prices")
+  if err then status = tostring(err) return end
+  ws:send("subscribe")
+  while true do
+    local data, kind = ws:receive()
+    if not data then break end      -- the end; `kind` is the error table that says why
+    price = gpui.json.decode(data).price
+  end
+end)
+```
+
+`gpui.ws.connect(url, opts?)` returns the connection at once if `opts` has a callback,
+and calls the callbacks as things happen. Without one, inside `gpui.async.run` or a
+component's `self:async`, it yields until the connection is open and returns `ws`, or
+`nil, err`.
+
+| `opts` key | |
+| --- | --- |
+| `headers` | As for `gpui.http.request`. |
+| `protocols` | A list of subprotocols, the preferred one first. If you ask for some, the server has to choose one. |
+| `timeout` | Milliseconds until the connection is open. Default 30,000. An open one may be silent forever. |
+| `max_bytes` | The largest message to accept. Default 64 MiB. |
+| `on_open(info)` | `info` has `protocol` (what the server chose, or `nil`) and `headers` (its response headers). They are also in `ws.protocol` and `ws.headers`. |
+| `on_message(data, kind)` | `data` is a string with the bytes of the message; `kind` is `"text"` or `"binary"`. |
+| `on_close(code, reason)` | The connection was closed, by you or by the server. |
+| `on_error(err)` | There was no connection, or it was lost. |
+
+| Connection | |
+| --- | --- |
+| `ws:send(data, opts?)` | Queues a message and returns `true`, or `nil, err`. It never waits. Text, or bytes with `{ binary = true }`; invalid UTF-8 in text is replaced. |
+| `ws:receive()` | Yields until there is a message; returns `data, kind`. After the end, `nil, err`. Only without `on_message`. |
+| `ws:close(code?, reason?)` | Sends what is still queued, then closes. Default code 1000; your own are 4000 to 4999. Does nothing the second time. |
+| `ws:state()` | `"connecting"`, `"open"`, `"closing"` or `"closed"`. |
+| `ws:buffered()` | About how many bytes wait to be sent. |
+
+**Order.** First `on_open`, then `on_message` for each message in the order they were
+sent, and then **exactly one** of `on_close` and `on_error`, once, as the last:
+
+- `on_error` if it never opened, was lost without a close, or the server broke the
+  rules. All messages that came before are delivered first.
+- `on_close` if the server closed it. The code is 1005 if it gave none.
+- After `ws:close()` always `on_close`, and no more `on_message`. The code is what the
+  server answered, or 1006 if it didn't within 3 seconds, or if the connection wasn't
+  open yet.
+
+Without `on_error`, an error is printed to stderr if there is an `on_message`.
+
+**Errors** have the codes of `gpui.http` and these:
+
+| `err.code` | |
+| --- | --- |
+| `ESTATUS` | The server answered with a status, `err.status`, instead of a WebSocket. Redirects are not followed. |
+| `EPROTO` | The server broke the protocol, for example with text that isn't UTF-8. |
+| `EFBIG` | A message is larger than `max_bytes`; from `ws:send`, larger than 16 MiB. |
+| `ENOTCONN` | From `ws:send`: the connection isn't open (yet, or any more). |
+| `EAGAIN` | From `ws:send`: 16 MiB wait to be sent already. Try again when `ws:buffered()` is smaller. |
+| `ECLOSED` | From `ws:receive()`: closed normally, with `err.close_code` and `err.reason`. |
+
+**Many messages.** All that have arrived are delivered in one go, with one re-render
+of the windows, or none if `on_message` always returns `false`. If the app is slower
+than the server, about 4 MiB wait in memory; then the server has to wait. (Its pings do too.)
+That is also so if nobody calls `ws:receive()`. If you don't care for the messages, pass
+`on_message = function() return false end`.
+
+**How long it lives.** Until one side closes it, even if nothing references `ws`.
+
+- In a component, use `self:connect(url, opts)`, or `gpui.ws.connect` in `self:async`.
+  When the component goes away, the connection is closed with code 1001, and no callback runs.
+- When the app quits, no callback runs either. The server gets the close if there is
+  time; quitting doesn't wait for it.
+- [Hot reload](#hot-reload) leaves connections open, with their old callbacks. Keep the
+  connection in `gpui.g` and close the old one when the file is loaded again.
+- It doesn't reconnect by itself. Do it in `on_close` and `on_error`, after a while.
+
+**The network** is as for `gpui.http`: the same `User-Agent`, check of certificates and
+proxy variables (`HTTP_PROXY` for `ws://`, `HTTPS_PROXY` for `wss://`), but only through
+`http://` proxies; with an `https` or `socks5` proxy, the error is `EPROXY`. Pings are answered for you.
+Messages are not compressed. A server that disappears without a word, such as when the
+network goes, is noticed only when you send: if that matters, send something regularly.
 
 ### JSON
 
@@ -2102,8 +2205,8 @@ scroll position. An input's text still changes if the new code passes another
 **Side effects.** A reloaded file repeats whatever it does while loading.
 Commands and key bindings (`gpui.keymap.set`) replace the ones of the same name
 or keys, `gpui.menu.set` replaces the menu bar, and autocmds that the old version created while loading are removed. A
-command, binding or theme color that you delete from the file stays until the app restarts. Timers and processes are not stopped, so stop the old ones
-yourself:
+command, binding or theme color that you delete from the file stays until the app restarts. Timers, processes and WebSockets are not stopped, so stop the old ones
+yourself, or keep them in `gpui.g`:
 
 ```lua
 if gpui.g.timer then gpui.g.timer:close() end
@@ -2467,7 +2570,7 @@ luajit-src = { path = "../LuaGPUI/vendor/luajit-src" }
 crates/luagpui/       the bindings library (gpui + mlua)
 crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
-examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, chat.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
+examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, chat.lua, http.lua, websocket.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
 examples/live-picture/  a Rust renderer on its own thread, shown in a Lua window
 vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)

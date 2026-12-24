@@ -33,6 +33,15 @@ serde_json = "1"
 # which deprecates its smaller alternative `ring`.
 ureq = { version = "3.6", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider", "socks-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+# The WebSocket protocol of `gpui.ws`, without TLS and sockets, which `ws_client.rs`
+# has: rustls as above with the same certificate check (already a ureq
+# dependency), base64 for passwords in addresses (a tungstenite dependency), and
+# sockets that can wait for reading, writing and a wake-up at once (already a
+# notify dependency).
+tungstenite = "0.30"
+data-encoding = "2"
+rustls-platform-verifier = "0.7"
+mio = { version = "1", default-features = false, features = ["net", "os-poll"] }
 
 # The type of the pixels that gpui draws, for `LivePicture` (already a gpui dependency).
 image = { version = "0.25", default-features = false }

@@ -29,6 +29,7 @@
 //! gpui.fs.*                             files and paths, see crate::fs
 //! gpui.clipboard.*, gpui.dialog.*       see crate::clipboard and crate::dialog
 //! gpui.http.*, gpui.json.*              see crate::http and crate::json
+//! gpui.ws.*                             see crate::ws
 //! gpui.api.reload_image(url)            load a web picture again, see crate::image
 //! gpui.api.open_url, open_path, reveal_path   other apps, see crate::open
 //! ```
@@ -156,8 +157,9 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    let run_in = crate::async_api::install(lua, &gpui)?;
-    crate::component::install(lua, &gpui, run_in)?;
+    let (run_in, scope) = crate::async_api::install(lua, &gpui)?;
+    let connect = crate::ws::install(lua, &gpui, scope)?;
+    crate::component::install(lua, &gpui, run_in, connect)?;
     crate::store::install(lua, &gpui)?;
     crate::style::install(lua, &gpui)?;
     crate::theme::install(lua, &gpui)?;
