@@ -5,8 +5,8 @@
 --
 -- The `gpui.StyleBase` block is generated from crates/luagpui/src/style.rs
 -- and checked by `cargo test`. The function lists under gpui.api, gpui.ui,
--- gpui.uv, gpui.async, gpui.fs, gpui.http, gpui.json, gpui.clipboard, gpui.dialog, gpui.theme,
--- gpui.keymap, gpui.menu, gpui.cmdline and gpui.palette are checked against the runtime too.
+-- gpui.uv, gpui.async, gpui.fs, gpui.http, gpui.ws, gpui.json, gpui.clipboard, gpui.dialog,
+-- gpui.theme, gpui.keymap, gpui.menu, gpui.cmdline and gpui.palette are checked against the runtime too.
 
 ---The global every LuaGPUI script sees. Also `require("gpui")`.
 ---@class gpui
@@ -16,6 +16,7 @@
 ---@field async gpui.async
 ---@field fs gpui.fs
 ---@field http gpui.http
+---@field ws gpui.ws
 ---@field json gpui.json
 ---@field clipboard gpui.clipboard
 ---@field dialog gpui.dialog
@@ -4240,6 +4241,14 @@ function ComponentSelf:timer(timeout, repeat_ms, fn) end
 ---@return gpui.SystemObj
 function ComponentSelf:system(cmd, opts, on_exit) end
 
+---`gpui.ws.connect` with a connection that is closed on unmount. Always returns it
+---at once. The callbacks re-render just this component, unless they return `false`,
+---and aren't called after unmount.
+---@param url string
+---@param opts gpui.ws.Opts?
+---@return gpui.ws.Connection
+function ComponentSelf:connect(url, opts) end
+
 ---Calls `fn` after unmount, the last added first. Timers and processes started
 ---with `self` are stopped by then.
 ---@param fn fun()
@@ -4665,7 +4674,7 @@ function gpui.fs.parents(path) end
 function gpui.fs.root(path, markers) end
 
 -- ===========================================================================
--- gpui.http and gpui.json
+-- gpui.http, gpui.ws and gpui.json
 -- ===========================================================================
 
 ---HTTP requests.
@@ -4727,6 +4736,86 @@ function gpui.http.request(url, opts) end
 ---`"luagpui/<version>"`. `""` sends none.
 ---@param name string?
 function gpui.http.set_user_agent(name) end
+
+---WebSocket connections.
+---@class gpui.ws
+gpui.ws = {}
+
+---Why there is no connection, or no message. `tostring(err)` is readable.
+---@class gpui.ws.Error
+---@field code string One of `gpui.http.Error`, or `"ESTATUS"`, `"ENOTCONN"`, `"EAGAIN"`, `"ECLOSED"`.
+---@field message string
+---@field status integer? With `"ESTATUS"`: what the server answered instead of a WebSocket.
+---@field close_code integer? With `"ECLOSED"`.
+---@field reason string? With `"ECLOSED"`.
+
+---@class gpui.ws.Info
+---@field protocol string? The subprotocol that the server chose.
+---@field headers table<string, string> Of the response, as in `gpui.http.Response`.
+
+---With a callback, `gpui.ws.connect` returns at once. The last one to be called is
+---either `on_close` or `on_error`, once.
+---@class gpui.ws.Opts
+---@field headers table<string, string|number|string[]>?
+---Subprotocols, the preferred one first. The server has to choose one.
+---@field protocols string[]?
+---Milliseconds until the connection is open. Default 30,000.
+---@field timeout number?
+---The largest message to accept. Default 64 MiB.
+---@field max_bytes number?
+---@field on_open (fun(info: gpui.ws.Info): boolean?)?
+---Gets every message. All that wait are delivered with one re-render.
+---@field on_message (fun(data: string, kind: "text"|"binary"): boolean?)?
+---The connection was closed. 1005: without a code. 1006: the server didn't answer
+---`ws:close()`, or the connection wasn't open yet.
+---@field on_close (fun(code: integer, reason: string): boolean?)?
+---There was no connection, or it was lost.
+---@field on_error (fun(err: gpui.ws.Error): boolean?)?
+
+---@class gpui.ws.SendOpts
+---@field binary boolean? Sends bytes, not text. Default `false`.
+
+---A connection. It lives until it is closed, even if nothing references it.
+---@class gpui.ws.Connection
+---@field protocol string? The subprotocol that the server chose, once open.
+---@field headers table<string, string>? Of the response, once open.
+local Connection = {}
+
+---Queues a message; never waits. Returns `nil, err` if the connection isn't open
+---(`"ENOTCONN"`), or too much is queued already (`"EAGAIN"`, `"EFBIG"`: 16 MiB).
+---@param data string
+---@param opts gpui.ws.SendOpts?
+---@return true? ok
+---@return gpui.ws.Error? err
+function Connection:send(data, opts) end
+
+---Yields until there is a message. After the end, and the messages before it,
+---returns `nil, err`. Works inside `gpui.async.run` or `self:async`, and without
+---an `on_message`.
+---@return string? data
+---@return "text"|"binary"|gpui.ws.Error kind_or_err
+function Connection:receive() end
+
+---Closes the connection, after what is queued. Then only `on_close` is called.
+---@param code integer? Default 1000. Your own are 4000 to 4999.
+---@param reason string? At most 123 bytes.
+function Connection:close(code, reason) end
+
+---@return "connecting"|"open"|"closing"|"closed"
+function Connection:state() end
+
+---About how many bytes wait to be sent.
+---@return integer
+function Connection:buffered() end
+
+---Connects to a `ws://` or `wss://` address. With a callback in `opts`, returns the
+---connection at once. Without one it works only inside `gpui.async.run` or
+---`self:async`, where it yields until the connection is open.
+---@param url string
+---@param opts gpui.ws.Opts?
+---@return gpui.ws.Connection? ws
+---@return gpui.ws.Error? err
+function gpui.ws.connect(url, opts) end
 
 ---JSON, like `vim.json`.
 ---@class gpui.json

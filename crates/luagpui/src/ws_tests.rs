@@ -918,6 +918,29 @@ fn wrong_arguments_raise_errors_at_the_callers_line() {
     );
 }
 
+#[test]
+fn the_example_talks_to_a_server() {
+    let server = talks(|_, ws| echo(ws));
+    let t = test(&server);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/websocket.lua");
+    let src = std::fs::read_to_string(file).unwrap();
+    let src = src.replace(":9001", &format!(":{}", server.port));
+    t.start(&format!(
+        "{src}\n example = {{ connect = connect, send = send, state = state, lines = lines, win = win }}"
+    ));
+    t.start("example.connect()");
+    t.wait_until("example.state() == 'open'");
+    t.start("gpui.api.set_value(example.win, 'draft', 'hello')");
+    t.start("example.send()");
+    t.wait_until("example.lines[4]");
+    t.run(
+        r#"
+        assert(example.lines[3].who == "me" and example.lines[3].text == "hello")
+        assert(example.lines[4].who == "server" and example.lines[4].text == "hello")
+        "#,
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The client alone
 // ---------------------------------------------------------------------------
