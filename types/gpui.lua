@@ -3319,10 +3319,11 @@ local BubblingEvent = {}
 function BubblingEvent:stop_propagation() end
 
 ---What every mouse event has. `x` and `y` are pixels from the window's top
----left corner.
+---left corner, so `ev.x - ev.bounds.x` is the place in the element.
 ---@class gpui.PointerEvent
 ---@field x number
 ---@field y number
+---@field bounds { x: number, y: number, width: number, height: number } The element's, in the window.
 ---@field modifiers gpui.Modifiers
 
 ---Passed to `on_click`.
@@ -3347,7 +3348,6 @@ function BubblingEvent:stop_propagation() end
 ---@field start_y number
 ---@field offset_x number The same, from the left edge that the element had then.
 ---@field offset_y number
----@field bounds { x: number, y: number, width: number, height: number } The element's, in the window.
 
 ---Passed to `on_hover`.
 ---@class gpui.HoverEvent: gpui.PointerEvent
@@ -3358,6 +3358,11 @@ function BubblingEvent:stop_propagation() end
 ---@field dx number Pixels.
 ---@field dy number Pixels.
 ---@field precise boolean `true` for a trackpad, `false` for wheel notches (converted from lines).
+
+---Passed to `on_pinch`.
+---@class gpui.PinchEvent: gpui.PointerEvent, gpui.BubblingEvent
+---@field phase "start"|"move"|"end"
+---@field delta number Since the last event: 0.1 is 10% larger. `zoom = zoom * (1 + ev.delta)`.
 
 ---Passed to `on_drop`.
 ---@class gpui.DropEvent: gpui.PointerEvent
@@ -3444,6 +3449,8 @@ function BubblingEvent:stop_propagation() end
 ---@field on_mouse_move (fun(ev: gpui.MouseMoveEvent): boolean?)? Only over the element.
 ---@field on_hover (fun(ev: gpui.HoverEvent): boolean?)?
 ---@field on_scroll_wheel (fun(ev: gpui.ScrollWheelEvent): boolean?)?
+---Two fingers on a trackpad move apart or together, over the element.
+---@field on_pinch (fun(ev: gpui.PinchEvent): boolean?)?
 ---Keys go to the focused element, then to its ancestors.
 ---@field on_key_down (fun(ev: gpui.KeyEvent): boolean?)?
 ---@field on_key_up (fun(ev: gpui.KeyEvent): boolean?)?
@@ -3509,6 +3516,23 @@ function BubblingEvent:stop_propagation() end
 ---@field loading gpui.Child
 ---Called once each time loading the image fails.
 ---@field on_error (fun(ev: gpui.ImageErrorEvent): boolean?)?
+
+---A picture that the Rust host draws (`luagpui::LivePicture`). The host gives it to
+---Lua, usually in one of its modules.
+---@class gpui.LivePicture: userdata
+local LivePicture = {}
+
+---The size at which it is shown, in the pixels of the display, and how many of those make
+---a pixel of `style`. `nil`: it isn't shown.
+---@return integer? width
+---@return integer? height
+---@return number? scale
+function LivePicture:size() end
+
+---@class gpui.LivePictureOpts: gpui.ElementOpts
+---@field picture gpui.LivePicture
+---How a frame of another size than the element fits in. Default `"fill"` (stretched).
+---@field object_fit ("fill"|"contain"|"cover"|"scale_down"|"none")?
 
 ---@class gpui.SvgOpts: gpui.ElementOpts
 ---An SVG path, drawn in the element's `text_color`. Give the element a size.
@@ -4032,6 +4056,12 @@ function gpui.ui.text(content, opts) end
 ---@param opts gpui.ImgOpts
 ---@return gpui.Element
 function gpui.ui.img(opts) end
+
+---A picture that the Rust host draws, such as the view of a 3D renderer. New frames show
+---without calling `render`. Give it a size: it has none of its own.
+---@param opts gpui.LivePictureOpts
+---@return gpui.Element
+function gpui.ui.live_picture(opts) end
 
 ---An SVG icon. A changed file is read again when an element with it is built.
 ---@param opts gpui.SvgOpts

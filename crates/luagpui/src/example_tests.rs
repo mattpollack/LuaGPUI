@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
-use mlua::{Lua, Table};
+use mlua::{Function, Lua, MultiValue, Table, Value};
 
 use crate::runtime::take_reported;
-use crate::{Host, with_app};
+use crate::{Host, LivePicture, PixelFormat, with_app};
 
 /// Examples that are not run, as (path relative to `examples/`, reason).
 /// Keep this empty unless an example truly cannot run headless.
@@ -29,6 +29,27 @@ fn myapp_stub(lua: &Lua) -> mlua::Result<Table> {
     m.set(
         "notify",
         lua.create_function(|lua, _msg: String| with_app(lua, |_| {}))?,
+    )?;
+    Ok(m)
+}
+
+/// Stand-in for the `renderer` module that `examples/live-picture` registers.
+fn renderer_stub(lua: &Lua) -> mlua::Result<Table> {
+    let m = lua.create_table()?;
+    let view = LivePicture::new();
+    let frame = view.push(PixelFormat::Rgba8, 2, 2, vec![255; 16]);
+    frame.map_err(mlua::Error::external)?;
+    m.set("view", view)?;
+    for name in ["orbit", "zoom", "set"] {
+        m.set(name, lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+    }
+    m.set(
+        "on_frame",
+        lua.create_function(|lua, f: Function| {
+            let frames = crate::channel(lua, move |_, ms: f64| f.call::<Value>(ms))?;
+            frames.send(5.);
+            Ok(())
+        })?,
     )?;
     Ok(m)
 }
@@ -76,6 +97,14 @@ fn discover() -> Vec<(String, Host)> {
             Host::new()
                 .runtime_path(dir.join("host-app/runtime"))
                 .module("myapp", myapp_stub),
+        ));
+    }
+    if !SKIP.iter().any(|(s, _)| *s == "live-picture") {
+        cases.push((
+            "live-picture".into(),
+            Host::new()
+                .init(dir.join("live-picture/app/init.lua"))
+                .module("renderer", renderer_stub),
         ));
     }
     cases

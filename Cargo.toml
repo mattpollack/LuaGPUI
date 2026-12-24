@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/luagpui", "crates/luagpui-cli", "crates/luagpui-bench", "examples/host-app"]
+members = ["crates/luagpui", "crates/luagpui-cli", "crates/luagpui-bench", "examples/host-app", "examples/live-picture"]
 exclude = ["vendor"]
 
 [workspace.package]

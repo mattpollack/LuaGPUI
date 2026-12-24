@@ -27,11 +27,12 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::App;
+use gpui::{App, IntoElement, Window};
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table};
 
 use crate::api::{located, push};
 use crate::element::rt_err;
+use crate::host_element::ElementOptions;
 use crate::runtime::{Command, Runtime, report_error};
 
 type Setup = Box<dyn FnOnce(&Lua, &Table) -> mlua::Result<()>>;
@@ -106,6 +107,58 @@ impl Host {
             let func =
                 lua.create_function(move |lua, args: A| f(lua, args).map_err(|e| located(lua, e)))?;
             api.set(name, func)
+        }));
+        self
+    }
+
+    /// Registers an element of the host as `gpui.ui.<name>(opts)`. For Lua it is an
+    /// element like the others, with `id`, `style`, handlers, `popup` and so on. A
+    /// name that `gpui.ui` already has is an error when the runtime is built.
+    ///
+    /// `parse` runs when Lua makes the element. It takes the options that the element
+    /// has on top of those from `opts`; any that are left are unknown, and an error
+    /// at the Lua line, as is what `parse` returns. It returns the function that
+    /// gpui calls for each frame with the element, which returns what is inside:
+    /// any gpui element. An error of that function is drawn in place of it, and goes
+    /// to stderr once.
+    ///
+    /// To keep state, use `window.use_keyed_state`. It lasts until Lua leaves the
+    /// element out (so give elements that move an `id`), and changing it draws the
+    /// element again without calling Lua.
+    ///
+    /// ```no_run
+    /// use luagpui::Host;
+    /// use luagpui::gpui::{ParentElement, Styled, div, relative, rgb};
+    ///
+    /// // gpui.ui.gauge({ value = 0.4, style = { w = "200px", h = "8px" } })
+    /// Host::new().element("gauge", |opts| {
+    ///     let value: f32 = opts.take("value")?;
+    ///     let color: Option<u32> = opts.take("color")?;
+    ///     Ok(move |_window: &mut _, _cx: &mut _| {
+    ///         let bar = div().h_full().w(relative(value.clamp(0., 1.)));
+    ///         Ok(div().size_full().child(bar.bg(rgb(color.unwrap_or(0x89b4fa)))))
+    ///     })
+    /// });
+    /// ```
+    ///
+    /// [`crate::element`] makes the same for a [`module`](Self::module). For a picture
+    /// that the host draws itself, see [`crate::LivePicture`].
+    pub fn element<P, B, E>(mut self, name: impl Into<String>, parse: P) -> Self
+    where
+        P: Fn(&mut ElementOptions) -> mlua::Result<B> + 'static,
+        B: Fn(&mut Window, &mut App) -> gpui::Result<E> + 'static,
+        E: IntoElement,
+    {
+        let name = name.into();
+        self.setup.push(Box::new(move |lua, _api| {
+            let ui: Table = lua.globals().get::<Table>("gpui")?.get("ui")?;
+            if ui.contains_key(name.as_str())? {
+                return Err(rt_err(format!(
+                    "host element '{name}': gpui.ui.{name} already exists"
+                )));
+            }
+            let constructor = crate::host_element::element(lua, &name, parse)?;
+            ui.set(name, constructor)
         }));
         self
     }

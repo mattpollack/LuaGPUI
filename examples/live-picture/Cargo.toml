@@ -1,0 +1,10 @@
+[package]
+name = "live-picture"
+description = "Example: a Rust renderer on a thread of its own, shown in a Lua window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+luagpui.workspace = true

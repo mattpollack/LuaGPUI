@@ -1,7 +1,7 @@
 //! `cargo bench -p luagpui-bench [-- filter]`. See docs/perf.md.
 //!
 //! Every benchmark runs in gpui's headless benchmark app: production code
-//! paths and the platform's text system, but no GPU work. Criterion analyzes
+//! paths and the platform's text system, but no GPU work (except for `picture`). Criterion analyzes
 //! wall time. The table printed at the end adds the instructions and heap
 //! allocations of the main thread, which other load on the machine doesn't
 //! disturb.
@@ -16,9 +16,9 @@ use gpui::{
     IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render,
     WindowBounds, WindowOptions, bench_platform, point, px, size,
 };
-use luagpui::Runtime;
 use luagpui::mlua::{Function, Table, Value};
 use luagpui::view::LuaView;
+use luagpui::{LivePicture, PixelFormat, Runtime};
 use luagpui_bench::{
     ClickView, Counter, CountersView, Discard, LUA, ListView, PaneView, TreeView, WINDOW, tree,
 };
@@ -44,11 +44,22 @@ where
     S: Fn(&mut Cx) -> I,
     I: FnMut(&mut Cx),
 {
+    bench_on(c, name, false, setup);
+}
+
+/// [`bench`]; `gpu`: with the platform's renderer (only on macOS), which uploads
+/// pictures and gives each frame to the GPU, but doesn't wait for it.
+fn bench_on<S, I>(c: &mut C, name: &str, gpu: bool, setup: S)
+where
+    S: Fn(&mut Cx) -> I,
+    I: FnMut(&mut Cx),
+{
     let report = BenchReport::default();
     let mut ran = false;
     c.bench_function(name, |bencher| {
         ran = true;
-        let platform = bench_platform(None, gpui_platform::bench_text_system());
+        let renderer = gpu.then(|| Box::new(gpui_platform::current_headless_renderer) as _);
+        let platform = bench_platform(renderer, gpui_platform::bench_text_system());
         let mut cx =
             BenchAppContext::new_with_platform_and_report(platform, None, bencher, report.clone());
         let mut iteration = setup(&mut cx);
@@ -480,6 +491,64 @@ fn frames(c: &mut C, name: &str, render: &str) {
     });
 }
 
+/// m. A new frame of a `LivePicture`, with the upload to the GPU. It is made on
+/// another thread. In a window of its own, and next to 1,000 nodes that don't change.
+fn picture(c: &mut C) {
+    let fill = "style = { size_full = true }";
+    let alone =
+        format!("function() return gpui.ui.live_picture({{ picture = picture, {fill} }}) end");
+    let beside = |cached: &str| {
+        format!(
+            "(function()
+              local Pane = gpui.component({{ render = function() return tree(1000) end }})
+              return function()
+                return gpui.ui.div({{ {fill} }}, {{
+                  Pane({{}}, {cached}),
+                  gpui.ui.live_picture({{ picture = picture, style = {{ absolute = true, size_full = true }} }}),
+                }})
+              end
+            end)()"
+        )
+    };
+    let cached = beside("{ cached = { w = 'full', h = 'full' } }");
+    let nodes = "picture/beside_1000_nodes";
+    for (name, render, (width, height)) in [
+        ("picture/1200x800", &alone, (1200, 800)),
+        ("picture/2400x1600", &alone, (2400, 1600)),
+        ("picture/3000x2000", &alone, (3000, 2000)),
+        (nodes, &beside("nil"), (1200, 800)),
+        (&format!("{nodes}_cached"), &cached, (1200, 800)),
+    ] {
+        bench_on(c, name, true, |cx| {
+            let rt = runtime(cx);
+            let picture = LivePicture::new();
+            rt.lua().globals().set("picture", picture.clone()).unwrap();
+            let chunk = format!("open(({render}))");
+            cx.update(|cx| rt.exec_lua(&chunk, cx)).unwrap();
+            cx.run_until_idle();
+            let window = cx.update(|cx| cx.windows()[0]);
+            activate(cx, window);
+            // One frame is ready, so that the main thread doesn't wait.
+            let (made, frames) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let mut frame = vec![255_u8; width as usize * height as usize * 4];
+                while made.send(frame.clone()).is_ok() {
+                    frame[0] = frame[0].wrapping_add(1);
+                }
+            });
+            let mut iteration = move |cx: &mut Cx| {
+                let frame = frames.recv().unwrap();
+                let pushed = picture.push(PixelFormat::Bgra8, width, height, frame);
+                pushed.unwrap();
+                cx.run_until_idle(); // a task wakes the window
+                assert_eq!(picture.stats().shown, picture.stats().pushed);
+            };
+            check_renders(cx, &rt, 0, &mut iteration);
+            iteration
+        });
+    }
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default()
@@ -490,7 +559,7 @@ criterion_group! {
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons, dropdowns, table, layout
+    targets = lua_tree, parts, build, frame, event, list, async_callback, counters, pane, buttons, dropdowns, table, layout, picture
 }
 
 fn main() {

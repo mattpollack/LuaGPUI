@@ -262,7 +262,12 @@ impl Runtime {
         args: A,
         cx: &mut App,
     ) {
-        if self.wants_render(&|| what.to_string(), f.call(args)) {
+        self.async_done(what, f.call(args), cx);
+    }
+
+    /// The part of [`Self::call_async`] after the call.
+    pub(crate) fn async_done(&self, what: &str, result: mlua::Result<Value>, cx: &mut App) {
+        if self.wants_render(&|| what.to_string(), result) {
             self.notify_all(cx);
         }
         self.flush(cx);

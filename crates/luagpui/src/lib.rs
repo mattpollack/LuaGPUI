@@ -9,6 +9,7 @@ pub mod api;
 pub mod async_api;
 pub mod autocmd;
 mod cached;
+mod channel;
 mod clipboard;
 pub mod command;
 pub mod component;
@@ -20,6 +21,7 @@ pub mod fs;
 mod fs_path;
 mod history;
 pub mod host;
+pub mod host_element;
 mod http;
 mod http_client;
 mod image;
@@ -30,6 +32,7 @@ pub mod list;
 mod menu;
 mod open;
 mod overlay;
+pub mod picture;
 pub mod plugin;
 mod popup;
 pub mod reload;
@@ -65,6 +68,8 @@ mod focus_tests;
 #[cfg(test)]
 mod fs_tests;
 #[cfg(test)]
+mod host_element_tests;
+#[cfg(test)]
 mod host_tests;
 #[cfg(test)]
 mod http_tests;
@@ -82,6 +87,8 @@ mod menu_tests;
 mod overlay_tests;
 #[cfg(test)]
 mod panes_tests;
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod popup_tests;
 #[cfg(test)]
@@ -109,9 +116,12 @@ mod window_tests;
 
 use std::path::PathBuf;
 
+pub use channel::{Sender, channel};
 pub use command::CommandInfo;
 pub use host::{Host, with_app};
+pub use host_element::{Callback, ElementOptions, element};
 pub use keymap::{KeymapInfo, KeymapRhs};
+pub use picture::{LivePicture, PictureError, PictureSize, PictureStats, PixelFormat};
 pub use runtime::{Runtime, report_error};
 // Re-exported so hosts use exactly the versions LuaGPUI is built against.
 pub use gpui;

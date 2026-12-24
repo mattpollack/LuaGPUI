@@ -728,6 +728,9 @@ fallback = gpui.ui.div({ on_click = function() gpui.api.reload_image(url) end },
 `gpui.api.reload_image(url)` takes the `src` as you gave it. The old picture stays
 until the new one is there. It does nothing if the picture was never shown.
 
+**Pictures from Rust.** A host can draw one itself, up to 60 times a second: see
+[Live pictures](#live-pictures).
+
 In a Rust app that [embeds](#embedding) LuaGPUI with `attach`, pictures are fetched
 with the app's own HTTP client, and gpui has none by default. To use LuaGPUI's:
 `cx.set_http_client(rt.http_client())`.
@@ -790,9 +793,10 @@ options, besides `style`:
 | `on_mouse_move(ev)` | `x, y, modifiers`, and `button` if one is held. While the mouse is over the element. |
 | `on_hover(ev)` | `x, y, modifiers, hovered`. `hovered` is `true` on entering and `false` on leaving. A key press also ends hover, until the mouse moves (gpui's rule). |
 | `on_scroll_wheel(ev)` | `x, y, modifiers, dx, dy, precise`. Pixels; a mouse wheel's lines are converted, and `precise` is then `false`. |
+| `on_pinch(ev)` | `x, y, modifiers`, `phase` (`"start"`, `"move"`, `"end"`) and `delta`, the change since the last event: `zoom = zoom * (1 + ev.delta)`. Two fingers on a trackpad move apart or together. |
 | `on_drag(ev)` | `x, y, modifiers`. Called when a drag of the element starts. Returns the value to carry and, optionally, an element to draw under the mouse. That element inherits no text styles from the window. |
 | `on_drop(ev)` | `x, y, modifiers, value`: a drag was dropped on the element. `value` is what `on_drag` returned. |
-| `on_mouse_drag(ev)` | `phase` (`"start"`, `"move"`, `"end"`), `x, y, start_x, start_y, modifiers`, `offset_x, offset_y` (where in the element the button was pressed), and `bounds`, the element's `{ x, y, width, height }`. The left button was pressed on the element and is still down, wherever the mouse goes. For sliders, dividers and drawing; to carry something to another element, use `on_drag`. |
+| `on_mouse_drag(ev)` | `phase` (`"start"`, `"move"`, `"end"`), `x, y, start_x, start_y, modifiers`, and `offset_x, offset_y` (where in the element the button was pressed). The left button was pressed on the element and is still down, wherever the mouse goes. For sliders, dividers and drawing; to carry something to another element, use `on_drag`. |
 | `tooltip` | A string or an element, shown in a box at the mouse once it has rested on the element for half a second. An element is shown as it is at that moment. |
 | `popup` | Something that floats beside the element, see [Popups](#popups). |
 | `context_menu` | The items of a menu that a right click opens, or a function that returns them, see [Context menus](#context-menus). |
@@ -803,7 +807,9 @@ options, besides `style`:
 | `on_key_down(ev)`, `on_key_up(ev)` | `key, key_char, modifiers, is_held`. `key` is named as in key bindings (`"a"`, `"enter"`); `key_char` is the text it types, or `nil`; `is_held` is `true` for key repeats. |
 | `key_context` | Names this part of the window for [key bindings](#key-bindings). |
 
-`x` and `y` are pixels from the window's top left corner. `button` is
+`x` and `y` are pixels from the window's top left corner. Every event that has them also
+has `bounds`, the element's `{ x, y, width, height }` in the window, so
+`ev.x - ev.bounds.x` is the place in the element. `button` is
 `"left"`, `"right"`, `"middle"`, `"back"` or `"forward"`. `modifiers` is
 `{ shift, ctrl, alt, cmd, fn }`, all booleans (`platform` is the same as
 `cmd`).
@@ -819,7 +825,7 @@ gpui.ui.div({ on_click = function() open(item) end }, {
 ```
 
 `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_mouse_drag`, `on_scroll_wheel`,
-`on_key_down` and `on_key_up` have it. The other events don't bubble; a drop
+`on_pinch`, `on_key_down` and `on_key_up` have it. The other events don't bubble; a drop
 goes to the innermost element with `on_drop`. Stopping an event also keeps gpui
 and the input from acting on it:
 
@@ -2234,6 +2240,7 @@ The `Host` methods:
 | `.runtime_path(dir)` | Appends a directory to the runtime path. |
 | `.module(name, \|lua\| -> Result<Table>)` | A Rust module for `require(name)`. It is built once, and it shadows a Lua module of the same name. |
 | `.function(name, \|lua, args\| -> Result<R>)` | A Rust function at `gpui.api.<name>`. Its errors point at the calling Lua line. A name `gpui.api` already has is an error. |
+| `.element(name, \|opts\| -> Result<\|window, cx\| -> Result<element>>)` | An element of your own at `gpui.ui.<name>`, see [Your own elements](#your-own-elements). A name `gpui.ui` already has is an error. |
 | `.args(["a", "b"])` | The script's arguments: Lua's `arg` table (`arg[0]` is the `init` path, `arg[1..n]` the arguments, as in `lua script.lua a b`) and `gpui.argv` (`{ "a", "b" }`). |
 | `.watch(true)` | Reloads Lua files when they change. Off by default. See [Hot reload](#hot-reload). |
 | `.build()` | Creates the `Runtime` without running any Lua file. |
@@ -2249,7 +2256,193 @@ its own entities and globals, and it can call back into Lua through a
 same flush.
 
 `luagpui` re-exports `gpui` and `mlua`, so a host uses exactly the versions
-LuaGPUI is built with.
+LuaGPUI is built with. A program can contain only one Lua. A host that already uses
+`mlua` with another version (such as its `lua54` feature) can't be linked with `luagpui`,
+because `mlua-sys` allows only one: use `luagpui::mlua`, which is LuaJIT.
+
+### Threads
+
+Lua runs only on the main thread. A thread of the host sends what it has to
+say through a `luagpui::channel`. The function given to it gets each message on the main
+thread, where it may use Lua:
+
+```rust
+use luagpui::mlua::{AnyUserData, ObjectLike};
+
+let host = host.function("load_model", |lua, (path, state): (String, AnyUserData)| {
+    let progress = luagpui::channel(lua, move |_, done: f64| {
+        state.set("progress", done)?;  // `state` is a gpui.store
+        Ok(false)                      // only what reads it has to render
+    })?;
+    std::thread::spawn(move || {
+        for i in 1..=100 {
+            load_part(&path, i);
+            progress.send(f64::from(i) / 100.);
+        }
+    });
+    Ok(())
+});
+```
+
+```lua
+local state = gpui.store({ progress = 0 })
+gpui.api.load_model("house.obj", state)
+-- in render: gpui.ui.progress({ value = state.progress, max = 1 })
+```
+
+It works like Lua's own async callbacks: unless the function returns `false`, every Lua
+window renders again. It can also call a Lua function (a `mlua::Function` that Lua
+passed in): `f.call::<mlua::Value>(done)`, whose result it returns. An error goes
+to stderr, and the next message still arrives. Messages arrive in order, and none is lost.
+`send` never waits, and `Sender` can be cloned. The other way, from Lua to a
+thread, any channel will do, such as `std::sync::mpsc`.
+
+### Live pictures
+
+A host with a renderer of its own, for 3D, video or a plot, shows it in a Lua window with a
+`LivePicture`. That is a handle for any number of threads. Push a frame whenever there is
+a new one:
+
+```rust
+use std::sync::mpsc;
+
+use luagpui::{Host, LivePicture, PictureSize, PixelFormat};
+
+enum Message {
+    Size(Option<PictureSize>),
+    Turn(f32),
+}
+
+fn main() {
+    let view = LivePicture::new();
+    let (to_renderer, messages) = mpsc::channel();
+
+    // The size to draw at, now and whenever it changes.
+    let sizes = to_renderer.clone();
+    view.on_resize(move |size| { let _ = sizes.send(Message::Size(size)); });
+
+    let frames = view.clone();
+    std::thread::spawn(move || {
+        let (mut size, mut angle) = (None, 0.);
+        while let Ok(message) = messages.recv() {
+            // Take all there is, so that slow frames don't lag behind the mouse.
+            for message in std::iter::once(message).chain(messages.try_iter()) {
+                match message {
+                    Message::Size(new) => size = new,
+                    Message::Turn(by) => angle += by,
+                }
+            }
+            let Some(PictureSize { width, height, .. }) = size else { continue }; // not visible
+            let pixels = draw(width, height, angle);
+            if let Err(e) = frames.push(PixelFormat::Rgba8, width, height, pixels) {
+                eprintln!("{e}");
+            }
+        }
+    });
+
+    Host::new()
+        .init("app/init.lua")
+        .module("renderer", move |lua| {
+            let m = lua.create_table()?;
+            m.set("view", view)?;
+            m.set("turn", lua.create_function(move |_, by: f32| {
+                let _ = to_renderer.send(Message::Turn(by));
+                Ok(())
+            })?)?;
+            Ok(m)
+        })
+        .run();
+}
+
+/// Your renderer: `width * height` pixels of 4 bytes, rows from the top.
+fn draw(width: u32, height: u32, angle: f32) -> Vec<u8> {
+    let bright = ((angle.sin() + 1.) * 127.) as u8;
+    [bright, 80, 160, 255].repeat(width as usize * height as usize)
+}
+```
+
+```lua
+local renderer = require("renderer")
+local last
+
+gpui.api.open_window({ render = function()
+  return gpui.ui.div({ style = { relative = true, size_full = true } }, {
+    gpui.ui.live_picture({
+      id = "view", picture = renderer.view, style = { size_full = true },
+      on_mouse_drag = function(ev)
+        if ev.phase ~= "start" then renderer.turn((ev.x - last) / 100) end
+        last = ev.x
+        return false  -- the new frame shows by itself
+      end,
+    }),
+    -- Any elements can lie over it.
+    gpui.ui.div({ style = { absolute = true, top = 2, left = 2 } }, { "Drag to turn" }),
+  })
+end })
+```
+
+`gpui.ui.live_picture` takes the options of every element, and:
+
+| Option | |
+| --- | --- |
+| `picture` | Required. The `LivePicture`, which is a Lua value: a host can put it in a module, or return it from a function. In Lua, `picture:size()` returns `width, height, scale`, or `nil` while it isn't shown. |
+| `object_fit` | How a frame of another size fits in: `"fill"` (default) stretches it; `"contain"`, `"cover"`, `"scale_down"` and `"none"` keep its proportions. |
+
+- **Frames.** Only the newest counts. One that comes before the window drew the last is
+  shown in its place; nothing queues up. A frame redraws the window without calling Lua, in
+  [cached components](#components) too. The memory of the frames before is freed.
+- **Pixels** are four bytes, sRGB, with straight alpha (255 is opaque), as `Rgba8` or `Bgra8`.
+  gpui draws BGRA; RGBA is converted on the thread that pushes. `push_rows` takes borrowed
+  pixels with padded rows, such as a mapped `wgpu` buffer with its `bytes_per_row`.
+- **Size.** `on_resize` calls a function with the size in the pixels of the display and the scale
+  factor (2 on Retina), at once and at every change; `size()` returns it. A frame of that
+  size is shown pixel by pixel. Until it arrives, the old one is stretched, and you can push
+  smaller ones on purpose, say while dragging. `None` means that no element shows the picture,
+  so there is no need to draw. If several do, also in several windows, it is the largest size.
+  The function runs while the window is being drawn: only pass the size on.
+- The element has no size of its own: give it one with `style`. Until there is a frame, it
+  shows its `bg`. A corner radius in `style` also rounds the picture.
+- **Cost.** Each frame is copied to the GPU on the main thread: about 2 ms for 1200 × 800
+  pixels, 4 to 5 ms for 2400 × 1600 and 6 ms for 3000 × 2000 ([measurements](docs/perf.md#live-pictures)).
+  The rest of the window is drawn again too, so put large panels beside it in a cached component.
+- gpui draws a window that isn't the active one at most 30 times a second.
+
+`examples/live-picture` is a complete example with panels beside the picture:
+`cargo run --release -p live-picture`.
+
+### Your own elements
+
+`Host::element` adds an element made of anything that gpui can draw. For Lua, it is one like
+the others, with `id`, `style`, handlers, `popup` and so on:
+
+```rust
+use luagpui::gpui::{ParentElement, Styled, div, relative, rgb};
+
+// gpui.ui.gauge({ value = 0.4, style = { w = "200px", h = "8px" } })
+let host = host.element("gauge", |opts| {
+    let value: f32 = opts.take("value")?;           // required
+    let color: Option<u32> = opts.take("color")?;   // not required
+    Ok(move |_window: &mut _, _cx: &mut _| {
+        let bar = div().h_full().w(relative(value.clamp(0., 1.)));
+        Ok(div().size_full().child(bar.bg(rgb(color.unwrap_or(0x89b4fa)))))
+    })
+});
+```
+
+- The outer function runs when Lua makes the element. It takes the element's own options.
+  Errors, a wrong type, and options that it didn't take are errors at the Lua line.
+- The function it returns runs for every frame that draws the element, and returns what is
+  inside it. If it returns an error, that is drawn instead, and goes to stderr once.
+- To keep something, use gpui's `window.use_keyed_state(key, cx, ...)`. It lasts until Lua
+  leaves the element out. When it notifies, the element is drawn again without calling Lua.
+- `opts.take_callback("on_change")?` takes a Lua function. `callback.call(value, cx)` calls it
+  like an event handler: errors go to stderr, and the window or component that made the
+  element renders again, unless the function returns `false`.
+- To put the element in a module of yours, `luagpui::element(lua, "gauge", |opts| ...)`
+  returns the constructor.
+- A panic in your code ends the app, as anywhere in gpui.
+
+### LuaJIT on ARM64
 
 **On Apple Silicon (ARM64), patch LuaJIT in your workspace, too.** LuaJIT 2.1 has a bug
 there that can, rarely, crash an app while compiled Lua code runs. This repository
@@ -2270,6 +2463,7 @@ crates/luagpui-cli/   the `luagpui` binary
 types/                LuaLS annotations for the gpui global (see Editor support)
 examples/             Lua examples (hello.lua, layout.lua, widgets.lua, windows.lua, counter.lua, components.lua, store.lua, styles.lua, theme.lua, events.lua, async.lua, dialogs.lua, todo.lua, form.lua, biglist.lua, app/ = init.lua + lua/, files/ = a file browser, reload/ = hot reload)
 examples/host-app/    a Rust gpui app embedding LuaGPUI, with runtime/plugin/ and runtime/lua/
+examples/live-picture/  a Rust renderer on its own thread, shown in a Lua window
 vendor/luajit-src/    LuaJIT with a fix for a crash on ARM64 (see its LUAGPUI.md)
 ```
 
