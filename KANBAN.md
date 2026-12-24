@@ -25,14 +25,12 @@ the block is lifted.
 ## In Progress
 
 ## Review
-- [ ] **T-041** LuaGPUI: decode %-encoded names and passwords in web addresses
-  `gpui.http` sends `https://user:p%40ss@host` with the password as written instead of `p@ss`; `gpui.ws` does it right. Found while building T-040 by reading ureq's source; confirm with a test first.
-  Fixed; the checks are running, together with those of T-040.
-- [ ] **T-040** LuaGPUI: WebSockets, live connections to servers from Lua
-  Chosen by the person (Q-10). `gpui.ws.connect`: text and binary messages, ping, clean closing, wss with the same certificate and proxy rules as `gpui.http`; example and tests against a local server.
-  Merged; the full checks are running on main.
 
 ## Done
+- [x] **T-041** LuaGPUI: decode %-encoded names and passwords in web addresses
+  `gpui.http` sent `p%40ss` in an address as written instead of `p@ss`. A new test failed before and passes now. Done 2026-12-24.
+- [x] **T-040** LuaGPUI: WebSockets, live connections to servers from Lua
+  `gpui.ws.connect` and `self:connect`: text and binary, ws and wss, http proxies, bounded queues, clean closing. No reconnecting, compression or keepalive of its own. Example: examples/websocket.lua, with a local echo server. Not tested: a real window, a public server with a real certificate. Merged 2026-12-24.
 - [x] **T-039** LuaGPUI: scroll areas that stay at their end (chat, logs) unless the user scrolled up
   `stick_to_end = true` on `gpui.ui.scroll`, asked for by the ModelStudio project. Also `gpui.api.scroll_to(win, id, "start"|"end")` for lists and everything else that scrolls. Example: examples/chat.lua. Tested headless; not seen in a real window (the screen was locked). Done 2026-12-24.
 - [x] **T-038** LuaGPUI: show a Rust app's own live picture (such as a 3D view) in a Lua window
