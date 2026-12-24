@@ -39,7 +39,7 @@ use tungstenite::{ClientHandshake, Message, WebSocket};
 use ureq::http::{self, HeaderMap, HeaderValue, header};
 use ureq::{Proxy, ProxyProtocol};
 
-use crate::http_client::{Failure, Proxies, crypto, lock};
+use crate::http_client::{Failure, Proxies, basic, credentials, crypto, lock};
 
 /// How much may wait for the app before the thread stops reading. One message
 /// may exceed it.
@@ -681,12 +681,6 @@ fn secure(
     Ok(Stream::Tls(Box::new(tls), socket))
 }
 
-fn basic(user: &str, password: &str) -> String {
-    let both = format!("{user}:{password}");
-    let both = data_encoding::BASE64.encode(both.as_bytes());
-    format!("Basic {both}")
-}
-
 /// `HOST:PORT`, also if the port is the usual one.
 fn authority(url: &Url) -> String {
     let port = url.port_or_known_default().unwrap_or_default();
@@ -744,20 +738,6 @@ fn connect_through(proxy: &Proxy, request: &Request, io: &mut Io) -> Result<TcpS
     Err(Failure::new("EPROXY", message))
 }
 
-/// The bytes that a `%`-encoded user name or password stands for.
-fn decode(text: &str) -> String {
-    let mut bytes = Vec::new();
-    let mut rest = text.as_bytes();
-    while let [first, tail @ ..] = rest {
-        let code = tail.get(..2).filter(|_| *first == b'%');
-        let code =
-            code.and_then(|code| u8::from_str_radix(std::str::from_utf8(code).ok()?, 16).ok());
-        bytes.push(code.unwrap_or(*first));
-        rest = if code.is_some() { &tail[2..] } else { tail };
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 type Socket = WebSocket<Stream>;
 
 fn handshake(request: &Request, stream: Stream, io: &mut Io) -> Result<(Socket, Opened), End> {
@@ -783,9 +763,7 @@ fn handshake(request: &Request, stream: Stream, io: &mut Io) -> Result<(Socket, 
             None => host.to_string(),
         },
     );
-    if !url.username().is_empty() || url.password().is_some() {
-        let password = decode(url.password().unwrap_or_default());
-        let auth = basic(&decode(url.username()), &password);
+    if let Some(auth) = credentials(url) {
         set(header::AUTHORIZATION, auth);
     }
     set(header::CONNECTION, "Upgrade".into());

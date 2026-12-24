@@ -1926,7 +1926,9 @@ local download = gpui.http.request(url, {
 **What is sent.** Only what you pass, and `Host`, `Accept: */*`,
 `Accept-Encoding: gzip` and `User-Agent: luagpui/<version>`. Change the last with
 `gpui.http.set_user_agent("myapp/1.0")`, for pictures too (`""` sends none, no
-argument sets the default), or per request in `headers`. Cookies are not stored. A
+argument sets the default), or per request in `headers`. A name and password in the
+address (`https://name:p%40ss@host`, with `%` codes for characters such as `@` and `/`) are
+sent as `Authorization`, unless `headers` has one. Cookies are not stored. A
 redirect to another host, port or scheme drops `Authorization` and `Cookie`, but not
 other headers that may be secret, such as `X-Api-Key`.
 

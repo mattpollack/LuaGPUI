@@ -514,14 +514,10 @@ pub(crate) fn open(mut request: Request, cancel: &Cancel) -> Result<Response, Fa
         let total = body
             .content_length()
             .filter(|_| request.method != Method::HEAD);
-        let mut url = request.url.clone();
-        // These fail only for URLs that can't have them.
-        let _ = url.set_username("");
-        let _ = url.set_password(None);
         return Ok(Response {
             status,
             headers: parts.headers,
-            url,
+            url: anonymous(&request.url),
             total,
             body: Body {
                 reader: body.into_reader(),
@@ -536,12 +532,60 @@ pub(crate) fn open(mut request: Request, cancel: &Cancel) -> Result<Response, Fa
     }
 }
 
+/// The value of an `Authorization` header.
+pub(crate) fn basic(user: &str, password: &str) -> String {
+    let both = format!("{user}:{password}");
+    let both = data_encoding::BASE64.encode(both.as_bytes());
+    format!("Basic {both}")
+}
+
+/// The bytes that a `%`-encoded user name or password stands for.
+fn decode(text: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let code = tail.get(..2).filter(|_| *first == b'%');
+        let code =
+            code.and_then(|code| u8::from_str_radix(std::str::from_utf8(code).ok()?, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = if code.is_some() { &tail[2..] } else { tail };
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// What logs in with the name and password in `url`, if it has some.
+pub(crate) fn credentials(url: &Url) -> Option<String> {
+    let password = url.password();
+    let any = !url.username().is_empty() || password.is_some();
+    any.then(|| {
+        basic(
+            &decode(url.username()),
+            &decode(password.unwrap_or_default()),
+        )
+    })
+}
+
+/// `url` without its name and password.
+fn anonymous(url: &Url) -> Url {
+    let mut url = url.clone();
+    // These fail only for URLs that can't have them.
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url
+}
+
 fn send(agent: &Agent, request: &Request) -> Result<http::Response<ureq::Body>, Error> {
     let mut builder = http::Request::builder()
         .method(request.method.clone())
-        .uri(request.url.as_str());
+        .uri(anonymous(&request.url).as_str());
     if let Some(headers) = builder.headers_mut() {
         headers.clone_from(&request.headers);
+        // Not left to ureq, which sends a `%`-encoded password as it is written.
+        if let Some(auth) = credentials(&request.url)
+            && let Ok(auth) = HeaderValue::from_str(&auth)
+        {
+            headers.entry(header::AUTHORIZATION).or_insert(auth);
+        }
     }
     let expects_body = [Method::POST, Method::PUT, Method::PATCH].contains(&request.method);
     match &request.body {

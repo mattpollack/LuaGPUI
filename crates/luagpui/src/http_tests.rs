@@ -423,6 +423,16 @@ fn a_password_in_the_address_is_sent_but_not_shown() {
     t.run(r#"assert(request((base:gsub("//", "//user:pass@"))).url == base .. "/")"#);
     let sent = server.seen()[0].header("authorization");
     assert_eq!(sent.unwrap(), "Basic dXNlcjpwYXNz");
+    // `me@home` and `p@ss:ü/`. An address must have some of these encoded.
+    t.run(r#"assert(request((base:gsub("//", "//me%%40home:p%%40ss%%3A%%C3%%BC%%2F@"))))"#);
+    let sent = server.seen()[1].header("authorization");
+    assert_eq!(sent.unwrap(), "Basic bWVAaG9tZTpwQHNzOsO8Lw==");
+    // The app's own header counts more.
+    t.run(
+        r#"assert(request((base:gsub("//", "//user:pass@")), { headers = { Authorization = "Bearer x" } }))"#,
+    );
+    let sent = server.seen()[2].header("authorization");
+    assert_eq!(sent.unwrap(), "Bearer x");
 }
 
 #[test]
